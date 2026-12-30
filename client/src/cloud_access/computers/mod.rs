@@ -199,6 +199,37 @@ impl Client {
         Self { transport }
     }
 
+    /// An explicit personal Guest install uses the current account, never a
+    /// project workbench or a computer tunnel credential. The code is sent
+    /// directly to the installer and is not added to the computer registry.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn install_lima_guest(
+        &self,
+        lima: &dyn po_platform::platform::local_vm::Limactl,
+        record: &po_platform::platform::local_vm::Record,
+        binary: &std::path::Path,
+        deployment: &str,
+    ) -> Result<()> {
+        use po_platform::platform::local_vm::{Engine, Status, install_guest_server};
+        if record.engine != Engine::Lima || record.status != Status::Running
+            || !record.desktop_ready || !binary.is_file()
+        {
+            return Err(Error::Invalid("local guest unavailable"));
+        }
+        let value = self.transport.request(ApiRequest {
+            method: Method::POST,
+            path: format!("/hosts/guests/{}/enrollment", services::segment(&record.id)?),
+            query: Vec::new(),
+            body: None,
+            idempotency_key: None,
+        })?;
+        let value = services::unwrap(value);
+        let code = value.get("code").and_then(|code| code.as_str())
+            .ok_or(Error::Invalid("local guest enrollment"))?;
+        install_guest_server(lima, record, binary, deployment, code.as_bytes())
+            .map_err(|_| Error::Invalid("local guest installation"))
+    }
+
     /// Graceful fallback when the server predates cloud computer status/open routes.
     pub fn is_route_missing(error: &Error) -> bool {
         matches!(error.status_code(), Some(404 | 405))
@@ -288,8 +319,11 @@ impl Client {
             idempotency_key: None,
         })?;
         let env: PersonalAgentEnvelope = services::decode(value, "personal agent open")?;
-        env.personal_agent
-            .ok_or(Error::Invalid("personal agent open"))
+        let row = env.personal_agent.ok_or(Error::Invalid("personal agent open"))?;
+        if row.project_id.as_deref().is_some_and(|id| id != project_id) {
+            return Err(Error::Invalid("personal agent project"));
+        }
+        Ok(row)
     }
 
     /// Reads the Cloud backend's pinned CLI catalog for `project_id`

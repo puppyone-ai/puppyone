@@ -93,16 +93,7 @@ pub(in crate::app) struct Draft {
 
 // Only IDs with a bundled mark may cross this bridge. Never accept a URL,
 // executable, command line or filesystem path from the document.
-const PRODUCTS: &[&str] = &[
-    "claude",
-    "codex",
-    "antigravity",
-    "cursor",
-    "opencode",
-    "github-copilot",
-    "pi",
-    "hermes",
-];
+const PRODUCTS: &[&str] = crate::ui::agent_brands::illustration::ONBOARDING_PRODUCTS;
 
 fn login_error(cx: &App) -> Option<&'static str> {
     let snapshot = account::snapshot(cx);

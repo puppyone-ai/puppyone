@@ -271,3 +271,49 @@ fn an_unreachable_cloud_marks_the_records_unavailable_until_it_answers() {
         assert!(online.health().is_ready());
     });
 }
+
+#[test]
+fn journal_replays_a_lost_ack_before_later_events() {
+    use crate::agent::application::tests::harness::{
+        HarnessOptions, create_sender, create_service_harness, run,
+    };
+    use std::rc::Rc;
+    run(async {
+        let records: Shared = Arc::default();
+        records.lock().unwrap().drop_next_append_ack = true;
+        let remote = Rc::new(store(serve(records.clone()).await));
+        let harness = create_service_harness(HarnessOptions {
+            chat_records: Some(remote.clone()),
+            ..Default::default()
+        });
+        let (owner, _) = create_sender(10);
+        let created = harness.service.create_session(
+            &owner, &json!({"runtimeId":"codex"}), "/workspace",
+        ).await.unwrap();
+        let id = created["session"]["id"].as_str().unwrap();
+        harness.service.start_turn(
+            &owner, &json!({"sessionId":id,"prompt":"one"}), None,
+        ).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while records.lock().unwrap().drop_next_append_ack {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        harness.adapter(0).emit(json!({
+            "type":"turn.completed","providerSessionId":"thread-1","turnId":"turn-1",
+            "payload":{"status":"completed"}
+        }));
+        harness.service.close_all().await.unwrap();
+        let cloud = records.lock().unwrap();
+        let calls: Vec<_> = cloud.requests.iter()
+            .filter(|r| r.target.ends_with("/events")).map(|r| &r.body).collect();
+        assert!(calls.len() >= 3);
+        assert_eq!(calls[0], calls[1]);
+        let events = &cloud.sessions[id].1;
+        assert_eq!(events.last().unwrap()["kind"], "turn.completed");
+        for (i, row) in events.iter().enumerate() {
+            assert_eq!(row["sequence"], i + 1);
+        }
+        assert!(remote.health().is_ready());
+    });
+}

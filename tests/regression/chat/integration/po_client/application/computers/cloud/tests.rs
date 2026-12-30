@@ -1507,3 +1507,36 @@ fn cloud_history_keeps_named_metadata_and_reasoning_out_of_tool_counts() {
     assert_eq!(runs[0].tools[0].state, "interrupted");
     assert_eq!(runs[0].tools[0].origin.as_ref().unwrap().kind, "command");
 }
+
+
+#[test]
+fn wake_is_bounded_by_cloud_deadline_and_pinned_to_one_generation() {
+    struct Script(Mutex<std::collections::VecDeque<Value>>);
+    impl services::Transport for Script {
+        fn request(&self, _: ApiRequest) -> services::Result<Value> {
+            let row = self.0.lock().unwrap().pop_front().expect("unexpected poll");
+            Ok(json!({"personal_agent":row}))
+        }
+    }
+    let run = |rows: Vec<Value>| {
+        let client = Client::new(Arc::new(Script(Mutex::new(rows.into()))));
+        open_and_wait_until_running_detailed(&client, "p", Pace::FAST, |_| {})
+    };
+    let expired = json!({"id":"wb","state":"resuming","operation":{
+        "pending":true,"phase":"checking_files","deadline":"2020-01-01T00:00:00Z"}});
+    assert!(matches!(run(vec![expired]), Err(WakeError::TimedOut { .. })));
+    let wrong_project = json!({"id":"wb","state":"running","project_id":"q"});
+    assert!(matches!(run(vec![wrong_project]), Err(WakeError::Api(_))));
+    let first = json!({"id":"wb","state":"resuming","generation":"a"});
+    for stale in [
+        json!({"id":"wb","state":"running","generation":"b"}),
+        json!({"id":"other","state":"running","generation":"a"}),
+        Value::Null,
+    ] {
+        assert!(matches!(run(vec![first.clone(), stale]), Err(WakeError::Operation(_))));
+    }
+    let queued = json!({"id":"wb","state":"retired","generation":"old","operation":{"pending":true}});
+    assert!(run(vec![queued, first.clone(), json!({"id":"wb","state":"running","generation":"a"})]).is_ok());
+    let legacy = json!({"id":"wb","state":"running"});
+    assert_eq!(run(vec![first, legacy]).unwrap().generation.as_deref(), Some("a"));
+}

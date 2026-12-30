@@ -3,6 +3,23 @@ mod drawer;
 pub use drawer::DrawerColors;
 pub mod visuals;
 
+/// The organization transition uses a warm rim over the active canvas.
+pub mod organization_reveal {
+    use gpui::{Rgba, rgb};
+
+    pub fn glow() -> Rgba {
+        rgb(0xff6622)
+    }
+
+    pub fn rim() -> [Rgba; 3] {
+        [rgb(0xff7825), rgb(0xffaa43), rgb(0xfff6d3)]
+    }
+
+    pub fn spark(bright: bool) -> Rgba {
+        rgb(if bright { 0xffedb3 } else { 0xff912f })
+    }
+}
+
 /// Trusted editor controls always remain readable while previewing user colours.
 pub mod creative {
     pub const INK: u32 = 0x1a1a1aff;

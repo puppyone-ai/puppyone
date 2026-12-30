@@ -85,15 +85,15 @@ fn paint(bounds: Bounds<Pixels>, t: f32, paper: Rgba, dark: bool, window: &mut W
     let fade = ((1. - t) * 7.).min(1.);
     // A smooth falloff around a very thin bright rim. Wider strokes can
     // follow a coarser version of the wave without losing fine detail.
+    let halo = theme::organization_reveal::glow();
+    let [outer, inner, core] = theme::organization_reveal::rim();
     let glow = (1..=14).rev().map(|step| {
         let r = step as f32 / 14.;
-        (5. + 80. * r * r, 0xff6622, 0.012 + 0.13 * (1. - r).powi(2))
+        (5. + 80. * r * r, halo, 0.012 + 0.13 * (1. - r).powi(2))
     });
-    for (width, color, alpha) in glow.chain([
-        (5., 0xff7825, 0.43),
-        (3., 0xffaa43, 0.74),
-        (1.35, 0xfff6d3, 1.),
-    ]) {
+    for (width, color, alpha) in
+        glow.chain([(5., outer, 0.43), (3., inner, 0.74), (1.35, core, 1.)])
+    {
         let mut line = PathBuilder::stroke(px(width));
         line.move_to(front[0]);
         let stride = if width > 24. {
@@ -108,7 +108,7 @@ fn paint(bounds: Bounds<Pixels>, t: f32, paper: Rgba, dark: bool, window: &mut W
         }
         line.line_to(front[steps]);
         if let Ok(path) = line.build() {
-            window.paint_path(path, theme::alpha(rgb(color), alpha * fade));
+            window.paint_path(path, theme::alpha(color, alpha * fade));
         }
     }
 
@@ -119,15 +119,8 @@ fn paint(bounds: Bounds<Pixels>, t: f32, paper: Rgba, dark: bool, window: &mut W
         let x = (seed * 0.618034).fract() * w + (seed + t * 8.).sin() * 9.;
         let y = edge(x, h, t) - age * (28. + (seed * 0.371).fract() * 58.);
         let r = 0.7 + (seed * 0.421).fract() * 1.4;
-        let color = if dark && i % 3 == 0 {
-            0xffedb3
-        } else {
-            0xff912f
-        };
+        let color = theme::organization_reveal::spark(dark && i % 3 == 0);
         let rect = Bounds::new(at(x, y), size(px(r), px(r * 1.65)));
-        window.paint_quad(gpui::fill(
-            rect,
-            theme::alpha(rgb(color), (1. - age) * fade),
-        ));
+        window.paint_quad(gpui::fill(rect, theme::alpha(color, (1. - age) * fade)));
     }
 }
