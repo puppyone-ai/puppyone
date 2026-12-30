@@ -62,6 +62,21 @@ If the host is offline or paused, the phone or window changes, permission
 is denied, or the outcome is unclear, stop and report it. Never retry an
 uncertain action or switch tools to bypass a denial.
 
+## Managed apps on a personal computer
+
+Use the target's approved app ID. These operations are independent of shell
+access. In a personal terminal, list visible installations with
+`puppyone '@Studio' app ls --json` or check one app with
+`puppyone '@Studio' app inspect ffmpeg --json`. For a requested change,
+use `puppyone '@Studio' app update ffmpeg --json` or the corresponding
+`install`, `repair`, or `uninstall` action. The target controls versions.
+An empty list only describes visible managed installations. Do not assume
+it describes every program. Management never grants permission to run an app.
+
+Stop on denial, unsupported versions or an unknown outcome. Never substitute
+Execute, a different identity, or a wider grant. Managed Chat has no Apps
+grant. Do not open the personal account from Chat.
+
 ## Quick start
 
 Suppose the user asks “What changed in the project on my Mac at home?”

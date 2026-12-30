@@ -81,6 +81,21 @@ impl Access {
     pub fn is_closed(&self) -> bool {
         self.handle.is_closed()
     }
+    pub(super) async fn apps_channel(&self) -> Result<Channel<russh::client::Msg>, ServerError> {
+        let mut channel = self
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(|_| ServerError::new("network_unavailable"))?;
+        channel
+            .request_subsystem(true, po_contracts::apps::SUBSYSTEM)
+            .await
+            .map_err(|_| ServerError::new("apps_unavailable"))?;
+        confirmed(&mut channel)
+            .await
+            .map_err(|_| ServerError::new("apps_unavailable"))?;
+        Ok(channel)
+    }
     /// The folder's files channel, opened once and reused while open.
     pub async fn files(&self) -> Result<FilesClient, ServerError> {
         let mut files = self.files.lock().await;

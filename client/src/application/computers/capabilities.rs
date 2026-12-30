@@ -26,7 +26,7 @@ impl Device {
             return Offline;
         }
         let (id, need) = match op {
-            View | Control => return ProbeRequired,
+            View | Control | Apps => return ProbeRequired,
             ExecuteOnComputer => {
                 return if self.exec_grant.as_deref().is_some_and(|id| {
                     uuid::Uuid::parse_str(id).is_ok_and(|u| !u.is_nil() && u.to_string() == id)

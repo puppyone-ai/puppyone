@@ -24,6 +24,9 @@ impl AccessGateway for CloudGateway {
     fn certificate(&self, device: &str, public_key: &str) -> Result<Value, ServerError> {
         self.issue(device, public_key, None)
     }
+    fn apps_certificate(&self, device: &str, key: &str) -> Result<Value, ServerError> {
+        self.issue(device, key, Some((device, CertificateScope::Apps)))
+    }
     fn device_certificate(
         &self,
         device: &str,

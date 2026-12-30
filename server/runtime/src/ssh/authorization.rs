@@ -5,6 +5,9 @@ use super::{Capability, Connection, ServerIdentity, ServerSsh, Scope};
 
 #[derive(Clone)]
 enum Principal {
+    Apps {
+        expires: u64,
+    },
     Desktop {
         account: String,
     },
@@ -26,6 +29,7 @@ impl Authority {
     pub(super) fn verified(identity: &ServerIdentity, folder: &str, scope: Scope) -> Self {
         let account = identity.account.clone();
         let principal = match scope {
+            Scope::Apps { expires } => Principal::Apps { expires },
             Scope::Desktop => Principal::Desktop { account },
             Scope::Read { expires } => Principal::Computer {
                 on_behalf_of: account,
@@ -47,6 +51,12 @@ impl Authority {
         }
     }
 
+    pub(super) fn apps_expiry(&self) -> Option<u64> {
+        match self.principal {
+            Principal::Apps { expires } if Connection::now() < expires => Some(expires),
+            _ => None,
+        }
+    }
     pub(super) fn desktop(&self) -> bool {
         matches!(self.principal, Principal::Desktop { .. })
     }
@@ -61,6 +71,7 @@ impl Authority {
             return None;
         }
         let owner = match &self.principal {
+            Principal::Apps { .. } => return None,
             Principal::Desktop { account } => account,
             Principal::Computer {
                 on_behalf_of,

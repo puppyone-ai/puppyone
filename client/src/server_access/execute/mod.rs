@@ -81,6 +81,7 @@ impl Target {
 
     fn for_action(device: &Device, folder: &str, purpose: CertificateScope) -> Option<Self> {
         let operation = match purpose {
+            CertificateScope::Apps => return None,
             CertificateScope::ExecuteOnComputer => {
                 return Self::device(device).filter(|t| t.folder == folder);
             }

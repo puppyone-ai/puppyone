@@ -28,6 +28,7 @@ Commands:
   account <command>      personal computer login, logout or whoami
   login|logout|whoami    legacy npm aliases for Cloud auth
   ls [--json]            list personal computers
+  @NAME app ACTION [ID]  manage approved apps on a personal computer
   @NAME inspect          show available command scopes and shells
   @NAME execute COMMAND  run one quoted command on that computer
   open [path...]        open files and folders in PuppyOne

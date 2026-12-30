@@ -262,3 +262,32 @@ fn json_diagnostics_have_a_stable_error_code() {
     let value: serde_json::Value = serde_json::from_str(&error).unwrap();
     assert_eq!(value["error"]["code"], "computer_not_found");
 }
+
+#[test]
+fn app_arguments_cannot_supply_sources_scripts_or_grants() {
+    for args in [
+        "@Desk app ls",
+        "@Desk app inspect ffmpeg --json",
+        "@Desk app install ocr",
+        "@Desk app update pdf-tools",
+        "@Desk app repair ocr",
+        "@Desk app uninstall ocr",
+    ] {
+        let argv: Vec<_> = args.split_whitespace().map(String::from).collect();
+        assert!(matches!(Action::parse(&argv), Some(Action::App { .. })));
+    }
+    for args in [
+        "@Desk app ls secret",
+        "@Desk app install",
+        "@Desk app update ../ffmpeg",
+        "@Desk app install https://example.org",
+        "@Desk app run ocr",
+        "@Desk app install --json",
+        "@Desk app inspect ffmpeg --scope computer",
+        "@Desk app update foo;ls",
+        "@Desk app install foo --version 2",
+    ] {
+        let argv: Vec<_> = args.split_whitespace().map(String::from).collect();
+        assert!(Action::parse(&argv).is_none(), "{args}");
+    }
+}

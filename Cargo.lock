@@ -7427,6 +7427,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "po-packages"
+version = "0.1.0"
+dependencies = [
+ "po-contracts",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
 name = "po-platform"
 version = "0.1.0"
 dependencies = [
@@ -7553,6 +7564,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "po-server-apps"
+version = "0.1.0"
+dependencies = [
+ "po-contracts",
+ "po-packages",
+ "po-server-ports",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "po-server-execute"
 version = "0.1.0"
 dependencies = [
@@ -7590,6 +7615,7 @@ dependencies = [
 name = "po-server-ports"
 version = "0.1.0"
 dependencies = [
+ "po-contracts",
  "po-transport",
  "serde",
  "serde_json",
@@ -8125,8 +8151,10 @@ checksum = "1d8f70e07b9c3962945a74e59ca1c511bba65b6419468acc217c457d93f3c740"
 name = "puppyone-server"
 version = "0.2.0"
 dependencies = [
+ "po-client",
  "po-platform",
  "po-server-agent-runtime",
+ "po-server-apps",
  "po-server-execute",
  "po-server-files",
  "po-server-git",
@@ -8135,6 +8163,7 @@ dependencies = [
  "po-server-terminal",
  "po-transport",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
 ]

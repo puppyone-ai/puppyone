@@ -1,5 +1,8 @@
 use po_client::{
-    application::computers::remote_commands::{self, Scope},
+    application::{
+        apps,
+        computers::remote_commands::{self, Scope},
+    },
     server_access::{
         ServerError,
         connections::ServerConnections,
@@ -28,6 +31,12 @@ pub(super) enum Action<'a> {
     },
     Inspect {
         computer: &'a str,
+        json: bool,
+    },
+    App {
+        computer: &'a str,
+        action: apps::Action,
+        id: Option<&'a str>,
         json: bool,
     },
     Execute {
@@ -79,6 +88,33 @@ impl<'a> Action<'a> {
                         computer,
                         json: json(params)?,
                     }),
+                    "app" => {
+                        let (op, tail) = params.split_first()?;
+                        let action = match op.as_str() {
+                            "ls" => apps::Action::List,
+                            "inspect" => apps::Action::Inspect,
+                            "install" => apps::Action::Install,
+                            "update" => apps::Action::Update,
+                            "repair" => apps::Action::Repair,
+                            "uninstall" => apps::Action::Uninstall,
+                            _ => return None,
+                        };
+                        let (id, flags) = if action == apps::Action::List {
+                            (None, tail)
+                        } else {
+                            let (id, flags) = tail.split_first()?;
+                            if !apps::valid_id(id) {
+                                return None;
+                            }
+                            (Some(id.as_str()), flags)
+                        };
+                        Some(Self::App {
+                            computer,
+                            action,
+                            id,
+                            json: json(flags)?,
+                        })
+                    }
                     "execute" => {
                         let (script, options) = params.split_last()?;
                         let scope = match options {
@@ -180,6 +216,29 @@ pub(super) async fn execute(
             json,
             out,
         )?;
+        return Ok(0);
+    }
+    if let Action::App {
+        computer,
+        action,
+        id,
+        json,
+    } = action
+    {
+        let request = apps::Request {
+            action,
+            id: id.map(str::to_owned),
+        };
+        let result = apps::request(servers, &devices, computer, &request)
+            .await
+            .map_err(failure)?;
+        let data = if json {
+            serde_json::to_string(&result)
+        } else {
+            serde_json::to_string_pretty(&result)
+        }
+        .map_err(|e| e.to_string())?;
+        writeln!(out, "{data}").map_err(|e| e.to_string())?;
         return Ok(0);
     }
     let Action::Execute {

@@ -32,6 +32,9 @@ const HELP: &str = "PuppyOne CLI
   puppyone login | logout | whoami         Native compatibility aliases
   puppyone ls [--json]
   puppyone @COMPUTER inspect [--json]
+  puppyone @COMPUTER app ls [--json]
+  puppyone @COMPUTER app inspect|install|update|repair|uninstall ID [--json]
+      Personal computers only. Each app action requires its own grant on the target.
   puppyone @COMPUTER execute [--scope computer | --folder NAME_OR_ID] 'COMMAND'
 
 Use an exact computer name or ID. Quote '@COMPUTER' in PowerShell.
@@ -47,6 +50,7 @@ fn diagnostic(action: Action<'_>, reason: &str) -> String {
         Action::Whoami { json: true }
             | Action::List { json: true }
             | Action::Inspect { json: true, .. }
+            | Action::App { json: true, .. }
     ) {
         let code = reason
             .split_once(": ")
@@ -135,6 +139,9 @@ fn run(action: Action<'_>) -> Result<u32, String> {
                     context
                         .execute(computer, script, &mut out, &mut io::stderr())
                         .await
+                }
+                Action::App { .. } => {
+                    Err("not_allowed: Apps access is unavailable in this Chat session.".into())
                 }
                 Action::Execute { .. } => {
                     Err("Explicit scope changes are unavailable in Chat.".into())
