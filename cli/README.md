@@ -22,9 +22,10 @@ which distribution your shell resolves first.
 puppyone account login
 puppyone account whoami --json
 puppyone ls --json
-puppyone '@CNM' inspect --json
-puppyone '@CNM' execute --scope computer 'Get-Process'
-puppyone '@Mac' execute --folder MyProject 'git status'
+puppyone -c CNM inspect --json
+puppyone -c CNM apps ls --available --json
+puppyone -c Mac apps skill files
+puppyone -c Mac run files -- ls /Shared
 puppyone account logout
 ```
 

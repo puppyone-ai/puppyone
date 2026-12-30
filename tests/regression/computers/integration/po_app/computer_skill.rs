@@ -27,7 +27,7 @@ fn guide_is_complete_and_examples_use_the_native_parser() {
     assert!(!body.contains("cua-driver mcp"));
     assert!(CHAT_ONLY.contains("Stop here for phone requests"));
     assert!(!CHAT_ONLY.contains("cua-driver call"));
-    assert!(GUIDE.contains("cua-driver call list_windows '{}'"));
+    assert!(GUIDE.contains("run cua-driver -- call list_windows '{}'"));
     for args in [
         vec!["version", "--json"],
         vec!["account", "login"],
@@ -36,15 +36,20 @@ fn guide_is_complete_and_examples_use_the_native_parser() {
         vec!["skill"],
         vec!["skill", "install", "--all"],
         vec!["ls", "--json"],
-        vec!["@Studio", "inspect", "--json"],
+        vec!["-c", "Studio", "inspect", "--json"],
+        vec!["-c", "Studio", "apps", "ls", "--available", "--json"],
+        vec!["-c", "Studio", "apps", "skill", "files"],
+        vec!["-c", "Studio", "run", "files", "--", "ls", "/Shared"],
         vec![
-            "@Studio",
-            "execute",
-            "--folder",
-            "Notes",
-            "git status --short",
+            "-c",
+            "Studio",
+            "run",
+            "cua-driver",
+            "--",
+            "call",
+            "list_windows",
+            "{}",
         ],
-        vec!["@Studio", "execute", "git status --short"],
     ] {
         let args: Vec<_> = args.into_iter().map(str::to_owned).collect();
         assert!(Action::parse(&args).is_some());

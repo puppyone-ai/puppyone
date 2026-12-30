@@ -38,11 +38,23 @@ The final form preserves supported legacy Cloud groups.
 | `puppyone version --json` | Report the CLI version, distribution, build, OS and architecture |
 | `puppyone account login`, `account whoami [--json]`, `account logout` | Personal computer account |
 | `puppyone ls --json` | List personal computers or the current managed selection |
-| `puppyone '@NAME' inspect --json` | Inspect one authorized target |
-| `puppyone '@NAME' execute 'COMMAND'` | Execute the single quoted command within scope |
+| `puppyone -c NAME inspect --json` | Inspect one target |
+| `puppyone -c NAME apps ls [--available] [--enabled] [--updates] [--type system\|app]` | List visible Apps |
+| `puppyone -c NAME apps search QUERY` | Search the approved catalog |
+| `puppyone -c NAME apps inspect ID` | Check version, health, enabled and callable |
+| `puppyone -c NAME apps install\|update\|repair\|uninstall\|enable\|disable ID` | Request one authorized change |
+| `puppyone -c NAME apps skill ID` or `apps describe ID [OPERATION]` | Read version-specific guidance or operations |
+| `puppyone -c NAME run [-it] [-d] [-w DIR] [-e KEY=VALUE] ID [-- ARG...]` | Preserve native arguments, streams and exit status |
+| `puppyone -c NAME apps status\|cancel RUN_ID` | Check or cancel a background job before its lease expires |
 | `puppyone --version` | Print the CLI version with no other side effects |
 | `puppyone help open`, `puppyone help check` | Print command help |
 | `puppyone help cloud` | Print Cloud help |
+
+Use `-i` to forward stdin and `-t` for an App-owned PTY. `-d` needs a separate
+grant and returns a run ID. Chat cannot detach. Place `--json` or `--timeout 30s`
+before the first `--`. Use `-c local` for the authenticated local Server.
+The legacy project form `--folder` never grants the Execute App. Stop after
+a lost or ambiguous outcome and check state before repeating any change.
 
 Unknown root commands are handed to the Cloud parser. A failed local command
 never falls through to Cloud.

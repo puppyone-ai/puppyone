@@ -37,7 +37,7 @@ async function skill(argv, options = {}) {
   assert.match(description, /another computer or device/);
   assert.match(description, /my Mac at home/);
   assert.match(description, /authorization requirements/);
-  assert.match(frontmatter, /^  version: "1\.2\.0"$/m, "entry and CLI have independent lifecycles");
+  assert.match(frontmatter, /^  version: "1\.3\.0"$/m, "entry and CLI have independent lifecycles");
   assert.match(frontmatter, /^  bootstrap: true$/m);
   // Agent discovery and the live CLI guide must agree on the phone route.
   const native = read("native/guide.md");
@@ -50,8 +50,8 @@ async function skill(argv, options = {}) {
     assert.doesNotMatch(text, /cua-driver mcp|execute[^\n]*cua-driver|puppyone @?\S+ device /);
   }
   assert.doesNotMatch(entry, /cua-driver (call|describe)/, "driver examples ship in the CLI guide only");
-  assert.ok(native.includes("cua-driver call list_windows '{}'"));
-  assert.ok(native.includes("cua-driver describe get_window_state"));
+  assert.ok(native.includes("run cua-driver -- call list_windows '{}'"));
+  assert.ok(native.includes("run cua-driver -- describe get_window_state"));
   assert.match(native, /cannot open a remote Computer Use session/);
   assert.match(native, /attachment ID is not an ADB serial/);
   assert.match(entry, /```bash\npuppyone skill\n```/);

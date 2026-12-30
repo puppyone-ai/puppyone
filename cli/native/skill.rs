@@ -10,8 +10,9 @@ const GUIDE: &str = include_str!("guide.md");
 const CHAT_ONLY: &str = "Personal computer access is disabled in this build.
 Only an active Chat selection can grant access. In that session, run
 `puppyone ls --json` and use the exact selected alias. If unavailable, stop.
-Example for a confirmed selection with an assigned project:
-`puppyone '@Studio' execute 'git status --short'`.
+Example for a confirmed selection:
+`puppyone -c Studio apps ls --available --json`. Read apps skill ID before
+using `puppyone -c Studio run ID -- ARGS`. Never bypass a denied App.
 Phones are host resources. This Chat selection supplies no phone directory
 or control grant. Stop here for phone requests. Computer Use requires the
 Cua Driver CLI (`cua-driver`) on the owning computer, never MCP.

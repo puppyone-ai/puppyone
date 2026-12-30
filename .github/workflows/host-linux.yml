@@ -26,6 +26,7 @@ on:
       - 'tests/config/**'
       - 'client/**'
       - 'cli/**'
+      - 'headless-apps/**'
       - 'agent/**'
       - 'shared/rust/**'
       - 'vendor/**'

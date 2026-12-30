@@ -1,195 +1,70 @@
+use super::parser::{Action, Filter};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use po_client::{
-    application::{
-        apps,
-        computers::remote_commands::{self, Scope},
-    },
+    application::{apps, computers::remote_commands},
     server_access::{
         ServerError,
         connections::ServerConnections,
-        execute::{
-            Output,
-            cli::{Listing, valid_command, write_list},
-        },
+        execute::cli::{Listing, Managed, write_list},
     },
 };
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, Write};
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub(super) enum Action<'a> {
-    Help,
-    Version,
-    VersionJson,
-    Skill,
-    ManageSkill(super::skill::Mode),
-    Login,
-    Logout,
-    Whoami {
-        json: bool,
-    },
-    List {
-        json: bool,
-    },
-    Inspect {
-        computer: &'a str,
-        json: bool,
-    },
-    App {
-        computer: &'a str,
-        action: apps::Action,
-        id: Option<&'a str>,
-        json: bool,
-    },
-    Execute {
-        computer: &'a str,
-        scope: Scope<'a>,
-        script: &'a str,
-    },
-}
-
-fn valid_name(value: &str) -> bool {
-    !value.trim().is_empty() && !value.starts_with('-') && !value.chars().any(char::is_control)
-}
-impl<'a> Action<'a> {
-    pub(super) fn parse(args: &'a [String]) -> Option<Self> {
-        let Some((first, rest)) = args.split_first() else {
-            return Some(Self::Help);
-        };
-        let json = |args: &[String]| match args {
-            [] => Some(false),
-            [flag] if flag == "--json" => Some(true),
-            _ => None,
-        };
-        match first.as_str() {
-            "help" | "-h" | "--help" if rest.is_empty() => Some(Self::Help),
-            "-V" | "--version" if rest.is_empty() => Some(Self::Version),
-            "version" if matches!(rest, [flag] if flag == "--json") => Some(Self::VersionJson),
-            "account"
-                if matches!(
-                    rest.first().map(String::as_str),
-                    Some("login" | "logout" | "whoami")
-                ) =>
-            {
-                Self::parse(rest)
-            }
-            "skill" if rest.is_empty() => Some(Self::Skill),
-            "skill" if matches!(rest, [flag] if flag == "--help" || flag == "-h") => {
-                Some(Self::Help)
-            }
-            "skill" => super::skill::Mode::parse(rest).map(Self::ManageSkill),
-            "login" if rest.is_empty() => Some(Self::Login),
-            "logout" if rest.is_empty() => Some(Self::Logout),
-            "ls" => Some(Self::List { json: json(rest)? }),
-            "whoami" => Some(Self::Whoami { json: json(rest)? }),
-            _ => {
-                let computer = first.strip_prefix('@').filter(|v| valid_name(v))?;
-                let (op, params) = rest.split_first()?;
-                match op.as_str() {
-                    "inspect" => Some(Self::Inspect {
-                        computer,
-                        json: json(params)?,
-                    }),
-                    "app" => {
-                        let (op, tail) = params.split_first()?;
-                        let action = match op.as_str() {
-                            "ls" => apps::Action::List,
-                            "inspect" => apps::Action::Inspect,
-                            "install" => apps::Action::Install,
-                            "update" => apps::Action::Update,
-                            "repair" => apps::Action::Repair,
-                            "uninstall" => apps::Action::Uninstall,
-                            _ => return None,
-                        };
-                        let (id, flags) = if action == apps::Action::List {
-                            (None, tail)
-                        } else {
-                            let (id, flags) = tail.split_first()?;
-                            if !apps::valid_id(id) {
-                                return None;
-                            }
-                            (Some(id.as_str()), flags)
-                        };
-                        Some(Self::App {
-                            computer,
-                            action,
-                            id,
-                            json: json(flags)?,
-                        })
-                    }
-                    "execute" => {
-                        let (script, options) = params.split_last()?;
-                        let scope = match options {
-                            [] if script != "--scope" && script != "--folder" => Scope::Auto,
-                            [key, val] if key == "--scope" && val == "computer" => Scope::Computer,
-                            [key, val] if key == "--folder" && valid_name(val) => {
-                                Scope::Folder(val)
-                            }
-                            _ => return None,
-                        };
-                        valid_command(script).then_some(Self::Execute {
-                            computer,
-                            scope,
-                            script,
-                        })
-                    }
-                    _ => None,
-                }
-            }
-        }
+fn failure(e: ServerError) -> String {
+    if e.outcome_unknown || e.code == "outcome_unknown" {
+        "outcome_unknown: Check the target before another request. Do not retry automatically."
+            .into()
+    } else {
+        format!("{}: Apps request failed.", e.code)
     }
 }
-
-pub(super) fn inspect(
-    row: &Listing,
-    scopes: Option<&[remote_commands::Candidate<'_>]>,
+fn list(
+    mut rows: Vec<Listing>,
+    filter: Filter<'_>,
     json: bool,
     out: &mut impl Write,
-) -> Result<(), String> {
+) -> Result<u32, String> {
+    rows.retain(|r| {
+        (!filter.online || r.status == "online" || r.status == "selected")
+            && filter.kind.is_none_or(|k| k == r.kind)
+            && filter.os.is_none_or(|os| os.eq_ignore_ascii_case(&r.os))
+    });
+    write_list(&rows, json, out)?;
+    Ok(0)
+}
+fn inspect(row: &Listing, json: bool, out: &mut impl Write) -> Result<u32, String> {
     if json {
-        let mut value = serde_json::to_value(row).map_err(|e| e.to_string())?;
-        if let Some(scopes) = scopes {
-            value["execute"] = serde_json::json!({"scopes":scopes});
+        let mut data = serde_json::to_value(row).map_err(|e| e.to_string())?;
+        if let Some(devices) = &row.attachments {
+            data["resources"] = serde_json::json!({"devices":devices})
         }
-        writeln!(out, "{value}").map_err(|e| e.to_string())?;
+        writeln!(out, "{data}").map_err(|e| e.to_string())?;
     } else {
         write_list(std::slice::from_ref(row), false, out)?;
-        if let Some(choices) = scopes {
-            if choices.is_empty() {
-                writeln!(out, "No available command scopes.").map_err(|e| e.to_string())?;
-            }
-            for choice in choices {
-                writeln!(out, "  {}", choice.label()).map_err(|e| e.to_string())?;
-            }
+    }
+    Ok(0)
+}
+fn review(action: &Action<'_>, id: &str, confirm: impl FnOnce(&str) -> bool) -> Result<(), String> {
+    if let Action::Run {
+        computer, request, ..
+    } = action
+        && request.id == "execute"
+    {
+        let details = format!(
+            "Run the high-privilege Execute App once?\nComputer {computer:?} ({id})\nCommand {:?}\nDirectory {:?}\nInteractive {}  PTY {}  Background {}\nEnvironment keys {:?}",
+            request.args,
+            request.workdir,
+            request.interactive,
+            request.tty,
+            request.detach,
+            request.env.keys()
+        );
+        if details.len() > 1024 || !confirm(&details) {
+            return Err("approval_denied: Execute was not approved.".into());
         }
     }
     Ok(())
 }
-
-// Project choice stays on the initiating computer, outside the SSH command.
-// Never take a default or read a choice from piped data.
-fn choose_project(labels: &[String], err: &mut impl Write) -> Option<usize> {
-    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
-        return None;
-    }
-    for (i, label) in labels.iter().enumerate() {
-        writeln!(err, "  {}  {label}", i + 1).ok()?;
-    }
-    write!(err, "Choose a scope (Enter to cancel): ").ok()?;
-    err.flush().ok()?;
-    let mut line = String::new();
-    io::stdin().read_line(&mut line).ok()?;
-    line.trim().parse::<usize>().ok()?.checked_sub(1)
-}
-
-const UNKNOWN: &str = "outcome_unknown: Command outcome unknown. Do not retry automatically.";
-
-fn failure(error: ServerError) -> String {
-    if error.outcome_unknown {
-        UNKNOWN.to_owned()
-    } else {
-        format!("{}: Server request failed.", error.code)
-    }
-}
-
 pub(super) async fn execute(
     servers: &ServerConnections,
     action: Action<'_>,
@@ -197,88 +72,163 @@ pub(super) async fn execute(
     err: &mut impl Write,
     confirm: impl FnOnce(&str) -> bool,
 ) -> Result<u32, String> {
-    // Opt-in timings contain no target, identity, arguments, or output.
-    let trace = matches!(action, Action::Execute { .. })
-        && std::env::var("PUPPYONE_CLI_TIMINGS").as_deref() == Ok("1");
-    let start = std::time::Instant::now();
-    let devices = remote_commands::directory(servers).await.map_err(failure)?;
-    let directory_ms = start.elapsed().as_millis();
-    if let Action::List { json } = action {
-        let rows = devices.iter().map(Listing::device).collect::<Vec<_>>();
-        write_list(&rows, json, out)?;
-        return Ok(0);
+    let action = action.normalize()?;
+    let devices = servers.catalog().await.map_err(failure)?;
+    if let Action::List { json, filter } = action {
+        let rows = devices.iter().map(Listing::device).collect();
+        return list(rows, filter, json, out);
     }
-    if let Action::Inspect { computer, json } = action {
-        let d = remote_commands::resolve(&devices, computer)?;
-        inspect(
-            &Listing::device(d),
-            Some(&remote_commands::candidates(d)),
-            json,
-            out,
-        )?;
-        return Ok(0);
+    let computer = action.target().ok_or("invalid_request: Missing target.")?;
+    let device = remote_commands::resolve(&devices, computer)?;
+    if let Action::Inspect { json, .. } = action {
+        return inspect(&Listing::device(device), json, out);
     }
-    if let Action::App {
-        computer,
+    review(&action, &device.id, confirm)?;
+    let session = apps::connect(servers, &devices, computer)
+        .await
+        .map_err(failure)?;
+    dispatch(session, action, out, err).await
+}
+
+pub(super) async fn managed(ctx: Managed, action: Action<'_>) -> Result<u32, String> {
+    let mut out = io::stdout();
+    match action {
+        Action::List { filter, json } => list(ctx.list().await?, filter, json, &mut out),
+        Action::Inspect { computer, json } => {
+            inspect(&ctx.inspect(computer).await?, json, &mut out)
+        }
+        Action::Execute {
+            scope: remote_commands::Scope::Computer | remote_commands::Scope::Folder(_),
+            ..
+        } => Err("not_allowed: Chat cannot change scope.".into()),
+        action => {
+            let action = action.normalize()?;
+            let name = action
+                .target()
+                .ok_or("not_allowed: Account commands are unavailable in Chat.")?;
+            dispatch(ctx.apps(name).await?, action, &mut out, &mut io::stderr()).await
+        }
+    }
+}
+
+pub(super) async fn local(action: Action<'_>) -> Result<u32, String> {
+    let action = action.normalize()?;
+    review(
+        &action,
+        "local",
+        po_platform::platform::desktop::confirm_computer_command,
+    )?;
+    let session = apps::local().await.map_err(failure)?;
+    if let Action::Inspect { json, .. } = action {
+        let row = Listing {
+            name: "local".into(),
+            os: std::env::consts::OS.into(),
+            status: "online".into(),
+            id: Some("local".into()),
+            kind: "local".into(),
+            attachments: None,
+        };
+        return inspect(&row, json, &mut io::stdout());
+    }
+    dispatch(session, action, &mut io::stdout(), &mut io::stderr()).await
+}
+
+struct Capture(Vec<u8>);
+impl Write for Capture {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        if self.0.len() + b.len() > 4 * 1024 * 1024 {
+            return Err(io::Error::other("Use raw streams for large output"));
+        }
+        self.0.extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+async fn dispatch(
+    session: apps::Session,
+    action: Action<'_>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<u32, String> {
+    if let Action::Run { request, json, .. } = action {
+        if !json || request.detach {
+            return session
+                .run(*request, tokio::io::stdin(), out, err)
+                .await
+                .map_err(failure);
+        }
+        let (mut stdout, mut stderr) = (Capture(vec![]), Capture(vec![]));
+        let code = session
+            .run(*request, tokio::io::stdin(), &mut stdout, &mut stderr)
+            .await
+            .map_err(failure)?;
+        let result = serde_json::json!({"exit_code":code,"stdout_base64":STANDARD.encode(stdout.0),"stderr_base64":STANDARD.encode(stderr.0)});
+        writeln!(out, "{result}").map_err(|e| e.to_string())?;
+        return Ok(code);
+    }
+    let Action::App {
         action,
         id,
         json,
-    } = action
-    {
-        let request = apps::Request {
-            action,
-            id: id.map(str::to_owned),
-        };
-        let result = apps::request(servers, &devices, computer, &request)
-            .await
-            .map_err(failure)?;
-        let data = if json {
-            serde_json::to_string(&result)
-        } else {
-            serde_json::to_string_pretty(&result)
-        }
-        .map_err(|e| e.to_string())?;
-        writeln!(out, "{data}").map_err(|e| e.to_string())?;
-        return Ok(0);
-    }
-    let Action::Execute {
-        computer,
-        scope,
-        script,
+        filter,
+        ..
     } = action
     else {
-        return Err("Expected a computer command.".into());
+        return Err("invalid_request: Expected Apps request.".into());
     };
-    let selected = remote_commands::select(&devices, computer, scope, |labels| {
-        choose_project(labels, err)
-    })?;
-    let details = format!(
-        "Run this command once?\n\nComputer  {:?} ({})\nScope  {}\nCommand  {script:?}",
-        selected.device.name,
-        selected.device.id,
-        selected.scope.label()
-    );
-    if details.len() > 1024 {
-        return Err("Command is too long to review safely.".into());
-    }
-    if !confirm(&details) {
-        return Err("approval_denied: Command not approved or confirmation unavailable.".into());
-    }
-    let dispatch = std::time::Instant::now();
-    let mut command = selected.execute(servers, script).await.map_err(failure)?;
-    let dispatch_ms = dispatch.elapsed().as_millis();
-    let receive = std::time::Instant::now();
-    loop {
-        match command.next_output().await.map_err(|_| UNKNOWN)? {
-            Output::Stdout(bytes) => out.write_all(&bytes).and_then(|_| out.flush()),
-            Output::Stderr(bytes) => err.write_all(&bytes).and_then(|_| err.flush()),
-            Output::Exit(code) => {
-                if trace {
-                    let _=writeln!(err,"puppyone timings directory_ms={directory_ms} dispatch_ms={dispatch_ms} receive_ms={}",receive.elapsed().as_millis());
-                }
-                return Ok(code);
-            },
+    let request = apps::Request {
+        action,
+        id: id.map(str::to_owned),
+    };
+    let mut result = session.request(&request).await.map_err(failure)?;
+    match &mut result {
+        apps::Response::List(rows) => rows.retain(|row| {
+            (!filter.enabled || row.enabled)
+                && (!filter.available || row.callable)
+                && (!filter.updates || row.update_available)
+                && filter
+                    .kind
+                    .is_none_or(|k| (k == "system") == (row.origin == apps::Origin::System))
+        }),
+        apps::Response::Guide { skill, .. } if !json => {
+            writeln!(out, "{skill}").map_err(|e| e.to_string())?;
+            return Ok(0);
         }
-        .map_err(|_| UNKNOWN)?;
+        apps::Response::Description { operations, .. } if filter.operation.is_some() => {
+            operations.retain(|op| Some(op.as_str()) == filter.operation);
+            if operations.is_empty() {
+                return Err("unsupported_operation: No such declared operation.".into());
+            }
+        }
+        _ => {}
     }
+    let mut value = serde_json::to_value(&result).map_err(|e| e.to_string())?;
+    if let apps::Response::Inspect(app) = &result {
+        value["installation"] = if app.version.is_some() {
+            "installed"
+        } else {
+            "not_installed"
+        }
+        .into();
+        value["health"] = if app.version.is_none() {
+            "unknown"
+        } else if app.healthy {
+            "healthy"
+        } else {
+            "broken"
+        }
+        .into();
+        value["runtime"] = "on_demand".into();
+    }
+    let data = if json {
+        serde_json::to_string(&value)
+    } else {
+        serde_json::to_string_pretty(&value)
+    }
+    .map_err(|e| e.to_string())?;
+    writeln!(out, "{data}").map_err(|e| e.to_string())?;
+    Ok(0)
 }

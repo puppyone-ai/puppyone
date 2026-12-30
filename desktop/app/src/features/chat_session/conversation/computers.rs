@@ -134,7 +134,7 @@ fn rows(cx: &App) -> Vec<Peer> {
                 .filter(|_| status.is_none())
                 .map(|path| {
                     let name = device.path_label(path);
-                    let command = Target::resolve(device, &path.id);
+                    let command = None;
                     Folder {
                         id: path.id.clone(),
                         name,
@@ -142,12 +142,12 @@ fn rows(cx: &App) -> Vec<Peer> {
                     }
                 })
                 .collect();
-            if let Some(target) = Target::device(device).filter(|_| status.is_none()) {
+            if let Some(target) = Target::apps(device).filter(|_| status.is_none()) {
                 folders.insert(
                     0,
                     Folder {
                         id: target.folder_revision().0,
-                        name: t("hosts.exec.computer").into(),
+                        name: "Headless Apps".into(),
                         command: Some(target),
                     },
                 );

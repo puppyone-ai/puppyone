@@ -1,6 +1,7 @@
 //! Terminal client shipped beside Desktop. No Server bootstrap or incoming Server requests.
 mod account;
 mod commands;
+mod parser;
 mod skill;
 
 // Both native targets and the npm router take their public version from
@@ -15,7 +16,8 @@ fn version() -> &'static str {
         .version
 }
 
-use commands::Action;
+use parser::Action;
+#[cfg(test)]
 use po_client::application::computers::remote_commands::Scope;
 use po_client::server_access::{AVAILABLE, connections::runtime, execute::cli};
 use std::io::{self, Write};
@@ -30,25 +32,26 @@ const HELP: &str = "PuppyOne CLI
   puppyone account logout
   puppyone account whoami [--json]
   puppyone login | logout | whoami         Native compatibility aliases
-  puppyone ls [--json]
-  puppyone @COMPUTER inspect [--json]
-  puppyone @COMPUTER app ls [--json]
-  puppyone @COMPUTER app inspect|install|update|repair|uninstall ID [--json]
-      Personal computers only. Each app action requires its own grant on the target.
-  puppyone @COMPUTER execute [--scope computer | --folder NAME_OR_ID] 'COMMAND'
+  puppyone ls [--online] [--os macos|windows|linux] [--type personal|cloud]
+  puppyone -c COMPUTER inspect
+  puppyone -c COMPUTER apps ls [--available] [--enabled] [--updates] [--type system|app]
+  puppyone -c COMPUTER apps search QUERY
+  puppyone -c COMPUTER apps inspect|install|update|repair|uninstall|enable|disable ID
+  puppyone -c COMPUTER apps skill ID | apps describe ID [OPERATION]
+  puppyone -c COMPUTER apps status|cancel RUN_ID
+  puppyone -c COMPUTER run [-it] [-d] [-w DIR] [-e KEY=VALUE]... ID [-- ARG...]
 
-Use an exact computer name or ID. Quote '@COMPUTER' in PowerShell.
-Pass COMMAND as one literal argument for the target shell. Each command
-runs once. Do not retry an unknown outcome. Personal terminals sign in
-separately from Desktop and confirm each command on this computer.
-Chat uses only selected aliases from puppyone ls and their assigned scope.
-Account commands and explicit scope changes are unavailable in Chat.";
+Use -c or --computer with an exact name, ID or local. Chat uses selected aliases.
+Use --json or --timeout 30s before --. After -- every argument belongs to the App.
+-i forwards stdin. -t merges both streams into a PTY. -d requires a background grant.
+No implicit shell. Never retry an unknown outcome automatically.";
 
 fn diagnostic(action: Action<'_>, reason: &str) -> String {
     if matches!(
         action,
         Action::Whoami { json: true }
-            | Action::List { json: true }
+            | Action::List { json: true, .. }
+            | Action::Run { json: true, .. }
             | Action::Inspect { json: true, .. }
             | Action::App { json: true, .. }
     ) {
@@ -68,7 +71,9 @@ fn main() {
         .skip(1)
         .map(|v| v.into_string())
         .collect::<Result<Vec<_>, _>>();
-    let code = match args.as_deref().ok().and_then(Action::parse) {
+    let plan = args.as_deref().ok().and_then(Action::plan);
+    let deadline = plan.as_ref().and_then(|p| p.1);
+    let code = match plan.map(|p| p.0) {
         Some(Action::Help) => {
             let _ = writeln!(io::stdout(), "{HELP}");
             0
@@ -84,6 +89,7 @@ fn main() {
                     "cli": version(),
                     "build": option_env!("PUPPYONE_BUILD_VERSION").filter(|v| !v.is_empty()),
                     "distribution": "native",
+                    "apps_protocol": 2,
                     "platform": std::env::consts::OS,
                     "arch": std::env::consts::ARCH,
                 })
@@ -100,7 +106,7 @@ fn main() {
                 125
             }
         },
-        Some(action) => match run(action) {
+        Some(action) => match run(action.clone(), deadline) {
             Ok(code) => code as i32,
             Err(reason) => {
                 let _ = writeln!(io::stderr(), "{}", diagnostic(action, &reason));
@@ -115,47 +121,39 @@ fn main() {
     std::process::exit(code);
 }
 
-fn run(action: Action<'_>) -> Result<u32, String> {
-    // Check both signals before opening the personal account or credential store.
+fn run(action: Action<'_>, deadline: Option<u64>) -> Result<u32, String> {
+    let timed = async {
+        if let Some(ms) = deadline {
+            let mutating = matches!(&action, Action::Run { .. } | Action::Execute { .. })
+                || matches!(&action,Action::App{action:a,..} if a.writes());
+            tokio::time::timeout(std::time::Duration::from_millis(ms), dispatch(action))
+                .await
+                .map_err(|_| {
+                    if mutating {
+                        "outcome_unknown: Deadline reached. Check the target before retrying."
+                    } else {
+                        "timeout: Request timed out."
+                    }
+                })?
+        } else {
+            dispatch(action).await
+        }
+    };
+    runtime().block_on(timed)
+}
+async fn dispatch(action: Action<'_>) -> Result<u32, String> {
     if let Some(result) = cli::managed() {
-        let context = result?;
-        let mut out = io::stdout();
-        return runtime().block_on(async {
-            match action {
-                Action::List { json } => {
-                    cli::write_list(&context.list().await?, json, &mut out)?;
-                    Ok(0)
-                }
-                Action::Inspect { computer, json } => {
-                    let row = context.inspect(computer).await?;
-                    commands::inspect(&row, None, json, &mut out)?;
-                    Ok(0)
-                }
-                Action::Execute {
-                    computer,
-                    script,
-                    scope: Scope::Auto,
-                } => {
-                    context
-                        .execute(computer, script, &mut out, &mut io::stderr())
-                        .await
-                }
-                Action::App { .. } => {
-                    Err("not_allowed: Apps access is unavailable in this Chat session.".into())
-                }
-                Action::Execute { .. } => {
-                    Err("Explicit scope changes are unavailable in Chat.".into())
-                }
-                _ => Err("Account commands are unavailable in Chat.".into()),
-            }
-        });
+        return commands::managed(result?, action).await;
+    }
+    if action.target() == Some("local") {
+        return commands::local(action).await;
     }
     if !AVAILABLE && !matches!(action, Action::Logout) {
         return Err("unavailable: Remote computers are unavailable in this build.".into());
     }
-    runtime().block_on(async {
+    {
         let mut session = account::Session::open().await?;
-        let result = match session.authorize(action).await {
+        let result = match session.authorize(&action).await {
             Ok(Some(servers)) => {
                 let (mut out, mut err) = (io::stdout(), io::stderr());
                 tokio::select! {
@@ -171,7 +169,7 @@ fn run(action: Action<'_>) -> Result<u32, String> {
         };
         session.close().await?;
         result
-    })
+    }
 }
 
 #[cfg(test)]

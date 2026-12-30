@@ -2,7 +2,7 @@ use super::*;
 use po_server_runtime::testing::{FOLDER, fake};
 
 #[tokio::test]
-async fn only_the_selected_alias_and_current_turn_can_execute() {
+async fn direct_execute_is_rejected_even_for_the_selected_alias() {
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(root.path().to_owned());
     let servers = ServerConnections::new(cloud.clone());
@@ -31,8 +31,8 @@ async fn only_the_selected_alias_and_current_turn_can_execute() {
     args[1] = "CNM".into();
     #[cfg(unix)]
     {
-        assert_eq!(invoke(&dir, &args, &mut out, &mut err).await.unwrap(), 0);
-        assert_eq!(out, b"ok\n");
+        assert_eq!(invoke(&dir, &args, &mut out, &mut err).await.unwrap(), 2);
+        assert!(cloud.tunnels.lock().unwrap().is_empty());
     }
     drop(lease);
     let failure = invoke(&dir, &args, &mut out, &mut err).await.unwrap_err();
@@ -86,7 +86,7 @@ async fn stalled_request_does_not_block_a_second_caller_and_both_end_with_the_tu
 
 #[cfg(unix)]
 #[tokio::test]
-async fn dropping_the_lease_stops_two_concurrent_remote_processes() {
+async fn a_project_selection_cannot_turn_into_apps_access() {
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(root.path().to_owned());
     let servers = ServerConnections::new(cloud.clone());
@@ -98,40 +98,13 @@ async fn dropping_the_lease_stops_two_concurrent_remote_processes() {
     )
     .await
     .unwrap();
-    let launch = |name: &'static str| {
-        let dir = Path::new(&lease.reference.endpoint).to_owned();
-        tokio::spawn(async move {
-            let script = format!("echo started > {name}; sleep 2; echo late > {name}.late");
-            let args = ["execute", "Mac", &script].map(str::to_owned);
-            invoke(&dir, &args, &mut Vec::new(), &mut Vec::new()).await
-        })
-    };
-    let (a, b) = (launch("one"), launch("two"));
-    timeout(Duration::from_secs(4), async {
-        while !root.path().join("one").exists() || !root.path().join("two").exists() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
-    drop(lease);
-    for job in [a, b] {
-        assert!(
-            timeout(Duration::from_secs(1), job)
-                .await
-                .unwrap()
-                .unwrap()
-                .is_err()
-        );
-    }
-    tokio::time::sleep(Duration::from_millis(2150)).await;
-    for file in ["one.late", "two.late"] {
-        assert!(
-            !root.path().join(file).exists(),
-            "{file} outlived the lease"
-        );
-    }
-    assert_eq!(cloud.tunnels.lock().unwrap().len(), 2);
+    let args = ["apps", "Mac"].map(str::to_owned);
+    let dir = Path::new(&lease.reference.endpoint);
+    assert_eq!(
+        invoke(dir, &args, &mut vec![], &mut vec![]).await.unwrap(),
+        125
+    );
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -142,7 +115,7 @@ async fn removing_a_computer_before_dispatch_prevents_a_tunnel() {
     let device = servers.catalog().await.unwrap().remove(0);
     let lease = Lease::open_checked(
         servers,
-        CommandAccess::Folder(Target::resolve(&device, FOLDER).unwrap()),
+        CommandAccess::Folder(Target::apps(&device).unwrap()),
         "CNM".into(),
         Some(Arc::new(|| Box::pin(async { false }))),
     )
@@ -150,79 +123,9 @@ async fn removing_a_computer_before_dispatch_prevents_a_tunnel() {
     .unwrap();
     let dir = Path::new(&lease.reference.endpoint);
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let args = ["execute", "CNM", "echo ok"].map(str::to_owned);
-    assert_eq!(invoke(dir, &args, &mut out, &mut err).await.unwrap(), 125);
-    assert!(String::from_utf8(err).unwrap().contains("No command sent"));
-    assert!(cloud.tunnels.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn folder_question_waits_for_exec_and_cancellation_is_final_for_the_turn() {
-    let root = tempfile::tempdir().unwrap();
-    let cloud = fake(root.path().to_owned());
-    let servers = ServerConnections::new(cloud.clone());
-    let device = servers.catalog().await.unwrap().remove(0);
-    let (request, mut question) = oneshot::channel();
-    let access = CommandAccess::Ask {
-        folders: vec![Target::resolve(&device, FOLDER).unwrap()],
-        request,
-    };
-    let lease = Lease::open(servers, access, "CNM".into()).await.unwrap();
-    let dir = Path::new(&lease.reference.endpoint);
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    let mut args = ["execute", "other", "echo ok"].map(str::to_owned);
-    assert_eq!(invoke(dir, &args, &mut out, &mut err).await.unwrap(), 2);
-    assert!(matches!(
-        question.try_recv(),
-        Err(oneshot::error::TryRecvError::Empty)
-    ));
-    args[1] = "CNM".into();
-    let (result, ()) = tokio::join!(invoke(dir, &args, &mut out, &mut err), async {
-        drop(
-            timeout(Duration::from_secs(3), question)
-                .await
-                .unwrap()
-                .unwrap(),
-        )
-    });
-    assert_eq!(result.unwrap(), 125);
+    let args = ["apps", "CNM"].map(str::to_owned);
     assert_eq!(invoke(dir, &args, &mut out, &mut err).await.unwrap(), 125);
     assert!(cloud.tunnels.lock().unwrap().is_empty());
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn simultaneous_commands_use_one_explicit_project_choice() {
-    let root = tempfile::tempdir().unwrap();
-    let cloud = fake(root.path().to_owned());
-    let servers = ServerConnections::new(cloud.clone());
-    let device = servers.catalog().await.unwrap().remove(0);
-    let chosen = Target::resolve(&device, FOLDER).unwrap();
-    let mut stale = chosen.clone();
-    stale.revision += 1;
-    let (request, question) = oneshot::channel();
-    let access = CommandAccess::Ask {
-        folders: vec![stale, chosen],
-        request,
-    };
-    let lease = Lease::open(servers, access, "CNM".into()).await.unwrap();
-    let dir = Path::new(&lease.reference.endpoint);
-    let args = ["execute", "CNM", "echo ok"].map(str::to_owned);
-    let run = || async {
-        let mut out = Vec::new();
-        let code = invoke(dir, &args, &mut out, &mut Vec::new()).await.unwrap();
-        assert_eq!((code, out), (0, b"ok\n".to_vec()));
-    };
-    timeout(Duration::from_secs(5), async {
-        tokio::join!(run(), run(), async {
-            let reply = question.await.unwrap();
-            assert!(cloud.tunnels.lock().unwrap().is_empty());
-            reply.send(1).unwrap();
-        });
-    })
-    .await
-    .unwrap();
-    assert_eq!(cloud.tunnels.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -267,37 +170,18 @@ async fn chat_cli_lists_only_live_selections_and_never_borrows_another_chats_lea
     let rows = load(&b).list().await.unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].name, "Ding");
-    assert!(
-        load(&b)
-            .execute("CNM", "hostname", &mut vec![], &mut vec![])
-            .await
-            .is_err()
-    );
+    assert!(load(&b).apps("CNM").await.is_err());
     assert!(cloud.tunnels.lock().unwrap().is_empty());
     let old = load(&a);
     drop(first);
-    assert!(
-        old.execute("CNM", "hostname", &mut vec![], &mut vec![])
-            .await
-            .is_err()
-    );
+    assert!(old.apps("CNM").await.is_err());
     assert_eq!(load(&a).list().await.unwrap().len(), 1);
     a.clear().unwrap();
     assert!(load(&a).list().await.unwrap().is_empty());
     assert_eq!(load(&b).list().await.unwrap().len(), 1);
     assert!(cloud.tunnels.lock().unwrap().is_empty());
-    #[cfg(unix)]
-    {
-        let mut out = vec![];
-        assert_eq!(
-            load(&b)
-                .execute("Ding", "printf good", &mut out, &mut vec![])
-                .await
-                .unwrap(),
-            0
-        );
-        assert_eq!(out, b"good");
-    }
+    assert!(load(&b).apps("Ding").await.is_err());
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -314,6 +198,10 @@ fn attached_devices_are_in_the_owner_json_only() {
     write_list(&[Listing::device(&device)], true, &mut output).unwrap();
     let rows: serde_json::Value = serde_json::from_slice(&output).unwrap();
     assert_eq!(rows[0]["attachments"][0]["id"], serde_json::json!(id));
+    assert_eq!(
+        rows[0]["resources"]["devices"][0]["id"],
+        serde_json::json!(id)
+    );
     assert_eq!(rows[0]["status"], "offline");
     let from_ipc: Listing = serde_json::from_value(rows[0].clone()).unwrap();
     assert!(from_ipc.attachments.is_none());
