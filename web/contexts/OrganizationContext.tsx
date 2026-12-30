@@ -9,7 +9,7 @@ import {
   type OrgMember,
 } from '@/client/application/projects/organizations';
 import { useDirectory, useWithdrawDirectories } from '@/lib/hooks/useDirectory';
-import { revealOrganization } from '@/features/workspace/organizationReveal';
+import { revealOrganization } from '@/contexts/workspace/organizationReveal';
 import { useAuth } from '@/contexts/AccountProvider';
 
 interface OrganizationContextValue {
