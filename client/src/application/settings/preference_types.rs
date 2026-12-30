@@ -236,9 +236,9 @@ pub enum HomeSpaceLayout {
 #[serde(rename_all = "kebab-case")]
 pub enum ComputersPanel {
     /// The computer looked at is large, all the others are small below it.
-    #[default]
     OnePage,
     /// Every computer first; selecting one goes inside it.
+    #[default]
     TwoLevels,
 }
 
@@ -268,7 +268,7 @@ pub struct Experimental {
     pub device_wall: DeviceWall,
     /// Hide chat and terminal icons across the Default style's sidebar layouts.
     pub hide_sidebar_session_icons: bool,
-    /// Opt in to local iPhone Mirroring and its startup permission check.
+    /// Enable local iPhone Mirroring and its startup permission check on supported Macs.
     pub iphone_mirroring: bool,
     pub always_show_onboarding_coachmarks: bool,
     pub editor_tabs_in_header: bool,
@@ -323,11 +323,11 @@ pub struct Experimental {
 impl Default for Experimental {
     fn default() -> Self {
         Self {
-            sidebar_computers: false,
-            computers_panel: ComputersPanel::OnePage,
-            device_wall: DeviceWall::Pictures,
-            hide_sidebar_session_icons: false,
-            iphone_mirroring: false,
+            sidebar_computers: true,
+            computers_panel: ComputersPanel::default(),
+            device_wall: DeviceWall::default(),
+            hide_sidebar_session_icons: true,
+            iphone_mirroring: true,
             always_show_onboarding_coachmarks: false,
             editor_tabs_in_header: false,
             hidden_header: true,
@@ -702,15 +702,7 @@ impl Preferences {
             .then(|| value.pointer("/experimental/host_devices"))
             .flatten()
             .map(|v| v.as_bool().unwrap_or(false));
-        // Earlier builds hid session icons as part of the computer sidebar.
-        // Keep that appearance once, then persist the two choices independently.
-        let legacy_session_icons = value
-            .pointer("/experimental/hide_sidebar_session_icons")
-            .is_none();
         let mut p: Self = serde_json::from_value(value)?;
-        if legacy_session_icons {
-            p.experimental.hide_sidebar_session_icons = p.experimental.sidebar_computers;
-        }
         if let Some(automatic) = previous_access {
             p.automatic_computer_access = automatic;
         }

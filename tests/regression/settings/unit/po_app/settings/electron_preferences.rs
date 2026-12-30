@@ -1,6 +1,7 @@
 #[path = "electron_preference_parity_tests.rs"]
 mod parity_tests;
 use super::*;
+use crate::features::settings::{ComputersPanel, DeviceWall};
 use crate::platform::electron_import::Recent;
 use core::prelude::v1::test;
 use std::path::PathBuf;
@@ -256,6 +257,11 @@ fn legacy_keys_flags_and_unknown_values_follow_the_product_parsers() {
             && p.experimental.other_app_imports
     );
     assert!(!p.experimental.payments);
+    assert!(p.experimental.sidebar_computers);
+    assert_eq!(p.experimental.computers_panel, ComputersPanel::TwoLevels);
+    assert_eq!(p.experimental.device_wall, DeviceWall::Pictures);
+    assert!(p.experimental.hide_sidebar_session_icons);
+    assert!(p.experimental.iphone_mirroring);
     assert!(p.project_switcher_rail);
     assert!(p.files.show_hidden_files);
     assert_eq!(p.files.exclude_patterns, ["**/.git"]);
