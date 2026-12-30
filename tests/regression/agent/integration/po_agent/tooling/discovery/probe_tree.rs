@@ -43,6 +43,10 @@ fn probe_tree_fixture() {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     process::hide_console_std(&mut command);
+    #[expect(
+        clippy::zombie_processes,
+        reason = "The exit fixture must leave live descendants for the outer probe to reclaim"
+    )]
     let mut child = command.spawn().unwrap();
     if role == "root" {
         let deadline = Instant::now() + Duration::from_secs(10);
