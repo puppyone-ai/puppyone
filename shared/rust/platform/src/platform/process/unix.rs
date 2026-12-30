@@ -61,6 +61,16 @@ pub(super) fn isolate_tokio(command: &mut tokio::process::Command) {
     command.process_group(0);
 }
 
+pub(super) fn kill_probe_group(pgid: u32) {
+    if let Ok(group) = i32::try_from(pgid)
+        && group > 1
+    {
+        // SAFETY: only the isolated process group created for this probe.
+        // Never pass 0 (our own group) or -1 (every permitted process).
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
+}
+
 pub(super) fn terminate_child(child: &mut Child) {
     // Only signal the process group created by isolate(), never the GUI's group.
     unsafe {

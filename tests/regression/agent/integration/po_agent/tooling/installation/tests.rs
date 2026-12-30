@@ -212,11 +212,10 @@ fn reads_the_login_shell_environment_between_private_markers() {
             ("DISABLE_AUTO_UPDATE", "keep"),
         ]);
         let framed: crate::agent::tooling::discovery::bounded_process_probe::ProbeRunner = Rc::new(
-            |file, args, options| {
+            |file, args, _| {
                 Box::pin(async move {
                     assert_eq!(file, "/bin/zsh");
                     assert_eq!(args[0], "-ilc");
-                    assert!(options.isolated_process_group);
                     let marker = args[1]
                         .split('\'')
                         .nth(1)

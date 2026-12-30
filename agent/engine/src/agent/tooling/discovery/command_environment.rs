@@ -247,22 +247,12 @@ pub async fn read_user_command_environment(
     let abort = |signal: Option<&CancelSignal>| signal.map_or(Ok(()), CancelSignal::check);
     abort(options.signal.as_ref())?;
     let inherited = normalize_environment(options.env.iter(), &options.platform);
-    let run_probe = options
-        .run_probe
-        .clone()
-        .unwrap_or_else(default_probe_runner);
     let timeout_ms = options.timeout_ms.unwrap_or(policy::TIMEOUT_MS);
     let windows = options.platform == "win32";
     let read = if windows {
-        read_windows_command_environment(
-            &inherited,
-            &options.homedir,
-            options.signal.clone(),
-            &run_probe,
-            timeout_ms,
-        )
-        .await
+        read_windows_command_environment(&inherited, options.signal.as_ref(), timeout_ms).await
     } else {
+        let run_probe = options.run_probe.unwrap_or_else(default_probe_runner);
         read_posix_command_environment(
             &inherited,
             &options.platform,
@@ -363,7 +353,6 @@ async fn read_posix_command_environment(
             max_output_bytes: policy::MAX_OUTPUT_BYTES,
             label: "Desktop command environment".into(),
             platform: platform.to_string(),
-            isolated_process_group: true,
         },
     )
     .await?;

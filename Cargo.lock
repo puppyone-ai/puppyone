@@ -7196,7 +7196,6 @@ dependencies = [
  "base64",
  "blake3",
  "cap-std",
- "encoding_rs",
  "futures-util",
  "getrandom 0.3.4",
  "libc",

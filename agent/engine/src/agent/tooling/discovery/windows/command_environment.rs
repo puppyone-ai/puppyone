@@ -1,80 +1,77 @@
-//! `platform/windows/command-environment.mjs`: a new child of Desktop
-//! inherits its old PATH, so the persistent PATH is read afresh.
+//! Read persistent machine and user paths directly. A new child would
+//! inherit the host's stale PATH and can cause a visible console window.
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
-use crate::agent::tooling::discovery::bounded_process_probe::{ProbeOptions, ProbeRunner};
-use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::runtime::tasks::CancelSignal;
-use crate::platform::paths::flavor::{win32_is_absolute, win32_join};
-use serde_json::Value;
-use std::path::Path;
+use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::tooling::discovery::discovery_io_budget::run_discovery_io;
+use crate::platform::environment::windows_registry_string;
+use regex::Regex;
+use std::sync::LazyLock;
 
-/// `readWindowsCommandEnvironment({ env, homedir, signal, runProbe, timeoutMs })`.
+const MACHINE: &str = r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
+const USER: &str = r"HKCU\Environment";
+
 pub async fn read_windows_command_environment(
     env: &EnvMap,
-    homedir: &Path,
-    signal: Option<CancelSignal>,
-    run_probe: &ProbeRunner,
+    signal: Option<&CancelSignal>,
     timeout_ms: u64,
 ) -> AgentResult<EnvMap> {
-    let system_root = ["SystemRoot", "SYSTEMROOT", "windir"]
-        .iter()
-        .find_map(|key| env.get(*key).filter(|v| !v.is_empty()))
-        .filter(|root| win32_is_absolute(root))
-        .ok_or_else(|| AgentError::new("Windows system root unavailable."))?;
-    let file = win32_join(&[
-        system_root,
-        "System32",
-        "WindowsPowerShell",
-        "v1.0",
-        "powershell.exe",
-    ]);
-    let script = [
-        "$ErrorActionPreference='Stop'",
-        "[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false)",
-        "$m=[Environment]::GetEnvironmentVariables('Machine')",
-        "$u=[Environment]::GetEnvironmentVariables('User')",
-        "foreach($k in $m.Keys){[Environment]::SetEnvironmentVariable($k,[string]$m[$k],'Process')}",
-        "foreach($k in $u.Keys){if($k -ine 'Path'){[Environment]::SetEnvironmentVariable($k,[string]$u[$k],'Process')}}",
-        "$p=@($m['Path'],$u['Path']) | Where-Object { $null -ne $_ -and $_ -ne '' }",
-        "$v=@{PATH=[Environment]::ExpandEnvironmentVariables(($p -join ';'));PATHEXT=[Environment]::GetEnvironmentVariable('PATHEXT')}",
-        "[Console]::Write(($v | ConvertTo-Json -Compress))",
-    ]
-    .join("; ");
-    let result = run_probe(
-        file,
-        vec![
-            "-NoLogo".into(),
-            "-NoProfile".into(),
-            "-NonInteractive".into(),
-            "-Command".into(),
-            script,
-        ],
-        ProbeOptions {
-            env: Some(env.clone()),
-            cwd: Some(homedir.to_path_buf()),
-            signal,
-            timeout_ms,
-            max_output_bytes: 256 * 1024,
-            label: "Windows command environment".into(),
-            platform: "win32".into(),
-            isolated_process_group: false,
-        },
+    let inherited = env.clone();
+    run_discovery_io(
+        move || persistent_environment(inherited, windows_registry_string),
+        signal,
+        Some(timeout_ms),
     )
-    .await?;
-    if result.code != Some(0) {
-        return Err(AgentError::new("Windows environment failed."));
-    }
-    let values: Value = serde_json::from_str(result.stdout.trim_start_matches('\u{feff}'))
-        .map_err(|error| AgentError::new(error.to_string()))?;
-    let path = values
-        .get("PATH")
-        .and_then(Value::as_str)
-        .filter(|path| !path.contains('\0'))
-        .ok_or_else(|| AgentError::new("Windows PATH unavailable."))?;
-    let mut environment = env.clone();
-    environment.insert("PATH".into(), path.to_string());
-    if let Some(extensions) = values.get("PATHEXT").and_then(Value::as_str) {
-        environment.insert("PATHEXT".into(), extensions.to_string());
-    }
-    Ok(environment)
+    .await
 }
+
+pub(super) fn persistent_environment(
+    mut env: EnvMap,
+    read: impl Fn(&str, &str) -> Option<String>,
+) -> AgentResult<EnvMap> {
+    static VARIABLE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"%([^%]{1,255})%").expect("environment reference"));
+    let invalid = || AgentError::new("Windows PATH unavailable.");
+    let path = [read(MACHINE, "Path"), read(USER, "Path")]
+        .into_iter()
+        .flatten()
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>()
+        .join(";");
+    if path.is_empty() {
+        return Err(invalid());
+    }
+    // A recently installed tool can add both a variable and a PATH entry
+    // using it. Read only referenced values, never enumerate user secrets.
+    let mut expanded = String::new();
+    let mut offset = 0;
+    for (index, captures) in VARIABLE.captures_iter(&path).enumerate() {
+        if index >= 64 || expanded.len() > 128 * 1024 {
+            return Err(invalid());
+        }
+        let matched = captures.get(0).expect("whole match");
+        let name = &captures[1];
+        expanded.push_str(&path[offset..matched.start()]);
+        let variable = read(USER, name).or_else(|| read(MACHINE, name));
+        let value = variable.as_deref().or_else(|| {
+            env.iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.as_str())
+        });
+        expanded.push_str(value.unwrap_or(matched.as_str()));
+        offset = matched.end();
+    }
+    expanded.push_str(&path[offset..]);
+    if expanded.encode_utf16().count() > 32_767 {
+        return Err(invalid());
+    }
+    env.insert("PATH".into(), expanded);
+    if let Some(extensions) = read(USER, "PATHEXT").or_else(|| read(MACHINE, "PATHEXT")) {
+        env.insert("PATHEXT".into(), extensions);
+    }
+    Ok(env)
+}
+
+#[cfg(test)]
+#[path = "../../../../../../../tests/regression/agent/unit/po_agent/tooling/discovery/windows/command_environment.rs"]
+mod unit_tests;

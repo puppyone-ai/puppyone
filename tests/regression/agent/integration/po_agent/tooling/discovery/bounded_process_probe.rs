@@ -1,6 +1,38 @@
 #[allow(unused_imports)]
 use super::*;
 
+#[path = "probe_tree.rs"]
+mod tree_tests;
+
+#[test]
+fn a_saturated_probe_queue_respects_deadlines_and_cancellation_before_launch() {
+    use crate::agent::application::tests_support::run_local;
+    use crate::agent::runtime::tasks::Canceller;
+    run_local(async {
+        tokio::time::pause();
+        let slots = Semaphore::new(1);
+        let busy = slots.acquire().await.unwrap();
+        let cancel = Canceller::new();
+        // The missing executable would return a spawn error if we reached it.
+        let file = "/missing/queued-probe";
+        let options = ProbeOptions {
+            signal: Some(cancel.signal()),
+            ..Default::default()
+        };
+        let queued = run_with_slots(file, &[], options, &slots);
+        tokio::pin!(queued);
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        cancel.cancel(AgentError::new("cancel queued probe"));
+        assert!(queued.await.unwrap_err().message.contains("cancelled"));
+        let error = run_with_slots(file, &[], ProbeOptions::default(), &slots)
+            .await
+            .unwrap_err();
+        assert!(error.message.contains("timed out"));
+        drop(busy);
+        assert_eq!(slots.available_permits(), 1);
+    });
+}
+
 #[cfg(unix)]
 #[path = "probe_lifecycle_tests.rs"]
 mod lifecycle_tests;
@@ -103,7 +135,7 @@ mod windows_tests {
     }
 
     #[test]
-    fn windows_isolated_probe_timeout_reaps_descendants_via_subtree_guard() {
+    fn windows_default_probe_timeout_returns_promptly() {
         run_local(async {
             let started = Instant::now();
             let error = run_bounded_process_probe(
@@ -111,7 +143,6 @@ mod windows_tests {
                 &["/d".into(), "/c".into(), "ping -n 30 127.0.0.1 >nul".into()],
                 ProbeOptions {
                     timeout_ms: 250,
-                    isolated_process_group: true,
                     ..Default::default()
                 },
             )

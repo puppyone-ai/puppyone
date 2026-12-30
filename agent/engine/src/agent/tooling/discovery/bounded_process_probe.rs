@@ -14,6 +14,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::sync::Semaphore;
+
+// Shared by all providers and runtime hosts in this process. Queue time
+// consumes the caller's existing deadline, so stale work cannot pile up.
+static PROBE_SLOTS: Semaphore = Semaphore::const_new(8);
 
 /// `runBoundedProcessProbe(file, args, options)` options.
 #[derive(Clone)]
@@ -26,7 +31,6 @@ pub struct ProbeOptions {
     pub signal: Option<CancelSignal>,
     pub label: String,
     pub platform: String,
-    pub isolated_process_group: bool,
 }
 
 impl Default for ProbeOptions {
@@ -39,7 +43,6 @@ impl Default for ProbeOptions {
             signal: None,
             label: "Desktop process probe".into(),
             platform: node_platform().into(),
-            isolated_process_group: false,
         }
     }
 }
@@ -118,16 +121,35 @@ pub async fn run_bounded_process_probe(
     args: &[String],
     options: ProbeOptions,
 ) -> AgentResult<ProbeResult> {
+    run_with_slots(executable_path, args, options, &PROBE_SLOTS).await
+}
+
+async fn run_with_slots(
+    executable_path: &str,
+    args: &[String],
+    options: ProbeOptions,
+    slots: &Semaphore,
+) -> AgentResult<ProbeResult> {
     validate_launch(executable_path, args)?;
     let label = options.label.clone();
     let failure = |reason: &str| AgentError::new(format!("{label} {reason}"));
-    if options
-        .signal
-        .as_ref()
-        .is_some_and(CancelSignal::is_cancelled)
-    {
-        return Err(failure("was cancelled."));
-    }
+    let deadline =
+        tokio::time::Instant::now() + Duration::from_millis(options.timeout_ms.clamp(1, 10_000));
+    let cancelled = async {
+        match options.signal.as_ref() {
+            Some(signal) => {
+                signal.cancelled().await;
+            }
+            None => futures_util::future::pending::<()>().await,
+        }
+    };
+    tokio::pin!(cancelled);
+    let _slot = tokio::select! {
+        biased;
+        _ = &mut cancelled => return Err(failure("was cancelled.")),
+        _ = tokio::time::sleep_until(deadline) => return Err(failure("timed out.")),
+        slot = slots.acquire() => slot.expect("probe semaphore is never closed"),
+    };
     let inherited: EnvMap;
     let env = match options.env.as_ref() {
         Some(env) => env,
@@ -147,103 +169,56 @@ pub async fn run_bounded_process_probe(
     command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
+        .stderr(std::process::Stdio::piped());
     if let Some(cwd) = options.cwd.as_ref() {
         command.current_dir(cwd);
     }
     if let Some(env) = options.env.as_ref() {
         command.env_clear().envs(env);
     }
-    if options.isolated_process_group {
-        crate::platform::process::isolate_tokio(&mut command);
-    } else {
-        crate::platform::process::hide_console_window(&mut command);
+    if tokio::time::Instant::now() >= deadline {
+        return Err(failure("timed out."));
     }
-    let mut child = command.spawn().map_err(|error| {
-        #[cfg(test)]
-        if std::env::var_os("PUPPYONE_TEST_PROBE_DIAGNOSTICS").is_some() {
-            eprintln!("probe spawn: {executable_path} {error:?}");
-        }
-        let _ = error;
-        failure("could not start.")
-    })?;
-    let subtree = options
-        .isolated_process_group
-        .then(|| crate::platform::process::SubtreeGuard::attach_pid(child.id()));
-    let kill = |child: &mut tokio::process::Child| {
-        if subtree.as_ref().is_some_and(|guard| guard.terminate(true)) {
-            return;
-        }
-        let _ = child.start_kill();
-    };
+    let (mut child, group) = crate::platform::process::spawn_probe(&mut command)
+        .await
+        .map_err(|error| {
+            #[cfg(test)]
+            if std::env::var_os("PUPPYONE_TEST_PROBE_DIAGNOSTICS").is_some() {
+                eprintln!("probe spawn: {executable_path} {error:?}");
+            }
+            let _ = error;
+            failure("could not start.")
+        })?;
     let total = Arc::new(AtomicUsize::new(0));
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let limit = options.max_output_bytes;
-    let output = async {
-        // Stop as soon as either stream crosses the shared budget. Waiting for
-        // both streams to close lets a noisy child keep the other pipe open
-        // until the deadline instead of enforcing the output limit.
-        tokio::try_join!(
+    let collect = async {
+        let (stdout, stderr) = tokio::try_join!(
             read_bounded(stdout, total.clone(), limit),
             read_bounded(stderr, total.clone(), limit)
         )
+        .map_err(|_| failure("output exceeded the safety limit."))?;
+        // A CLI can close both pipes and then hang. Keep the same deadline
+        // and cancellation signal through the wait for the actual child.
+        let status = child.wait().await.map_err(|_| failure("could not wait."))?;
+        Ok((stdout, stderr, status))
     };
-    let deadline =
-        tokio::time::Instant::now() + Duration::from_millis(options.timeout_ms.clamp(1, 10_000));
-    let cancelled = async {
-        match options.signal.as_ref() {
-            Some(signal) => {
-                signal.cancelled().await;
-            }
-            None => futures_util::future::pending::<()>().await,
-        }
-    };
-    enum Outcome {
-        Output(Result<(Vec<u8>, Vec<u8>), ()>),
-        Timeout,
-        Cancelled,
-    }
     let outcome = tokio::select! {
-        output = output => Outcome::Output(output),
-        _ = tokio::time::sleep_until(deadline) => Outcome::Timeout,
-        _ = cancelled => Outcome::Cancelled,
+        biased;
+        _ = cancelled => Err(failure("was cancelled.")),
+        _ = tokio::time::sleep_until(deadline) => Err(failure("timed out.")),
+        result = collect => result,
     };
-    let (stdout, stderr) = match outcome {
-        Outcome::Output(Ok(output)) => output,
-        Outcome::Output(Err(())) => {
-            kill(&mut child);
+    // Even a successful wrapper may have left descendants with redirected
+    // pipes. Dropping the future also drops the group and the owned child.
+    drop(group);
+    let (stdout, stderr, status) = match outcome {
+        Ok(output) => output,
+        Err(error) => {
+            let _ = child.start_kill();
             let _ = child.wait().await;
-            return Err(failure("output exceeded the safety limit."));
-        }
-        Outcome::Timeout => {
-            kill(&mut child);
-            let _ = child.wait().await;
-            return Err(failure("timed out."));
-        }
-        Outcome::Cancelled => {
-            kill(&mut child);
-            let _ = child.wait().await;
-            return Err(failure("was cancelled."));
-        }
-    };
-    let status = tokio::select! {
-        status = child.wait() => status.map_err(|_| failure("could not start."))?,
-        _ = async {
-            match options.signal.as_ref() {
-                Some(signal) => { signal.cancelled().await; }
-                None => futures_util::future::pending::<()>().await,
-            }
-        } => {
-            kill(&mut child);
-            let _ = child.wait().await;
-            return Err(failure("was cancelled."));
-        },
-        _ = tokio::time::sleep_until(deadline) => {
-            kill(&mut child);
-            let _ = child.wait().await;
-            return Err(failure("timed out."));
+            return Err(error);
         }
     };
     let signal = crate::platform::process::exit_signal_name(&status);
