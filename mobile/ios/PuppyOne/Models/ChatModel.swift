@@ -138,7 +138,7 @@ final class ChatModel: Identifiable {
             c: v.computerId,
             admission: admission,
             f: folder,
-            a: folder == nil ? AgentKind(cloudId: v.agentId).rawValue : v.agentId,
+            a: v.agentId,
             model: nil,
             t: v.title,
             tm: updated.map(Chat.compactTime) ?? "",
@@ -258,7 +258,7 @@ final class ChatModel: Identifiable {
     }
 
     /// Updates summary fields from a fetched `SessionInfo` in place, writing only changed properties.
-    func update(fromSession row: SessionInfo, isOpen: Bool, computerName: String?, personal: Bool = false) {
+    func update(fromSession row: SessionInfo, isOpen: Bool, computerName: String?) {
         let nextUpdated = Chat.parseDate(row.updatedAt)
         let nextTm = nextUpdated.map(Chat.compactTime) ?? tm
         if isOpen {
@@ -266,8 +266,7 @@ final class ChatModel: Identifiable {
         } else {
             if t != row.title { t = row.title }
             applySummary(row)
-            let nextAgent = personal ? row.agentId : AgentKind(cloudId: row.agentId).rawValue
-            if a != nextAgent { a = nextAgent }
+            if a != row.agentId { a = row.agentId }
         }
         if owner != row.ownerName { owner = row.ownerName }
         if shared != row.shared { shared = row.shared }
@@ -324,8 +323,7 @@ final class ChatModel: Identifiable {
             let chat = cached ?? ChatModel(session: row, localId: placement.localId, admission: scope,
                                             folder: folder, computerName: computerName)
             if cached != nil {
-                chat.update(fromSession: row, isOpen: placement.open, computerName: computerName,
-                            personal: folder != nil)
+                chat.update(fromSession: row, isOpen: placement.open, computerName: computerName)
             }
             if let primaryCount {
                 chat.serverProject = membership[row.id]

@@ -90,8 +90,6 @@ impl AgentsEvents for RecordingEvents {
         self.changed.lock().unwrap().push(computer_id);
         self.cond.notify_all();
     }
-    fn copy_code(&self, _: String, _: String) {}
-    fn open_url(&self, _: String) {}
 }
 
 fn agents_on_a_computer() -> (Arc<MobileAgents>, Arc<RecordingEvents>, tempfile::TempDir) {
@@ -175,9 +173,7 @@ fn a_cli_not_signed_in_there_says_to_sign_in_from_a_computer() {
             .as_str()
         )
     );
-    assert_eq!(status.actions, vec![AgentStatusAction::Retry]);
-    assert_eq!(status.code, None);
-    assert_eq!(status.auth_url, None);
+    assert!(status.can_retry);
 
     // Retry asks the computer's Server again: still not signed in there.
     agents.retry("proj-1".into(), "copilot".into());
@@ -352,7 +348,7 @@ fn built_in_agent_chat_runs_on_server_and_lists_sessions_without_hub() {
     assert!(
         infos
             .iter()
-            .any(|s| s.id == run.session_id && s.agent_id == built_in),
+            .any(|s| s.id == run.session_id && s.agent_id == "puppy"),
         "Host session list must expose built-in Agent chats on mobile: {infos:?}"
     );
     agents.leave();
@@ -489,7 +485,7 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_transcript_without_waking() 
 }
 
 #[test]
-fn mobile_agents_sign_in_lifecycle_helpers_notify_listener_and_select_hosted_agent() {
+fn a_retry_is_bound_to_the_selected_cli_and_only_none_selects_the_hosted_agent() {
     let (agents, events, _root) = agents_on_a_computer();
 
     let wait_for_change = |events: &RecordingEvents, before: usize| -> bool {
@@ -518,15 +514,6 @@ fn mobile_agents_sign_in_lifecycle_helpers_notify_listener_and_select_hosted_age
             .count()
     };
 
-    let before = count(&events);
-    agents.reopen_sign_in("proj-1".into());
-    assert!(wait_for_change(&events, before));
-
-    let before = count(&events);
-    agents.cancel_sign_in("proj-1".into());
-    assert!(wait_for_change(&events, before));
-
-    // request_sign_in for a known CLI re-checks the computer's Server.
     agents.select_agent("proj-1".into(), Some("claude".into()), None, None);
     assert!(events.wait_until(Duration::from_secs(10), || {
         let info = agents.computer_info("proj-1".into(), "Studio".into());
@@ -537,7 +524,7 @@ fn mobile_agents_sign_in_lifecycle_helpers_notify_listener_and_select_hosted_age
                 .is_some_and(|s| s.tone == AgentStatusTone::Waiting)
     }));
     let before = count(&events);
-    agents.request_sign_in("proj-1".into(), "claude".into());
+    agents.retry("proj-1".into(), "claude".into());
     assert!(wait_for_change(&events, before));
     assert!(events.wait_until(Duration::from_secs(10), || {
         let info = agents.computer_info("proj-1".into(), "Studio".into());
@@ -548,9 +535,20 @@ fn mobile_agents_sign_in_lifecycle_helpers_notify_listener_and_select_hosted_age
                 .is_some_and(|s| s.tone == AgentStatusTone::Waiting)
     }));
 
-    // Unknown CLI ids are safely ignored by request_sign_in and retry.
-    agents.request_sign_in("proj-1".into(), "unknown-cli".into());
+    let previous = agents.computer_info("proj-1".into(), "Studio".into());
+    assert!(previous.status.as_ref().unwrap().can_retry);
+    agents.select_agent("proj-1".into(), Some("unknown-cli".into()), None, None);
     agents.retry("proj-1".into(), "unknown-cli".into());
+    assert_eq!(agents.computer_info("proj-1".into(), "Studio".into()), previous);
+
+    // A late Retry for Claude must not refresh the newly selected Codex.
+    agents.select_agent("proj-1".into(), Some("codex".into()), None, None);
+    let ready = agents.computer_info("proj-1".into(), "Studio".into());
+    assert_eq!(ready.selected_cli.as_deref(), Some("codex"));
+    assert!(ready.status.is_none());
+    agents.retry("proj-1".into(), "claude".into());
+    agents.retry("proj-1".into(), "codex".into());
+    assert_eq!(agents.computer_info("proj-1".into(), "Studio".into()), ready);
 
     // Selecting None switches back to the hosted PuppyOne Agent.
     agents.select_agent("proj-1".into(), None, None, None);

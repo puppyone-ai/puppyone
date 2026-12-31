@@ -18,7 +18,7 @@ def check_file(text: str, path: Path) -> list[str]:
     for number, line in enumerate(code.splitlines(), 1):
         if re.search(r'\bai\.puppyone\.mobile\.ui\b', line):
             issues.append(f'{path}:{number}: controllers cannot depend on views')
-        if re.search(r'\b(?:val|var)\s+(?:core|personalAgents)\s*:\s*(?:Mobile|MobileAgents)\??\b', line):
+        if re.search(r'\b(?:val|var)\s+\w+\s*:\s*(?:uniffi\.po_mobile\.)?Mobile(?:Agents)?(?:Interface)?\b', line):
             if path.name == 'Store.kt' and 'private' not in line.split():
                 issues.append(f'{path}:{number}: keep native clients private')
     return issues

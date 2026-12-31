@@ -9,14 +9,6 @@ struct AgentKind: RawRepresentable, CaseIterable, Identifiable, Hashable, Sendab
         self.rawValue = rawValue
     }
     init(agentId: String) { rawValue = agentId }
-    init(cloudId: String) {
-        switch cloudId {
-        case "puppyone-agent", "cloud_pi": self = .puppy
-        case "github-copilot": self = .copilot
-        case "claude-code": self = .claude
-        default: self.init(agentId: cloudId)
-        }
-    }
     static let puppy = AgentKind(agentId: "puppy")
     static let claude = AgentKind(agentId: "claude")
     static let codex = AgentKind(agentId: "codex")

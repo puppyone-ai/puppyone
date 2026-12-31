@@ -57,7 +57,7 @@ class Store private constructor(private val ctx: Context, private val data: Samp
         fun sample(ctx: Context): Store = Store(ctx.applicationContext, SampleData.load(ctx)).also { it.start() }
         /**
          * Debug-only isolated store driven by Rust bridge's scripted `MobileAgents`
-         * demo (`--es byo_demo <menu|waking|device-code>`), never touching the
+         * demo (`--es byo_demo <menu|waking|needs>`), never touching the
          * signed-in account or real cloud computers.
          */
         fun byoDemo(ctx: Context, mode: String): Store =
@@ -160,8 +160,8 @@ class Store private constructor(private val ctx: Context, private val data: Samp
                 folders = listOf("puppyone", "docs"),
             ),
         )
-        cloudAgents.connect { active, refresh ->
-            debugDemoAgents(mode, cid, AgentsListener(ctx, active, refresh, openUrls = false))
+        cloudAgents.connect { refresh ->
+            debugDemoAgents(mode, cid, AgentsListener(refresh))
         }
         cloudAgents.refresh(cid)
     }
@@ -182,7 +182,7 @@ class Store private constructor(private val ctx: Context, private val data: Samp
                 signedIn = a.state == AccountState.SIGNED_IN || a.state == AccountState.OFFLINE
                 a.email?.let { email -> userEmail = email; userName = email.substringBefore('@').replaceFirstChar { it.uppercase() } }
                 if (signedIn && !wasIn) {
-                    cloudAgents.connect { active, refresh -> core.agents(AgentsListener(ctx, active, refresh)) }
+                    cloudAgents.connect { refresh -> core.agents(AgentsListener(refresh)) }
                     syncPush()
                 }
                 if (!signedIn && wasIn && a.state != AccountState.RESTORING) {

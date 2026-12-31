@@ -47,7 +47,7 @@ pub use directory::{
     reconcile_chat_directory,
 };
 pub use agents::{
-    AgentModelInfo, AgentStatusAction, AgentStatusInfo, AgentStatusTone, AgentsEvents,
+    AgentModelInfo, AgentStatusInfo, AgentStatusTone, AgentsEvents,
     CliAgentInfo, ComputerAgentsInfo, MobileAgents, debug_demo_agents,
 };
 pub use chat::{

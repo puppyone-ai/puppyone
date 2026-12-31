@@ -77,31 +77,17 @@ extension AppStore {
         backend.terminal?.runTerminal(computerId: cid, folder: folder, line: line)
     }
 
-    // MARK: The user's own CLIs (`capabilities.personalAgents`)
+    // MARK: The user's own CLIs (`capabilities.cloudAgents`)
 
     func probeAgents(_ cid: String) {
         backend.agents?.probeAgents(computerId: cid)
     }
 
-    func selectPersonalAgent(_ cid: String, cliId: String?, model: String?, effort: String?) {
-        backend.agents?.selectPersonalAgent(computerId: cid, cliId: cliId, model: model, effort: effort)
-    }
-
-    func requestCliSignIn(_ cid: String, cliId: String) {
-        backend.agents?.requestCliSignIn(computerId: cid, cliId: cliId)
-    }
-
-    func reopenCliSignIn(_ cid: String) {
-        backend.agents?.reopenCliSignIn(computerId: cid)
+    func selectCloudAgent(_ cid: String, cliId: String?, model: String?, effort: String?) {
+        backend.agents?.selectCloudAgent(computerId: cid, cliId: cliId, model: model, effort: effort)
     }
 
     func retryCli(_ cid: String, cliId: String) {
         backend.agents?.retryCli(computerId: cid, cliId: cliId)
     }
-
-    func cancelCliSignIn(_ cid: String) {
-        backend.agents?.cancelCliSignIn(computerId: cid)
-    }
-
-
 }

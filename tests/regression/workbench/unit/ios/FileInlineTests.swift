@@ -230,7 +230,7 @@ private final class InlineWorkspace: Backend, FileBrowser {
     var chats: any ChatService { sample }
     var files: (any FileBrowser)? { self }
     var screen: (any ScreenService)? { nil }
-    var agents: (any PersonalAgents)? { nil }
+    var agents: (any CloudAgentService)? { nil }
     var admin: (any ComputerAdmin)? { nil }
     var provisioning: (any ComputerProvisioning)? { nil }
     var chatEditing: (any ChatEditing)? { nil }

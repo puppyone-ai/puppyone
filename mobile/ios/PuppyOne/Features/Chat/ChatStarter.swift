@@ -79,7 +79,7 @@ struct ChatStarter: View {
     /// The Agent this computer last used (core remembers it per computer).
     private func pickAgentForPlace() {
         guard let cid = place?.cid else { return }
-        if store.capabilities.personalAgents {
+        if store.capabilities.cloudAgents {
             store.probeAgents(cid)
             if let info = store.agentsInfo(for: cid), let sel = info.selectedCli {
                 agent = AgentKind(agentId: sel)
@@ -115,7 +115,7 @@ struct ChatStarter: View {
                 agent = .puppy
                 model = nil
                 effort = nil
-                if let cid = place?.cid { store.selectPersonalAgent(cid, cliId: nil, model: nil, effort: nil) }
+                if let cid = place?.cid { store.selectCloudAgent(cid, cliId: nil, model: nil, effort: nil) }
             } label: {
                 HStack(spacing: 10) {
                     AgentMark(kind: .puppy, size: 18)
@@ -233,7 +233,7 @@ struct ChatStarter: View {
 
     private var cloudMenu: some View {
         Menu {
-            if !store.capabilities.personalAgents {
+            if !store.capabilities.cloudAgents {
                 ForEach(store.agents(on: place?.cid)) { k in
                     if k.models.count > 1 {
                         Menu {
@@ -262,7 +262,7 @@ struct ChatStarter: View {
                     agent = .puppy
                     model = nil
                     effort = nil
-                    if let cid = place?.cid { store.selectPersonalAgent(cid, cliId: nil, model: nil, effort: nil) }
+                    if let cid = place?.cid { store.selectCloudAgent(cid, cliId: nil, model: nil, effort: nil) }
                 } label: {
                     if agent == .puppy { Label(AgentKind.puppy.name, systemImage: "checkmark") }
                     else { Text(AgentKind.puppy.name) }
@@ -328,12 +328,12 @@ struct ChatStarter: View {
         model = m
         effort = e
         if let cid = place?.cid {
-            store.selectPersonalAgent(cid, cliId: cliId, model: m, effort: e)
+            store.selectCloudAgent(cid, cliId: cliId, model: m, effort: e)
         }
     }
 
     private var byoBlocked: Bool {
-        guard store.capabilities.personalAgents, agent != .puppy else { return false }
+        guard store.capabilities.cloudAgents, agent != .puppy else { return false }
         return !(selectedCliInfo?.loggedIn ?? false)
     }
 

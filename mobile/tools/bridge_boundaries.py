@@ -117,7 +117,7 @@ SERVICE_TYPES = {
     'FileBrowser', 'ScreenService', 'AccessDirectory', 'PersonalDirectory',
     'AccountService', 'ServerAgentDirectory', 'CoreChatHandle', 'SampleChatHandle',
     'Core', 'SampleData', 'SampleWorkspace', 'SampleChats', 'CoreChatReader',
-    'ComputerDirectory', 'PersonalHistory', 'PersonalAgents', 'ComputerAdmin',
+    'ComputerDirectory', 'PersonalHistory', 'CloudAgentService', 'ComputerAdmin',
     'ComputerProvisioning', 'ChatEditing', 'TerminalService', 'LocalContent',
     'ChatSubmissionRetry', 'ChatSelection', 'FileWatch', 'PushRegistration',
 }
@@ -157,8 +157,6 @@ def check_view(code: str, path: Path) -> list[str]:
         following = tokens[i + 1][0] if i + 1 < len(tokens) else ''
         if word in handles:
             issues.append(f'{path}:{number}: view holds a service type ({word})')
-        elif word == 'personalAgents' and i >= 2 and tokens[i - 2][0] == 'capabilities':
-            continue
         elif word == 'isSample' or (word in ('backend', 'core', 'personalAgents') and previous in ('.', '::')):
             issues.append(f'{path}:{number}: use feature capabilities instead of {word}')
         elif word in DIRECT_CALLS and (previous in ('.', '::') or following in ('(', '{')):

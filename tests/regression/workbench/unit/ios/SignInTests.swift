@@ -57,7 +57,7 @@ final class SignInTests: XCTestCase {
         var chats: any ChatService { self }
         var files: (any FileBrowser)? { nil }
         var screen: (any ScreenService)? { nil }
-        var agents: (any PersonalAgents)? { nil }
+        var agents: (any CloudAgentService)? { nil }
         var admin: (any ComputerAdmin)? { nil }
         var provisioning: (any ComputerProvisioning)? { nil }
         var chatEditing: (any ChatEditing)? { nil }
@@ -240,7 +240,7 @@ final class SignInTests: XCTestCase {
                 id: "sess-1",
                 computerId: "comp-1",
                 title: "Active chat",
-                agentId: "cloud_pi",
+                agentId: "puppy",
                 ownerName: nil,
                 updatedAt: "2026-12-11T01:00:00Z",
                 shared: false
@@ -254,7 +254,6 @@ final class SignInTests: XCTestCase {
         store.navigator.path = [.computer("comp-1"), .chat(chatId)]
         space.files.state = .ready
         store.computerAgents["comp-1"] = makeAgentsInfo("comp-1")
-        store.copiedDeviceCode = "ABCD-1234"
 
         store.signOut()
         XCTAssertEqual(backend.signOutCalls, 1)
@@ -270,7 +269,6 @@ final class SignInTests: XCTestCase {
         XCTAssertTrue(store.directory.chatsById.isEmpty)
         XCTAssertTrue(store.workspaces.isEmpty)
         XCTAssertTrue(store.computerAgents.isEmpty)
-        XCTAssertNil(store.copiedDeviceCode)
         XCTAssertFalse(store.askForNotifications)
     }
 
@@ -287,7 +285,7 @@ final class SignInTests: XCTestCase {
                 id: "sess-1",
                 computerId: "comp-1",
                 title: "Before expiry",
-                agentId: "cloud_pi",
+                agentId: "puppy",
                 ownerName: nil,
                 updatedAt: "2026-12-11T01:00:00Z",
                 shared: false

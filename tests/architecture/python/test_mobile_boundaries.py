@@ -58,7 +58,7 @@ class MobileBoundaries(unittest.TestCase):
 
     def test_handles_imports_method_references_and_aliases(self):
         for code in ('typealias Connection = LiveChatProtocol', 'let fn = service?.nextAgents', 'feed.nextHistory()',
-                     'let handle: any ChatHandle', 'store?\n /* comment */ .core',
+                     'let handle: any ChatHandle', 'let cli: any CloudAgentService', 'store?\n /* comment */ .core',
                      'let action = { card.revoke() }', 'store.backend.files', 'Core.start()'):
             with self.subTest(code):
                 self.assertTrue(check_view(source_code(code, 'swift'), Path('Features/W.swift')))
@@ -74,7 +74,7 @@ class MobileBoundaries(unittest.TestCase):
         allowed = '''import androidx.core.net.toUri
             import uniffi.po_mobile.VersionInfo
             store.cloudAgents.select(row)
-            if (store.capabilities.personalAgents) store.send()
+            if (store.capabilities.cloudAgents) store.send()
             feed.selectDisplay(display)
             render(frame, FileContent, ScreenState, MdBlockInfo, parseMarkdown(text))
         '''
@@ -85,4 +85,5 @@ class MobileBoundaries(unittest.TestCase):
         path = Path('main/model/Store.kt')
         self.assertEqual([], check_file('private val core: Mobile? = null', path))
         self.assertTrue(check_file('val core: Mobile? = null', path))
+        self.assertTrue(check_file('val cli: uniffi.po_mobile.MobileAgentsInterface?', path))
         self.assertTrue(check_file('import ai.puppyone.mobile.ui.SomeView', path))

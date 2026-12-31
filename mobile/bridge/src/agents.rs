@@ -20,8 +20,8 @@ use std::time::Duration;
 use po_client::application::chat::domain::session_controls::AgentSessionControlId;
 use po_client::application::computers::cloud::{
     Access, AgentChoice, CloudComputerSessionPort, ComputerAgents, ComputerState, Job, Pace, Reach,
-    Readiness, StatusTone, Step, account_name, agent_icon_key, agent_label, cloud_agent,
-    cloud_agents, reach_with, status_row_for,
+    Readiness, StatusAction, StatusTone, Step, account_name, agent_icon_key, agent_label, cloud_agent,
+    cloud_agents, is_built_in_agent, reach_with, status_row_for,
 };
 use po_client::server_access::agent::channel::CatalogStart;
 use po_contracts::agent::contract::session_port::{AgentAvailability, AgentCatalogMode};
@@ -46,12 +46,6 @@ pub(crate) type PhaseSink = Arc<dyn Fn(Option<&str>) + Send + Sync>;
 pub trait AgentsEvents: Send + Sync {
     /// State for `computer_id` changed: read [`MobileAgents::computer_info`].
     fn changed(&self, computer_id: String);
-    /// Put `code` on the device clipboard and show it to the user. (No sign-in
-    /// hands the phone a code any more: CLIs sign in on their computer.)
-    fn copy_code(&self, computer_id: String, code: String);
-    /// Open `url` in the system browser. (Not used by the CLIs' sign-in any
-    /// more: it happens on their computer.)
-    fn open_url(&self, url: String);
 }
 
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,16 +55,12 @@ pub enum AgentStatusTone {
     Failed,
 }
 
-#[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
-pub enum AgentStatusAction {
-    /// Not offered on a phone (no terminal); kept for the apps' switch.
-    SignIn { label: String },
-    /// Not offered any more (no device codes); kept for the apps' switch.
-    Copy,
-    /// Not offered any more (no sign-in page); kept for the apps' switch.
-    Reopen,
-    /// Ask the computer's Server again.
-    Retry,
+/// The desktop can also open a terminal. A phone can only recheck the
+/// Server, and only while the shared status row still offers that action.
+fn can_retry(actions: &[StatusAction]) -> bool {
+    actions
+        .iter()
+        .any(|action| matches!(action, StatusAction::CheckAgain | StatusAction::Retry))
 }
 
 /// Core's status row projected for SwiftUI / Compose, with the elapsed
@@ -81,11 +71,7 @@ pub struct AgentStatusInfo {
     pub tone: AgentStatusTone,
     pub text: String,
     pub hint: Option<String>,
-    /// Always `None`: no sign-in hands the phone a code.
-    pub code: Option<String>,
-    /// Always `None`: no sign-in opens a page on the phone.
-    pub auth_url: Option<String>,
-    pub actions: Vec<AgentStatusAction>,
+    pub can_retry: bool,
     /// Elapsed seconds while the computer wakes and its Server answers.
     pub elapsed_secs: Option<u64>,
 }
@@ -107,11 +93,8 @@ pub struct CliAgentInfo {
     pub icon_key: String,
     /// The computer's Server keeps every CLI installed.
     pub installed: bool,
-    pub installable: bool,
     /// Signed in on the computer: its Server offers it.
     pub logged_in: bool,
-    /// Always `false`: CLIs sign in in a terminal on their computer.
-    pub supports_device_code: bool,
     pub selected: bool,
     pub selected_model: Option<String>,
     pub selected_effort: Option<String>,
@@ -135,9 +118,12 @@ pub struct ComputerAgentsInfo {
     pub status: Option<AgentStatusInfo>,
 }
 
-/// The apps name GitHub Copilot `copilot`; core names it `github-copilot`.
-fn app_id(agent: &str) -> String {
-    if agent == "github-copilot" {
+/// One presentation id for the cloud picker, status and session directory.
+/// Personal Server ids are opaque and never pass through this conversion.
+pub(crate) fn app_id(agent: &str) -> String {
+    if is_built_in_agent(agent) {
+        "puppy".to_owned()
+    } else if agent == "github-copilot" {
         "copilot".to_owned()
     } else {
         agent.to_owned()
@@ -484,9 +470,7 @@ impl AgentsCore {
                     installed: project.is_some_and(|p| p.offered(&agent).is_some() || p.agent_list.iter().flatten().any(|row| {
                         row.id == agent && matches!(row.availability, AgentAvailability::Detected | AgentAvailability::Ready | AgentAvailability::SignInRequired)
                     })),
-                    installable: false,
                     logged_in: agents.readiness(computer_id, &agent) == Readiness::Ready,
-                    supports_device_code: false,
                     selected: selected.as_deref() == Some(agent.as_str()),
                     selected_model,
                     selected_effort,
@@ -516,19 +500,12 @@ impl AgentsCore {
                 )),
                 _ => row.hint,
             };
-            let actions = if row.tone == StatusTone::Busy {
-                Vec::new()
-            } else {
-                vec![AgentStatusAction::Retry]
-            };
             Some(AgentStatusInfo {
                 cli_id: app_id(agent),
                 tone,
                 text: row.text,
                 hint,
-                code: None,
-                auth_url: None,
-                actions,
+                can_retry: can_retry(&row.actions),
                 elapsed_secs: (row.tone == StatusTone::Busy)
                     .then_some(elapsed_secs)
                     .flatten(),
@@ -588,20 +565,6 @@ pub(crate) fn open(shared: &Arc<Shared>, events: Arc<dyn AgentsEvents>) -> Arc<M
     })
 }
 
-impl MobileAgents {
-    /// Asks the computer's Server again whether `agent` is signed in there.
-    fn check_again(&self, computer_id: &str, agent: &str) {
-        let access = self.core.current_access(Some(computer_id));
-        let step = self
-            .core
-            .agents
-            .lock()
-            .unwrap()
-            .sign_in_ended(computer_id, agent, access);
-        self.core.drive(computer_id, step);
-    }
-}
-
 #[uniffi::export]
 impl MobileAgents {
     /// One cloud computer's CLIs, the chosen one with its model, the elapsed
@@ -633,7 +596,13 @@ impl MobileAgents {
         model: Option<String>,
         effort: Option<String>,
     ) {
-        let agent = cli_id.as_deref().and_then(cloud_agent);
+        let agent = match cli_id.as_deref() {
+            Some(id) => match cloud_agent(id) {
+                Some(agent) => Some(agent),
+                None => return,
+            },
+            None => None,
+        };
         let access = self.core.current_access(Some(&computer_id));
         let step = {
             let mut agents = self.core.agents.lock().unwrap();
@@ -661,29 +630,24 @@ impl MobileAgents {
         self.core.drive(&computer_id, step);
     }
 
-    /// A phone has no terminal to sign `cli_id` in with: after signing in from
-    /// PuppyOne on a computer, this asks the computer's Server again.
-    pub fn request_sign_in(&self, computer_id: String, cli_id: String) {
-        if let Some(agent) = cloud_agent(&cli_id) {
-            self.check_again(&computer_id, &agent);
-        }
-    }
-
-    /// Nothing to reopen: CLIs sign in on their computer.
-    pub fn reopen_sign_in(&self, computer_id: String) {
-        self.core.notify(&computer_id);
-    }
-
-    /// Asks the computer's Server again (after a failure or a sign-in elsewhere).
+    /// Revalidate the visible CLI and action under the same lock as the
+    /// transition. A stale button must never wake a different selection.
     pub fn retry(&self, computer_id: String, cli_id: String) {
-        if let Some(agent) = cloud_agent(&cli_id) {
-            self.check_again(&computer_id, &agent);
-        }
-    }
-
-    /// Nothing to cancel: CLIs sign in on their computer.
-    pub fn cancel_sign_in(&self, computer_id: String) {
-        self.core.notify(&computer_id);
+        let Some(agent) = cloud_agent(&cli_id) else {
+            return;
+        };
+        let access = self.core.current_access(Some(&computer_id));
+        let step = {
+            let mut agents = self.core.agents.lock().unwrap();
+            if agents.selected_agent(&computer_id).as_ref() != Some(&agent)
+                || !status_row_for(&agents, &computer_id, &agent, "", false)
+                    .is_some_and(|row| can_retry(&row.actions))
+            {
+                return;
+            }
+            agents.check_again(&computer_id, access)
+        };
+        self.core.drive(&computer_id, step);
     }
 
     /// Detaches the listener (Kotlin owns `close()`).
@@ -701,7 +665,7 @@ impl Drop for MobileAgents {
 /// Debug previews: a real [`MobileAgents`] whose computer stands at `mode`
 /// without any network: `"menu"` (Claude Code and Codex signed in there,
 /// Codex chosen), `"waking"` (the computer waking for Codex) or `"needs"` /
-/// `"device-code"` (Codex not signed in there). In release builds, an inert
+/// `"needs"` (Codex not signed in there). In release builds, an inert
 /// controller.
 #[uniffi::export]
 pub fn debug_demo_agents(

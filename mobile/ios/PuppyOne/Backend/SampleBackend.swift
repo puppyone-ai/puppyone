@@ -18,7 +18,7 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
     var chats: any ChatService { self }
     var files: (any FileBrowser)? { nil }
     var screen: (any ScreenService)? { nil }
-    var agents: (any PersonalAgents)? { nil }
+    var agents: (any CloudAgentService)? { nil }
     var admin: (any ComputerAdmin)? { onlyRealServices ? nil : self }
     var provisioning: (any ComputerProvisioning)? { onlyRealServices ? nil : self }
     var chatEditing: (any ChatEditing)? { onlyRealServices ? nil : self }

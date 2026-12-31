@@ -17,12 +17,11 @@ internal class CloudAgents(private val current: (String) -> Computer?) {
 
     private fun cloud(id: String) = current(id)?.takeIf { it.isCloud }
 
-    fun connect(open: (active: (String?) -> Boolean, refresh: (String) -> Unit) -> MobileAgentsInterface) {
+    fun connect(open: (refresh: (String) -> Unit) -> MobileAgentsInterface) {
         clear()
         val token = Any()
         login = token
-        fun active(id: String?) = login === token && (id == null || cloud(id) != null)
-        service = open(::active) { id -> if (active(id)) refresh(id) }
+        service = open { id -> if (login === token) refresh(id) }
     }
 
     fun remove(id: String) { rows.remove(id) }
@@ -56,8 +55,5 @@ internal class CloudAgents(private val current: (String) -> Computer?) {
     fun select(id: String, cliId: String?, model: String? = null, effort: String? = null) =
         perform(id) { it.selectAgent(id, cliId, model, effort) }
 
-    fun requestSignIn(id: String, cliId: String) = perform(id) { it.requestSignIn(id, cliId) }
-    fun reopenSignIn(id: String) = perform(id) { it.reopenSignIn(id) }
     fun retry(id: String, cliId: String) = perform(id) { it.retry(id, cliId) }
-    fun cancelSignIn(id: String) = perform(id) { it.cancelSignIn(id) }
 }

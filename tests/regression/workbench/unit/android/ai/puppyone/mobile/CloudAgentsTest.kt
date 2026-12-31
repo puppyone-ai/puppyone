@@ -23,9 +23,6 @@ class CloudAgentsTest {
         override fun leave() { left++ }
         override fun close() { closed++ }
         override fun probeStatus(computerId: String) { actions++ }
-        override fun cancelSignIn(computerId: String) { actions++ }
-        override fun reopenSignIn(computerId: String) { actions++ }
-        override fun requestSignIn(computerId: String, cliId: String) { actions++ }
         override fun retry(computerId: String, cliId: String) { actions++ }
         override fun selectAgent(computerId: String, cliId: String?, model: String?, effort: String?) { actions++ }
         override fun computerInfo(computerId: String, computerName: String): ComputerAgentsInfo {
@@ -38,17 +35,16 @@ class CloudAgentsTest {
         val agents = CloudAgents { if (it == pc.id) pc else null }
         val old = Listener()
         val next = Listener()
-        lateinit var accepted: (String?) -> Boolean
         lateinit var delayed: (String) -> Unit
-        agents.connect { active, refresh -> accepted = active; delayed = refresh; old }
-        assertTrue(accepted(pc.id))
-        assertFalse(accepted("removed"))
+        agents.connect { refresh -> delayed = refresh; old }
+        assertTrue(agents.connected)
+        delayed("removed")
+        assertEquals(0, old.reads)
         delayed(pc.id)
         assertEquals(pc.id, agents.info(pc.id)?.computerId)
-        agents.connect { _, _ -> next }
+        agents.connect { next }
         assertEquals(1, old.left)
         assertEquals(1, old.closed)
-        assertFalse(accepted(null))
         delayed(pc.id)
         assertNull(agents.info(pc.id))
         assertEquals(0, next.reads)
@@ -66,13 +62,10 @@ class CloudAgentsTest {
     @Test fun aPersonalComputerCannotBeTreatedAsACloudCli() {
         val service = Listener()
         val agents = CloudAgents { pc.copy(kind = "device") }
-        agents.connect { _, _ -> service }
+        agents.connect { service }
         agents.refresh(pc.id)
         agents.select(pc.id, "codex")
         agents.probe(pc.id)
-        agents.requestSignIn(pc.id, "codex")
-        agents.reopenSignIn(pc.id)
-        agents.cancelSignIn(pc.id)
         agents.retry(pc.id, "codex")
         assertEquals(0, service.reads)
         assertEquals(0, service.actions)

@@ -1,6 +1,5 @@
 import Foundation
 import os
-import UIKit
 
 /// The shared Rust core (`mobile/bridge`, po-mobile): the same account, computers and Agent sessions as desktop.
 enum Core {
@@ -26,43 +25,21 @@ private final class CoreEvents: MobileEvents, Sendable {
 }
 
 private final class CoreAgentsListener: AgentsEvents, Sendable {
-    private let onChanged: @MainActor @Sendable (String, String?) -> Void
-    private let openUrls: Bool
+    private let onChanged: @MainActor @Sendable (String) -> Void
 
-    init(
-        openUrls: Bool = true,
-        onChanged: @escaping @MainActor @Sendable (String, String?) -> Void
-    ) {
-        self.openUrls = openUrls
+    init(onChanged: @escaping @MainActor @Sendable (String) -> Void) {
         self.onChanged = onChanged
     }
 
     func changed(computerId: String) {
         let onChanged = self.onChanged
-        Task { @MainActor in onChanged(computerId, nil) }
-    }
-
-    func copyCode(computerId: String, code: String) {
-        let onChanged = self.onChanged
-        Task { @MainActor in
-            UIPasteboard.general.string = code
-            onChanged(computerId, code)
-        }
-    }
-
-    func openUrl(url: String) {
-        guard openUrls else { return }
-        Task { @MainActor in
-            if let target = URL(string: url) {
-                HostApp.open(target)
-            }
-        }
+        Task { @MainActor in onChanged(computerId) }
     }
 }
 
 /// Live backend backed by UniFFI `po-mobile` (`Mobile` + `MobileAgents`).
 @MainActor
-final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService, FileBrowser, ScreenService, PersonalAgents,
+final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService, FileBrowser, ScreenService, CloudAgentService,
                          ComputerProvisioning, PushRegistration {
     let initialState: BackendInitialState
     let syncsRemoteHistory = true
@@ -74,7 +51,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     var chats: any ChatService { self }
     var files: (any FileBrowser)? { self }
     var screen: (any ScreenService)? { self }
-    var agents: (any PersonalAgents)? { self }
+    var agents: (any CloudAgentService)? { self }
     var admin: (any ComputerAdmin)? { nil }
     var provisioning: (any ComputerProvisioning)? { core == nil ? nil : self }
     var chatEditing: (any ChatEditing)? { nil }
@@ -83,7 +60,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
 
     let core: Mobile?
     let personal = PersonalDirectory()
-    private var personalAgentsClient: MobileAgents?
+    private var cloudAgentsClient: MobileAgents?
     private var computerNames: [String: String] = [:]
     private weak var sink: (any BackendSink)?
     private(set) var targets: [String: MachineTarget] = [:]
@@ -119,9 +96,9 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
             self?.handle(change)
         }
         if let mobile {
-            personalAgentsClient = mobile.agents(
-                events: CoreAgentsListener { [weak self] cid, copiedCode in
-                    self?.notifyAgentsChanged(cid, copiedCode: copiedCode)
+            cloudAgentsClient = mobile.agents(
+                events: CoreAgentsListener { [weak self] cid in
+                    self?.notifyAgentsChanged(cid)
                 }
             )
         }
@@ -162,11 +139,11 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
         )
         targets[cid] = MachineTarget(id: cid, kind: .cloud, admission: cid)
         computerNames[cid] = demoComp.name
-        personalAgentsClient = debugDemoAgents(
+        cloudAgentsClient = debugDemoAgents(
             mode: byoDemoMode,
             computerId: cid,
-            events: CoreAgentsListener(openUrls: false) { [weak self] cid, copiedCode in
-                self?.notifyAgentsChanged(cid, copiedCode: copiedCode)
+            events: CoreAgentsListener { [weak self] cid in
+                self?.notifyAgentsChanged(cid)
             }
         )
     }
@@ -178,7 +155,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
 
     func start() {
         if let cid = demoComputerId {
-            notifyAgentsChanged(cid, copiedCode: nil)
+            notifyAgentsChanged(cid)
             return
         }
         // Restore may have completed before CoreEvents.bind or sink attachment.
@@ -246,11 +223,11 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
         }
     }
 
-    func notifyAgentsChanged(_ cid: String, copiedCode: String?) {
-        guard targets[cid]?.kind == .cloud, let personalAgentsClient else { return }
+    func notifyAgentsChanged(_ cid: String) {
+        guard targets[cid]?.kind == .cloud, let cloudAgentsClient else { return }
         let name = computerNames[cid] ?? "Cloud Computer"
-        let info = personalAgentsClient.computerInfo(computerId: cid, computerName: name)
-        sink?.backendDidUpdateAgents(computerId: cid, info: info, copiedCode: copiedCode)
+        let info = cloudAgentsClient.computerInfo(computerId: cid, computerName: name)
+        sink?.backendDidUpdateAgents(computerId: cid, info: info)
     }
 
     // MARK: AccountService
@@ -367,47 +344,29 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
         )
     }
 
-    // MARK: PersonalAgents
+    // MARK: CloudAgentService
 
     func agentsInfo(computerId: String, computerName: String) -> ComputerAgentsInfo? {
         guard targets[computerId]?.kind == .cloud else { return nil }
         computerNames[computerId] = computerName
-        return personalAgentsClient?.computerInfo(computerId: computerId, computerName: computerName)
+        return cloudAgentsClient?.computerInfo(computerId: computerId, computerName: computerName)
     }
 
     func probeAgents(computerId: String) {
         guard targets[computerId]?.kind == .cloud else { return }
-        personalAgentsClient?.probeStatus(computerId: computerId)
-        notifyAgentsChanged(computerId, copiedCode: nil)
+        cloudAgentsClient?.probeStatus(computerId: computerId)
+        notifyAgentsChanged(computerId)
     }
 
-    func selectPersonalAgent(computerId: String, cliId: String?, model: String?, effort: String?) {
+    func selectCloudAgent(computerId: String, cliId: String?, model: String?, effort: String?) {
         guard targets[computerId]?.kind == .cloud else { return }
-        personalAgentsClient?.selectAgent(computerId: computerId, cliId: cliId, model: model, effort: effort)
-        notifyAgentsChanged(computerId, copiedCode: nil)
-    }
-
-    func requestCliSignIn(computerId: String, cliId: String) {
-        guard targets[computerId]?.kind == .cloud else { return }
-        personalAgentsClient?.requestSignIn(computerId: computerId, cliId: cliId)
-        notifyAgentsChanged(computerId, copiedCode: nil)
-    }
-
-    func reopenCliSignIn(computerId: String) {
-        guard targets[computerId]?.kind == .cloud else { return }
-        personalAgentsClient?.reopenSignIn(computerId: computerId)
-        notifyAgentsChanged(computerId, copiedCode: nil)
+        cloudAgentsClient?.selectAgent(computerId: computerId, cliId: cliId, model: model, effort: effort)
+        notifyAgentsChanged(computerId)
     }
 
     func retryCli(computerId: String, cliId: String) {
         guard targets[computerId]?.kind == .cloud else { return }
-        personalAgentsClient?.retry(computerId: computerId, cliId: cliId)
-        notifyAgentsChanged(computerId, copiedCode: nil)
-    }
-
-    func cancelCliSignIn(computerId: String) {
-        guard targets[computerId]?.kind == .cloud else { return }
-        personalAgentsClient?.cancelSignIn(computerId: computerId)
-        notifyAgentsChanged(computerId, copiedCode: nil)
+        cloudAgentsClient?.retry(computerId: computerId, cliId: cliId)
+        notifyAgentsChanged(computerId)
     }
 }

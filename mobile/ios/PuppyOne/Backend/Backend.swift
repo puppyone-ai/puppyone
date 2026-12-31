@@ -17,8 +17,8 @@ struct Capabilities: Equatable {
     var remoteFiles: Bool
     /// Live cloud screens (`ScreenService`).
     var liveScreen: Bool
-    /// The user's own CLIs and their device-code sign-in (`PersonalAgents`).
-    var personalAgents: Bool
+    /// The user's own CLIs on cloud computers (`CloudAgentService`).
+    var cloudAgents: Bool
     /// Offline files, commits and diffs (`LocalContent`).
     var localFiles: Bool
 
@@ -31,7 +31,7 @@ struct Capabilities: Equatable {
         attachments = backend.chats.acceptsAttachments
         remoteFiles = backend.files != nil
         liveScreen = backend.screen != nil
-        personalAgents = backend.agents != nil
+        cloudAgents = backend.agents != nil
         localFiles = backend.localContent != nil
     }
 }
@@ -130,7 +130,7 @@ protocol BackendSink: AnyObject {
     func backendDidUpdateSessions(computerId: String, sessions: [SessionInfo], status: DirectoryStatus)
     func backendDidUpdateFilesState(computerId: String, state: FilesState)
     func backendDidChangeChat(_ chatId: String, immediate: Bool)
-    func backendDidUpdateAgents(computerId: String, info: ComputerAgentsInfo, copiedCode: String?)
+    func backendDidUpdateAgents(computerId: String, info: ComputerAgentsInfo)
 }
 
 // MARK: - Focused Service Protocols
@@ -190,16 +190,13 @@ protocol ScreenService: AnyObject {
     func openScreen(target: MachineTarget, rgba: Bool, events: any ScreenEvents) throws -> LiveScreen?
 }
 
-/// Personal BYO CLI discovery, model selection, and device-code sign-in (implemented by `CoreBackend`).
+/// Cloud CLI discovery, model selection, and readiness checks (implemented by `CoreBackend`).
 @MainActor
-protocol PersonalAgents: AnyObject {
+protocol CloudAgentService: AnyObject {
     func agentsInfo(computerId: String, computerName: String) -> ComputerAgentsInfo?
     func probeAgents(computerId: String)
-    func selectPersonalAgent(computerId: String, cliId: String?, model: String?, effort: String?)
-    func requestCliSignIn(computerId: String, cliId: String)
-    func reopenCliSignIn(computerId: String)
+    func selectCloudAgent(computerId: String, cliId: String?, model: String?, effort: String?)
     func retryCli(computerId: String, cliId: String)
-    func cancelCliSignIn(computerId: String)
 }
 
 /// Changes to an existing computer, not yet exported by the bridge (only `SampleBackend`).
@@ -263,7 +260,7 @@ protocol Backend: AnyObject {
 
     var files: (any FileBrowser)? { get }
     var screen: (any ScreenService)? { get }
-    var agents: (any PersonalAgents)? { get }
+    var agents: (any CloudAgentService)? { get }
     var admin: (any ComputerAdmin)? { get }
     var provisioning: (any ComputerProvisioning)? { get }
     var chatEditing: (any ChatEditing)? { get }

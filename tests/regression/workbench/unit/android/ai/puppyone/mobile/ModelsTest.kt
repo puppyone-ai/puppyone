@@ -13,7 +13,6 @@ import ai.puppyone.mobile.model.Status
 import ai.puppyone.mobile.model.Step
 import ai.puppyone.mobile.model.StepKind
 import ai.puppyone.mobile.model.Turn
-import ai.puppyone.mobile.model.agentKey
 import ai.puppyone.mobile.model.clock
 import ai.puppyone.mobile.model.fmtSeconds
 import ai.puppyone.mobile.model.hexColor
@@ -181,13 +180,6 @@ class ModelsTest {
 
     @Test
     fun coreConversionsMapBridgeDtosToAndroidModels() {
-        assertEquals("claude", agentKey("claude-code"))
-        assertEquals("codex", agentKey("CODEX"))
-        assertEquals("copilot", agentKey("github-copilot"))
-        assertEquals("puppy", agentKey("cloud_pi"))
-        assertEquals("unknown", agentKey("unknown"))
-        assertEquals("my-claude-adapter", agentKey("my-claude-adapter"))
-
         assertNotNull(parseTime("2026-12-11T01:02:03Z"))
         assertNull(parseTime("not-a-timestamp"))
 

@@ -212,7 +212,7 @@ fn server_session_info_maps_agents_falls_back_title_and_filters_unknown_provider
     assert!(server_session_info("comp-1", &unknown).is_none());
     let info = server_session_info("comp-1", &built_in_chat).expect("built-in session");
     assert_eq!(info.title, "New chat");
-    assert_eq!(info.agent_id, built_in_agent());
+    assert_eq!(info.agent_id, "puppy");
     assert_eq!(info.computer_id, "comp-1");
 
     let cli_chat = SessionSummary {
@@ -225,6 +225,33 @@ fn server_session_info_maps_agents_falls_back_title_and_filters_unknown_provider
     let cli_info = server_session_info("comp-1", &cli_chat).expect("codex session");
     assert_eq!(cli_info.title, "Fix tests");
     assert_eq!(cli_info.agent_id, "codex");
+
+    for (provider, picker_id) in [
+        ("cloud-pi", "puppy"),
+        ("puppyone-agent", "puppy"),
+        ("github-copilot", "copilot"),
+        ("copilot", "copilot"),
+        ("claude-code", "claude"),
+        ("CODEX", "codex"),
+    ] {
+        let row = SessionSummary {
+            provider_id: Some(provider.into()),
+            ..cli_chat.clone()
+        };
+        let cloud = server_session_info("cloud", &row).expect(provider);
+        assert_eq!(cloud.agent_id, picker_id);
+        let personal = session_info("personal", &row, provider.into()).unwrap();
+        assert_eq!(personal.agent_id, provider);
+    }
+
+    // An artwork alias is not authority to use a managed provider.
+    let mark = SessionSummary {
+        provider_id: Some("cloud_pi".into()),
+        ..cli_chat.clone()
+    };
+    assert!(server_session_info("cloud", &mark).is_none());
+    let personal = session_info("personal", &mark, "cloud_pi".into()).unwrap();
+    assert_eq!(personal.agent_id, "cloud_pi");
 
     let unknown_chat = SessionSummary {
         id: "s-3".into(),

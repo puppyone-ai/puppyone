@@ -89,6 +89,7 @@ pub struct SessionInfo {
     pub id: String,
     pub computer_id: String,
     pub title: String,
+    /// Cloud picker id or the literal provider id reported by a personal Server.
     pub agent_id: String,
     pub owner_name: Option<String>,
     /// RFC 3339.
@@ -474,7 +475,7 @@ pub(crate) fn server_session_info(
     chat: &po_contracts::agent::contract::session_port::SessionSummary,
 ) -> Option<SessionInfo> {
     let agent = cloud_computer_agent(chat.provider_id.as_deref()?)?;
-    session_info(computer_id, chat, agent)
+    session_info(computer_id, chat, crate::agents::app_id(&agent))
 }
 
 /// Personal computers may run products outside the cloud CLI catalog.

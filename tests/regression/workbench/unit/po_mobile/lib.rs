@@ -184,8 +184,6 @@ impl MobileEvents for RecordingMobileEvents {
 struct NoopAgentsEvents;
 impl AgentsEvents for NoopAgentsEvents {
     fn changed(&self, _computer_id: String) {}
-    fn copy_code(&self, _computer_id: String, _code: String) {}
-    fn open_url(&self, _url: String) {}
 }
 
 struct NoopChatEvents;

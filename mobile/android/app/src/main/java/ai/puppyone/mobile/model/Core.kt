@@ -1,11 +1,7 @@
 package ai.puppyone.mobile.model
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.net.ConnectivityManager
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
@@ -65,33 +61,10 @@ internal class ChatListener(private val refresh: () -> Unit) : ChatEvents {
     override fun changed() { main.post { refresh() } }
 }
 
-/** Receives Personal BYO CLI state changes, device codes, and browser sign-in URLs from core. */
-class AgentsListener(
-    private val ctx: Context,
-    private val active: (String?) -> Boolean,
-    private val refresh: (String) -> Unit,
-    private val openUrls: Boolean = true,
-) : AgentsEvents {
+/** Receives invalidations for the current cloud CLI subscription. */
+internal class AgentsListener(private val refresh: (String) -> Unit) : AgentsEvents {
     private val main = Handler(Looper.getMainLooper())
     override fun changed(computerId: String) { main.post { refresh(computerId) } }
-    override fun copyCode(computerId: String, code: String) {
-        main.post {
-            if (!active(computerId)) return@post
-            val cb = ctx.getSystemService(ClipboardManager::class.java)
-            cb?.setPrimaryClip(ClipData.newPlainText("PuppyOne sign-in code", code))
-            refresh(computerId)
-        }
-    }
-    override fun openUrl(url: String) {
-        if (!openUrls) return
-        main.post {
-            if (!active(null)) return@post
-            runCatching {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                ctx.startActivity(intent)
-            }
-        }
-    }
 }
 
 /**
@@ -152,7 +125,7 @@ fun Chat.Companion.of(
     val updated = parseTime(v.updatedAt)
     return Chat(
         id = localId, c = v.computerId, f = folder, sessionId = v.id, admission = admission,
-        a = if (folder == null) agentKey(v.agentId) else v.agentId, model = null, t = v.title, directoryOnly = true,
+        a = v.agentId, model = null, t = v.title, directoryOnly = true,
         tm = updated?.let(::compactTime) ?: "", st = when (v.activity) {
             SessionActivity.WORKING -> ChatState.WORKING
             SessionActivity.NEEDS_REVIEW -> ChatState.APPROVAL
@@ -160,15 +133,6 @@ fun Chat.Companion.of(
         }, turns = emptyList(),
         updated = updated, owner = v.ownerName, shared = v.shared,
     )
-}
-
-/** The Agent a session runs (`cloud_pi` sessions run the built-in PuppyOne Agent). */
-fun agentKey(agentId: String): String = when (agentId) {
-    "cloud_pi", "puppyone-agent" -> "puppy"
-    "github-copilot" -> "copilot"
-    "claude-code" -> "claude"
-    "CODEX" -> "codex"
-    else -> agentId
 }
 
 fun parseTime(s: String): Long? = runCatching { OffsetDateTime.parse(s).toInstant().toEpochMilli() }.getOrNull()

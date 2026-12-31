@@ -240,7 +240,7 @@ final class WorkspaceChats {
         ch.model = model
         ch.effort = effort
         ch.recomputePreview(computerName: directory.computer(ch.c)?.name)
-        backend.agents?.selectPersonalAgent(
+        backend.agents?.selectCloudAgent(
             computerId: ch.c,
             cliId: agent == .puppy ? nil : agent.rawValue,
             model: model,

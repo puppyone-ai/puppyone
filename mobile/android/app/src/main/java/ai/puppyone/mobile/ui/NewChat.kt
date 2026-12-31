@@ -6,7 +6,6 @@ import ai.puppyone.mobile.model.agentLocation
 import ai.puppyone.mobile.model.Route
 import ai.puppyone.mobile.model.Status
 import ai.puppyone.mobile.model.Store
-import ai.puppyone.mobile.model.agentKey
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -88,7 +87,7 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
             val info = store.cloudAgents.info(selectedCid)
             val sel = info?.selectedCli
             if (sel != null) {
-                agent = Agent.of(agentKey(sel))
+                agent = Agent.of(sel)
                 val cli = info.clis.firstOrNull { it.id == sel }
                 model = cli?.selectedModel
                 effort = cli?.selectedEffort
@@ -219,7 +218,7 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
                                     if (info != null && !info.unsupported) {
                                         HorizontalDivider()
                                         info.clis.forEach { cli ->
-                                            val a = Agent.of(agentKey(cli.id))
+                                            val a = Agent.of(cli.id)
                                             if (cli.loggedIn && cli.models.isNotEmpty()) {
                                                 cli.models.forEach { m ->
                                                     val active = agent == a && (model ?: cli.selectedModel) == m.id

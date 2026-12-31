@@ -2,7 +2,6 @@ package ai.puppyone.mobile.ui
 
 import ai.puppyone.mobile.R
 import ai.puppyone.mobile.model.Agent
-import ai.puppyone.mobile.model.agentKey
 import ai.puppyone.mobile.model.Chat
 import ai.puppyone.mobile.model.ChatState
 import ai.puppyone.mobile.model.Computer
@@ -437,7 +436,7 @@ private fun AgentSheet(store: Store, ch: Chat, dismiss: () -> Unit) {
                 )
                 if (info != null && !info.unsupported) {
                     info.clis.forEach { cli ->
-                        val a = Agent.of(agentKey(cli.id))
+                        val a = Agent.of(cli.id)
                         if (pinned && a != ch.agent) return@forEach
                         ListItem(
                             headlineContent = { Text(cli.label) },

@@ -49,7 +49,7 @@ struct AgentPicker: View {
     // MARK: what there is to pick
 
     private func agentChoices(_ ch: ChatModel?, _ cid: String?, _ info: ComputerAgentsInfo?) -> [AgentChoice] {
-        if !store.capabilities.personalAgents {
+        if !store.capabilities.cloudAgents {
             return store.agents(on: cid).map { k in
                 AgentChoice(id: k.rawValue, kind: k, name: k.name, note: nil, chosen: ch?.agent == k) {
                     store.chats(for: chatId)?.setAgent(chatId, k, model: k.models.first)
@@ -76,13 +76,13 @@ struct AgentPicker: View {
     }
 
     private func modelChoices(_ ch: ChatModel, _ cli: CliAgentInfo?) -> [ModelSwitch.Option] {
-        if !store.capabilities.personalAgents { return ch.agent.models.map { .init(id: $0, label: $0) } }
+        if !store.capabilities.cloudAgents { return ch.agent.models.map { .init(id: $0, label: $0) } }
         guard let cli, cli.loggedIn else { return [] }
         return cli.models.map { .init(id: $0.id, label: $0.label) }
     }
 
     private func selectedModel(_ ch: ChatModel, _ cli: CliAgentInfo?) -> String? {
-        if !store.capabilities.personalAgents { return ch.model ?? ch.agent.models.first }
+        if !store.capabilities.cloudAgents { return ch.model ?? ch.agent.models.first }
         return ch.model ?? cli?.selectedModel
     }
 

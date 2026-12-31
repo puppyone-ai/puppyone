@@ -56,7 +56,7 @@ final class ArchitectureTests: XCTestCase {
             XCTAssertEqual(caps.terminal, backend.terminal != nil, name)
             XCTAssertEqual(caps.remoteFiles, backend.files != nil, name)
             XCTAssertEqual(caps.liveScreen, backend.screen != nil, name)
-            XCTAssertEqual(caps.personalAgents, backend.agents != nil, name)
+            XCTAssertEqual(caps.cloudAgents, backend.agents != nil, name)
             XCTAssertEqual(caps.localFiles, backend.localContent != nil, name)
             XCTAssertEqual(caps.attachments, backend.chats.acceptsAttachments, name)
         }
@@ -147,7 +147,7 @@ final class ArchitectureTests: XCTestCase {
             sessionId: "s2"
         )
         let rows = [
-            SessionInfo(id: "s1", computerId: "c1", title: "Fetched Title", agentId: "cloud_pi", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
+            SessionInfo(id: "s1", computerId: "c1", title: "Fetched Title", agentId: "puppy", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
             SessionInfo(id: "s2", computerId: "c1", title: "Server S2", agentId: "claude", ownerName: nil, updatedAt: "2026-12-10T01:05:00Z", shared: false),
             SessionInfo(id: "s3", computerId: "c1", title: "Other Chat", agentId: "codex", ownerName: nil, updatedAt: "2026-12-10T00:50:00Z", shared: false),
         ]
@@ -200,7 +200,7 @@ final class ArchitectureTests: XCTestCase {
 
     func testMergeSessionsReusesExistingChatModelIdentityAndPreservesExpandedSteps() {
         let rows1 = [
-            SessionInfo(id: "s1", computerId: "c1", title: "Initial Title", agentId: "cloud_pi", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
+            SessionInfo(id: "s1", computerId: "c1", title: "Initial Title", agentId: "puppy", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
             SessionInfo(id: "s2", computerId: "c1", title: "Second Chat", agentId: "claude", ownerName: "Alex", updatedAt: "2026-12-10T01:05:00Z", shared: true),
         ]
 
@@ -217,7 +217,7 @@ final class ArchitectureTests: XCTestCase {
         first[1].toggleStep("0:2")
 
         let rows2 = [
-            SessionInfo(id: "s1", computerId: "c1", title: "Updated Title", agentId: "cloud_pi", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
+            SessionInfo(id: "s1", computerId: "c1", title: "Updated Title", agentId: "puppy", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
             SessionInfo(id: "s2", computerId: "c1", title: "Second Chat", agentId: "claude", ownerName: "Alex", updatedAt: "2026-12-10T01:05:00Z", shared: true),
         ]
         let byId = Dictionary(uniqueKeysWithValues: first.map { ($0.id, $0) })
@@ -241,7 +241,7 @@ final class ArchitectureTests: XCTestCase {
         let store = AppStore.sample()
         let rows = [
             SessionInfo(id: "sess-a", computerId: "todo", title: "Stable Chat", agentId: "claude", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
-            SessionInfo(id: "sess-b", computerId: "todo", title: "Older Chat", agentId: "cloud_pi", ownerName: nil, updatedAt: "2026-12-10T00:30:00Z", shared: false),
+            SessionInfo(id: "sess-b", computerId: "todo", title: "Older Chat", agentId: "puppy", ownerName: nil, updatedAt: "2026-12-10T00:30:00Z", shared: false),
         ]
         store.backendDidUpdateSessions(computerId: "todo", sessions: rows)
         guard let chatA = store.directory.chats(on: "todo").first(where: { $0.sessionId == "sess-a" }) else {

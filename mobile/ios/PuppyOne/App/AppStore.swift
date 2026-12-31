@@ -44,7 +44,6 @@ final class AppStore: BackendSink {
 
     @ObservationIgnored let fileRegistry = FileRegistry()
     var computerAgents: [String: ComputerAgentsInfo] = [:]
-    var copiedDeviceCode: String?
 
     init(backend: any Backend, preferences: Preferences? = nil) {
         self.backend = backend
@@ -232,7 +231,6 @@ final class AppStore: BackendSink {
         LiveActivities.sync(self)
         user = UserInfo(name: "", email: "")
         computerAgents = [:]
-        copiedDeviceCode = nil
     }
 
     func backendDidOpenSignInURL(_ url: URL?) {
@@ -285,8 +283,7 @@ final class AppStore: BackendSink {
         chats(for: chatId)?.changed(chatId, immediate: immediate)
     }
 
-    func backendDidUpdateAgents(computerId cid: String, info: ComputerAgentsInfo, copiedCode: String?) {
-        if let copiedCode { copiedDeviceCode = copiedCode }
+    func backendDidUpdateAgents(computerId cid: String, info: ComputerAgentsInfo) {
         computerAgents[cid] = info
     }
 }
