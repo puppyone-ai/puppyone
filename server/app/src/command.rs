@@ -6,6 +6,23 @@ pub fn run() {
     // Start with an empty signal mask whatever launched us, so the Server
     // hears its Agents exit (SIGCHLD) and stops when asked (SIGTERM).
     po_platform::platform::process::reset_signal_mask();
+    #[cfg(feature = "apps")]
+    if std::env::args().nth(1).as_deref() == Some("--apps") {
+        let args: Vec<_> = std::env::args().skip(2).collect();
+        let dir =
+            po_transport::profile::state_dir(&po_platform::platform::paths::server_data_dir());
+        match po_server_apps::local(&dir, &args) {
+            Ok(value) => println!("{value}"),
+            Err(reason) => {
+                eprintln!(
+                    "{} · puppyone-server --apps register ID VERSION /absolute/path [SKILL.md] | reconcile | path ID | rollback ID",
+                    reason.code()
+                );
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
     #[cfg(feature = "screen")]
     if po_server_screen::dispatch() {
         return;

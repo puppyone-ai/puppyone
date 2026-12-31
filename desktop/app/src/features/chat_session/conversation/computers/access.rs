@@ -1,5 +1,5 @@
-//! The editor only pins a computer. Ask for a project if and when the
-//! submitted turn first needs a command and has more than one choice.
+//! A mention binds one target registration for Apps. The destination
+//! checks individual grants at request time. Human file attachments stay local.
 use super::{Choice, Peer};
 use super::{
     DraftComputer, PromptMention, Target, UnifiedChatConversation, UnifiedSessionState, computers,
@@ -7,22 +7,19 @@ use super::{
 };
 use crate::agent::contract::session_port::{ChatComputer, ComputerIntent};
 use crate::features::chat_session::session::ComputerSelection;
-use crate::localization::bidi_isolate;
-use po_client::server_access::{execute::cli::CommandAccess, connections::ServerConnections};
 use gpui::*;
+use po_client::server_access::connections::ServerConnections;
 use std::sync::Arc;
-use tokio::sync::oneshot;
 
 pub(crate) struct Resolved {
     servers: Arc<ServerConnections>,
     pub(crate) alias: String,
-    label: String,
-    folders: Vec<(String, Target)>,
+    target: Target,
 }
 
 impl Peer {
     pub(super) fn restore(&self, saved: &ChatComputer) -> Option<Choice> {
-        self.choice(None).restore(saved)
+        self.choice().restore(saved)
     }
 }
 
@@ -30,7 +27,7 @@ impl DraftComputer {
     pub(in crate::features::chat_session) fn selection(
         &self,
         state: &UnifiedSessionState,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<UnifiedChatConversation>,
     ) -> Result<Vec<ComputerSelection>, &'static str> {
         let unavailable = || t("agent.computer.unavailable");
@@ -61,7 +58,7 @@ impl DraftComputer {
                         explicit: true,
                     }
                 });
-                selections.push(resolved.for_turn(intent, window, cx));
+                selections.push(resolved.for_turn(intent));
             }
         } else if !state.chat_computers.is_empty() {
             let catalog = rows(cx);
@@ -82,14 +79,10 @@ impl DraftComputer {
                     continue;
                 };
                 let resolved = Self::resolve_choice(peer, &choice, cx)?;
-                selections.push(resolved.for_turn(
-                    Some(ComputerIntent {
-                        selection: saved.clone(),
-                        explicit: false,
-                    }),
-                    window,
-                    cx,
-                ));
+                selections.push(resolved.for_turn(Some(ComputerIntent {
+                    selection: saved.clone(),
+                    explicit: false,
+                })));
             }
             if selections.is_empty() {
                 return Err(unavailable());
@@ -137,78 +130,26 @@ impl DraftComputer {
         let servers = computers::current(cx)
             .and_then(|catalog| catalog.servers())
             .ok_or_else(|| t("agent.computer.unavailable"))?;
-        let folders: Vec<_> = peer
-            .folders
-            .iter()
-            .filter_map(|f| {
-                let target = f.command.as_ref()?;
-                choice
-                    .targets
-                    .contains(target)
-                    .then(|| (f.name.clone(), target.clone()))
-            })
-            .collect();
-        if folders.is_empty() {
+        let [target] = choice.targets.as_slice() else {
+            return Err(t("agent.computer.unavailable"));
+        };
+        if !peer.contains(choice) {
             return Err(t("agent.computer.unavailable"));
         }
         Ok(Resolved {
             servers,
             alias: choice.alias.clone(),
-            label: peer.label.clone(),
-            folders,
+            target: target.clone(),
         })
     }
 }
 
 impl Resolved {
-    fn for_turn(
-        self,
-        intent: Option<ComputerIntent>,
-        window: &mut Window,
-        cx: &mut Context<UnifiedChatConversation>,
-    ) -> ComputerSelection {
-        let access = match self.folders.as_slice() {
-            [] => unreachable!("empty selections are rejected before a turn"),
-            [(_, target)] => CommandAccess::Folder(target.clone()),
-            _ => {
-                let (labels, folders): (Vec<_>, Vec<_>) = self.folders.into_iter().unzip();
-                let (request, question) = oneshot::channel::<oneshot::Sender<usize>>();
-                cx.spawn_in(window, async move |this, cx| {
-                    let Ok(reply) = question.await else { return };
-                    let Ok(Some(answer)) = this.update_in(cx, |_, window, cx| {
-                        if reply.is_closed() || window.has_active_prompt() {
-                            return None;
-                        }
-                        let mut answers = vec![PromptButton::cancel(t("native.host.cancel"))];
-                        answers.extend(
-                            labels
-                                .iter()
-                                .map(|name| PromptButton::new(bidi_isolate(name))),
-                        );
-                        Some(window.prompt(
-                            PromptLevel::Info,
-                            t("agent.computer.select"),
-                            Some(&bidi_isolate(&self.label)),
-                            &answers,
-                            cx,
-                        ))
-                    }) else {
-                        return;
-                    };
-                    if let Ok(index) = answer.await
-                        && let Some(index) = index.checked_sub(1)
-                    {
-                        let _ = reply.send(index);
-                    }
-                })
-                .detach();
-                CommandAccess::Ask { folders, request }
-            }
-        };
+    fn for_turn(self, intent: Option<ComputerIntent>) -> ComputerSelection {
         ComputerSelection {
             intent,
             servers: self.servers,
-            access,
+            access: self.target,
             alias: self.alias,
         }
     }

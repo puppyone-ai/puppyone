@@ -18,8 +18,13 @@ impl CloudGateway {
         }
         let mut body = json!({ "public_key": public_key });
         let target = match folder {
+            Some((_, CertificateScope::Apps)) => {
+                body["apps"] = json!("v1");
+                format!("apps-v1:{device}:{public_key}")
+            }
             Some((id, purpose)) => {
                 let field = match purpose {
+                    CertificateScope::Apps => unreachable!(),
                     CertificateScope::Read => "read_folder_id",
                     CertificateScope::ExecuteInFolder => "exec_folder_id",
                     CertificateScope::ExecuteOnComputer => "exec_grant",

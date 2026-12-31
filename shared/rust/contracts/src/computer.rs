@@ -7,6 +7,7 @@ pub enum Module {
     Terminal,
     Execute,
     Screen,
+    Apps,
 }
 
 impl Module {
@@ -19,6 +20,7 @@ impl Module {
             Self::Terminal => "terminal",
             Self::Execute => "exec",
             Self::Screen => "screen",
+            Self::Apps => "apps",
         }
     }
 }
@@ -34,6 +36,7 @@ pub enum Operation<'a> {
     ExecuteOnComputer,
     View,
     Control,
+    Apps,
 }
 
 impl Operation<'_> {
@@ -45,6 +48,7 @@ impl Operation<'_> {
             Self::Terminal(_) => Module::Terminal,
             Self::ExecuteInFolder(_) | Self::ExecuteOnComputer => Module::Execute,
             Self::View | Self::Control => Module::Screen,
+            Self::Apps => Module::Apps,
         }
     }
 }

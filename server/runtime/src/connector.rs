@@ -449,7 +449,7 @@ async fn session(
     mut stopped: tokio::sync::watch::Receiver<bool>,
     mut power: tokio::sync::watch::Receiver<Power>,
 ) -> Ended {
-    let (socket, exec_supported) = tokio::select! {
+    let (socket, features) = tokio::select! {
         opened = open(shared, owner) => match opened {
             Ok(socket) => socket,
             Err(ended) => return ended,
@@ -462,7 +462,7 @@ async fn session(
         shared,
         owner,
         ssh,
-        exec_supported,
+        features,
         socket,
         &mut stopped,
         &mut power,
@@ -471,7 +471,14 @@ async fn session(
 }
 
 /// The challenge, the socket and `ready` for this epoch.
-async fn open(shared: &Arc<Shared>, owner: &Owner) -> Result<(Box<dyn Socket>, bool), Ended> {
+struct GatewayFeatures {
+    exec: bool,
+    apps: bool,
+}
+async fn open(
+    shared: &Arc<Shared>,
+    owner: &Owner,
+) -> Result<(Box<dyn Socket>, GatewayFeatures), Ended> {
     let lost = || Ended::Lost { was_online: false };
     let (account, device) = (owner.account_id.as_str(), owner.device_id.as_str());
     // A device-signed challenge request; once more with the Cloud's clock.
@@ -567,7 +574,10 @@ async fn open(shared: &Arc<Shared>, owner: &Owner) -> Result<(Box<dyn Socket>, b
                 Some(Ok(Message::Text(text))) => {
                     let frame: Value = serde_json::from_str(&text).unwrap_or_default();
                     return if frame["type"] == "ready" && frame["epoch"] == epoch {
-                        Ok(frame["device_exec"] == 1)
+                        Ok(GatewayFeatures {
+                            exec: frame["device_exec"] == 1,
+                            apps: frame["apps"] == 1,
+                        })
                     } else {
                         Err(lost())
                     };
@@ -596,7 +606,7 @@ async fn serve(
     shared: &Arc<Shared>,
     owner: &Owner,
     ssh: Option<&ServerSsh>,
-    exec_supported: bool,
+    features: GatewayFeatures,
     socket: Box<dyn Socket>,
     stopped: &mut tokio::sync::watch::Receiver<bool>,
     power: &mut tokio::sync::watch::Receiver<Power>,
@@ -604,6 +614,10 @@ async fn serve(
     let online = Ended::Lost { was_online: true };
     let (mut sink, mut source) = socket.split();
     let (out, mut outgoing) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let exec_supported = features.exec;
+    if features.apps && ssh.is_some_and(|s| s.apps.is_some()) {
+        let _ = out.send(json!({"type":"apps_ready"}));
+    }
     let mut grants = ssh
         .filter(|_| exec_supported)
         .map(|server| server.device_grant.subscribe());
@@ -682,7 +696,9 @@ async fn serve(
                     Some("tunnel_open") => {
                         let stream = frame["stream"].as_str().unwrap_or_default().to_owned();
                         let device = frame.get("exec_grant").is_some();
-                        let folder = frame[if device {"exec_grant"} else {"folder_id"}].as_str().unwrap_or_default().to_owned();
+                        let apps = frame.get("apps_caller").is_some();
+                        if [apps,device,frame.get("folder_id").is_some()].into_iter().filter(|v|*v).count()!=1 {break online;}
+                        let folder = frame[if apps {"apps_caller"} else if device {"exec_grant"} else {"folder_id"}].as_str().unwrap_or_default().to_owned();
                         let valid_stream = !stream.is_empty()
                             && stream.len() <= 64
                             && stream.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
@@ -698,7 +714,9 @@ async fn serve(
                             let _ = out.send(refuse("tunnel_limit"));
                             continue;
                         }
-                        let Some(ssh) = (if device && exec_supported && frame.get("folder_id").is_none() {
+                        let Some(ssh) = (if apps {
+                            features.apps.then(||ssh.apps_endpoint()).flatten()
+                        } else if device && exec_supported {
                             ssh.device_endpoint(&folder)
                         } else if !device && ssh.shared(&folder) && shared.registry.resolve(owner, &folder).is_some() {
                             Some(ssh.clone())

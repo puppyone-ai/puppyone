@@ -355,11 +355,55 @@ impl ServerConnections {
         if !computer {
             self.bind_folder(&device.id, folder)?;
         }
+        let tunnel = if computer {
+            TunnelTarget::Computer(device.registration().to_owned())
+        } else {
+            TunnelTarget::Folder(folder.to_owned())
+        };
+        let access = self
+            .dial(device, folder, target.map(|t| t.purpose), tunnel)
+            .await?;
+        Ok((access, scope))
+    }
+
+    pub(super) async fn connect_apps(&self, device: &Device) -> Result<Access, ServerError> {
+        use crate::application::computers::{Availability, Operation};
+        let mut rows = self
+            .catalog()
+            .await?
+            .into_iter()
+            .filter(|d| d.id == device.id);
+        let current = rows
+            .next()
+            .ok_or_else(|| ServerError::new("device_offline"))?;
+        if rows.next().is_some()
+            || current.registration() != device.registration()
+            || current.availability(Operation::Apps) != Availability::ProbeRequired
+        {
+            return Err(ServerError::new("not_allowed"));
+        }
+        self.while_active(self.dial(
+            &current,
+            "",
+            Some(CertificateScope::Apps),
+            TunnelTarget::Apps(current.registration().to_owned()),
+        ))
+        .await
+    }
+
+    async fn dial(
+        &self,
+        device: &Device,
+        resource: &str,
+        purpose: Option<CertificateScope>,
+        tunnel: TunnelTarget,
+    ) -> Result<Access, ServerError> {
         let key = new_key();
         let (id, line) = (device.registration().to_owned(), public_line(&key));
-        let scoped = target.map(|t| (folder.to_owned(), t.purpose));
+        let scoped = purpose.map(|p| (resource.to_owned(), p));
         let issued = self
             .blocking(move |cloud| match scoped {
+                Some((_, CertificateScope::Apps)) => cloud.apps_certificate(&id, &line),
                 Some((grant, CertificateScope::ExecuteOnComputer)) => {
                     cloud.device_certificate(&id, &grant, &line)
                 }
@@ -377,17 +421,24 @@ impl ServerConnections {
         else {
             return Err(ServerError::new("folder_unavailable"));
         };
-        if let Some(target) = target {
+        let mut login = resource.to_owned();
+        if let Some(purpose) = purpose {
             // Reject a silent downgrade before opening a tunnel. The Server verifies
             // the CA signature, exact account and device during authentication.
             let cert = russh::keys::Certificate::from_openssh(certificate.trim())
                 .map_err(|_| ServerError::new("not_allowed"))?;
-            if !cert
+            let (_, binding) = cert
                 .key_id()
-                .strip_prefix(target.purpose.prefix())
+                .strip_prefix(purpose.prefix())
                 .and_then(|key| key.strip_prefix(':'))
                 .and_then(|key| key.split_once(':'))
-                .is_some_and(|(owner, id)| !owner.is_empty() && id == folder)
+                .filter(|(owner, _)| !owner.is_empty())
+                .ok_or_else(|| ServerError::new("not_allowed"))?;
+            if purpose == CertificateScope::Apps && valid_id(binding) {
+                login = binding.to_owned();
+            }
+            if login.is_empty()
+                || binding != login
                 || !cert
                     .valid_principals()
                     .iter()
@@ -398,17 +449,11 @@ impl ServerConnections {
             }
         }
         let gateway = issued["gateway_url"].as_str().map(str::to_owned);
-        let tunnel = if computer {
-            TunnelTarget::Computer(device.registration().to_owned())
-        } else {
-            TunnelTarget::Folder(folder.to_owned())
-        };
         let mut socket = self
             .blocking(move |cloud| cloud.tunnel(&tunnel, gateway.as_deref()))
             .await?;
         ready(&mut socket).await?;
-        let access = Access::connect(bytes(socket), folder, key, certificate, host_key).await?;
-        Ok((access, scope))
+        Access::connect(bytes(socket), &login, key, certificate, host_key).await
     }
     /// The folder's open connection, or a new one.
     pub async fn access(&self, folder: &str) -> Result<Arc<Access>, ServerError> {

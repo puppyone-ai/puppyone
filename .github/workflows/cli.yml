@@ -2,10 +2,10 @@ name: PuppyOne CLI
 
 on:
   pull_request:
-    paths: ['cli/**', '.github/workflows/cli.yml']
+    paths: ['cli/**', 'headless-apps/**', 'client/src/server_access/apps.rs', 'client/src/application/apps.rs', 'shared/rust/contracts/src/apps.rs', '.github/workflows/cli.yml']
   push:
     branches: [qubits, main]
-    paths: ['cli/**', '.github/workflows/cli.yml']
+    paths: ['cli/**', 'headless-apps/**', 'client/src/server_access/apps.rs', 'client/src/application/apps.rs', 'shared/rust/contracts/src/apps.rs', '.github/workflows/cli.yml']
   workflow_dispatch:
 
 # Build only. An npm owner reviews the exact tarball before publishing with 2FA.
@@ -65,6 +65,18 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends pkg-config libssl-dev libdbus-1-dev
       - run: cargo build --locked --release -p po-client --features headless-cli --bin puppyone-headless-cli
+      - name: Build standalone Apps Server
+        run: cargo build --locked --release -p puppyone-server --bin puppyone-server --no-default-features --features files,apps
+      - name: Verify local Apps over production IPC
+        run: node cli/tools/accept-apps.mjs target/release/puppyone-headless-cli${{ matrix.suffix }} target/release/puppyone-server${{ matrix.suffix }}
+      # Debian builds run as root. Test both privileged refusal and real user access.
+      - name: Verify Apps grants as an unprivileged Linux user
+        if: runner.os == 'Linux'
+        run: runuser -u nobody -- "$(command -v node)" cli/tools/accept-apps.mjs target/release/puppyone-headless-cli target/release/puppyone-server --standard-user
+      - name: Verify Apps grants as a standard Windows user
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: pwsh
+        run: ./cli/tools/accept-windows-user.ps1
       - run: node cli/tools/runtime.mjs stage target/release/puppyone-headless-cli${{ matrix.suffix }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

@@ -28,8 +28,11 @@ Commands:
   account <command>      personal computer login, logout or whoami
   login|logout|whoami    legacy npm aliases for Cloud auth
   ls [--json]            list personal computers
-  @NAME inspect          show available command scopes and shells
-  @NAME execute COMMAND  run one quoted command on that computer
+  -c NAME inspect        inspect a computer or local
+  -c NAME apps ls        discover permitted Headless Apps
+  -c NAME apps ACTION ID inspect, manage, describe or read an App skill
+  -c NAME apps status|cancel RUN_ID    inspect or stop your background run
+  -c NAME run ID -- ...  forward literal arguments to one authorized App
   open [path...]        open files and folders in PuppyOne
   check                 check that \`puppyone open\` can work here
   skill [install]       print the Agent usage guide, or install the Agent Skill
@@ -75,9 +78,21 @@ export async function runCli(
   const args = [...argv];
   const [command, ...rest] = args;
 
+  const managed = process.env.PUPPYONE_MANAGED_AGENT !== undefined || process.env.PUPPYONE_COMPUTER_CONTEXT !== undefined;
+  if (managed) {
+    if (["-c", "--computer", "--timeout", "--json", "ls", "run", "apps", "inspect", "version", "skill", "--help", "-h", "--version", "-V", "-v"].includes(command) || command?.startsWith("@")) {
+      return nativeRunner(args, { stderr });
+    }
+    stderr.write("Only the selected computers and Headless Apps are available in Chat.\n");
+    return 125;
+  }
+  if ((command === "version" && rest.length === 0) || command === "-v") {
+    stdout.write(version + "\n");
+    return 0;
+  }
   if (command === "version" && rest.length === 1 && rest[0] === "--json") {
     stdout.write(JSON.stringify({
-      cli: version, build: null, distribution: "npm",
+      cli: version, build: null, distribution: "npm", apps_protocol: 2,
       platform: process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : process.platform,
       arch: process.arch === "arm64" ? "aarch64" : process.arch === "x64" ? "x86_64" : process.arch,
     }) + "\n");
@@ -94,14 +109,10 @@ export async function runCli(
   if (["login", "logout", "whoami"].includes(command)) {
     // npm 0.3.x directed these aliases to Cloud. Never reinterpret a Cloud
     // logout as revocation of the user's private computer session.
-    if (process.env.PUPPYONE_MANAGED_AGENT !== undefined || process.env.PUPPYONE_COMPUTER_CONTEXT !== undefined) {
-      stderr.write("Account aliases are unavailable in a managed session.\n");
-      return 125;
-    }
     stderr.write(`Legacy npm alias for puppyone cloud auth ${command}. Use puppyone account ${command} for personal computers.\n`);
     return cloudRunner(["auth", ...args], { commandName: "puppyone" });
   }
-  if (command?.startsWith("@") || command === "ls") {
+  if (command?.startsWith("@") || ["ls", "-c", "--computer", "--timeout", "inspect", "apps", "run"].includes(command) || (command === "--json" && ["ls", "-c", "--computer", "--timeout"].includes(rest[0]))) {
     return nativeRunner(args, { stderr });
   }
   if (!command || command === "--intro" || command === "--no-intro") {
@@ -109,6 +120,7 @@ export async function runCli(
   }
   if (command === "open") return openRunner(rest);
   if (command === "check") return checkRunner(rest);
+  if (command === "skill" && (rest[0] === "uninstall" || rest.includes("--all"))) return nativeRunner(args, { stderr });
   if (command === "skill") return skillRunner(rest);
   if (Object.hasOwn(REMOVED_COMMANDS, command)) return removed(command, args, { stdout, stderr });
   if (command === "cloud") {

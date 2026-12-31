@@ -18,6 +18,15 @@ mod configuration_tests {
             );
             super::super::super::service::tunnel_address(&url::Url::parse(&address).unwrap(), &env)
         };
+        let apps = |origin| {
+            let (url, _) =
+                crate::relay::TunnelTarget::Apps("6f2c9f43-3c1b-4a8e-9c4e-1a2b3c4d5e6f".into())
+                    .endpoint(env.api(), Some(origin))
+                    .unwrap();
+            super::super::super::service::tunnel_address(&url, &env)
+        };
+        assert!(apps("wss://local.example:9443"));
+        assert!(!apps("wss://local.example:9444"));
         assert!(accepts("wss://local.example:9443"));
         assert!(!accepts("wss://local.example:9444"));
         assert!(!accepts("ws://local.example:9443"));

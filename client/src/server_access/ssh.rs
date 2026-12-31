@@ -1,12 +1,15 @@
 //! Access one authorized server. Check the pinned key on every connection.
 use super::{
-    agent_session::RemoteAgentSessionClient,
     ServerError,
+    agent_session::RemoteAgentSessionClient,
     files::FilesClient,
     protocol::{AGENT_COMMAND, AGENT_SESSION_SUBSYSTEM, FILES_SUBSYSTEM},
 };
 pub use po_transport::ssh::{new_key, public_line};
-use russh::{Channel, keys::{Certificate, PrivateKey, PublicKey}};
+use russh::{
+    Channel,
+    keys::{Certificate, PrivateKey, PublicKey},
+};
 use std::{sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -80,6 +83,24 @@ impl Access {
     }
     pub fn is_closed(&self) -> bool {
         self.handle.is_closed()
+    }
+    pub(super) async fn apps_channel(
+        &self,
+        subsystem: &str,
+    ) -> Result<Channel<russh::client::Msg>, ServerError> {
+        let mut channel = self
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(|_| ServerError::new("network_unavailable"))?;
+        channel
+            .request_subsystem(true, subsystem)
+            .await
+            .map_err(|_| ServerError::new("apps_unavailable"))?;
+        confirmed(&mut channel)
+            .await
+            .map_err(|_| ServerError::new("apps_unavailable"))?;
+        Ok(channel)
     }
     /// The folder's files channel, opened once and reused while open.
     pub async fn files(&self) -> Result<FilesClient, ServerError> {

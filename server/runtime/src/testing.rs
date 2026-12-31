@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use tokio_tungstenite::tungstenite::Message;
 
+pub const APPS_CALLER: &str = "119430ab-d557-4c38-bd14-f4df761fa0a1";
 pub const FOLDER: &str = "6f2c9f43-3c1b-4a8e-9c4e-1a2b3c4d5e6f";
 pub const DEVICE: &str = "0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f";
 pub const ACCOUNT: &str = "1e8a6c52-2222-4b3a-9c3f-6b5a4c3d2e1f";
@@ -138,6 +139,9 @@ pub struct Fake {
     pub revoked: Mutex<Vec<String>>,
 }
 impl Fake {
+    pub fn enable_apps(&mut self, factory: po_server_ports::apps::Factory, root: &std::path::Path) {
+        self.ssh_endpoint.apps = factory(root, ACCOUNT, &self.device);
+    }
     pub fn device_exec(&self, grant: Option<String>) {
         self.ssh_endpoint.set_device_grant(grant);
     }
@@ -211,7 +215,15 @@ impl AccessGateway for Fake {
         self.issue(device, public_key, format!("user:{ACCOUNT}"))
     }
 
-    fn device_certificate(&self, device: &str, grant: &str, key: &str) -> Result<Value, ServerError> {
+    fn apps_certificate(&self, device: &str, key: &str) -> Result<Value, ServerError> {
+        self.issue(device, key, format!("apps-v1:{ACCOUNT}:{APPS_CALLER}"))
+    }
+    fn device_certificate(
+        &self,
+        device: &str,
+        grant: &str,
+        key: &str,
+    ) -> Result<Value, ServerError> {
         self.issue(device, key, format!("device-exec-v1:{ACCOUNT}:{grant}"))
     }
     fn exec_certificate(
@@ -246,6 +258,13 @@ impl AccessGateway for Fake {
         }
         let refuse = *self.refuse.lock().unwrap();
         let (ssh_endpoint, folder) = match target {
+            TunnelTarget::Apps(id) if id == &self.device => (
+                self.ssh_endpoint
+                    .apps_endpoint()
+                    .ok_or_else(|| ServerError::new("not_allowed"))?,
+                APPS_CALLER.into(),
+            ),
+            TunnelTarget::Apps(_) => return Err(ServerError::new("not_allowed")),
             TunnelTarget::Computer(device) if device == &self.device => {
                 let id = self
                     .ssh_endpoint

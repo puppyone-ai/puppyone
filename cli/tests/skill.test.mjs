@@ -37,9 +37,23 @@ async function skill(argv, options = {}) {
   assert.match(description, /another computer or device/);
   assert.match(description, /my Mac at home/);
   assert.match(description, /authorization requirements/);
-  assert.match(frontmatter, /^  version: "1.0.0"$/m, "entry and CLI have independent lifecycles");
+  assert.match(frontmatter, /^  version: "1\.3\.0"$/m, "entry and CLI have independent lifecycles");
   assert.match(frontmatter, /^  bootstrap: true$/m);
-  // The entry Skill only sends the Agent to the guide that matches the installed CLI.
+  // Agent discovery and the live CLI guide must agree on the phone route.
+  const native = read("native/guide.md");
+  for (const text of [entry, native]) {
+    for (const term of ["puppyone ls --json", "Computer Use", "Cua Driver CLI", "`cua-driver`", "iPhone Mirroring", "Android", "authorized ADB"]) {
+      assert.ok(text.includes(term), "missing phone routing information: " + term);
+    }
+    assert.match(text, /owning\s+computer/i);
+    assert.match(text, /never start MCP/i);
+    assert.doesNotMatch(text, /cua-driver mcp|execute[^\n]*cua-driver|puppyone @?\S+ device /);
+  }
+  assert.doesNotMatch(entry, /cua-driver (call|describe)/, "driver examples ship in the CLI guide only");
+  assert.ok(native.includes("run cua-driver -- call list_windows '{}'"));
+  assert.ok(native.includes("run cua-driver -- describe get_window_state"));
+  assert.match(native, /cannot open a remote Computer Use session/);
+  assert.match(native, /attachment ID is not an ADB serial/);
   assert.match(entry, /```bash\npuppyone skill\n```/);
   assert.match(entry, /\[puppyone:skill\] end of guide/);
 
@@ -85,6 +99,16 @@ async function skill(argv, options = {}) {
   for (const exitCode of ["0", "1", "2", "3", "4"]) {
     assert.match(guide, new RegExp(`^\\| \`${exitCode}\` \\|`, "m"), `the guide explains exit code ${exitCode}`);
   }
+
+  for (const missing of [null, { legacy: true }]) {
+    const fallback = await renderGuide(version, missing);
+    assert.match(fallback, /no verified phone directory/);
+    assert.match(fallback, /Stop here for phone requests.*cua-driver.*owning computer.*never MCP.*iPhone Mirroring.*Android.*ADB/);
+    assert.doesNotMatch(fallback, /cua-driver (call|describe|mcp)/);
+  }
+  const combined = await renderGuide(version, { version, body: read("native/guide.md") });
+  assert.ok(combined.includes(read("native/guide.md")));
+  assert.ok(!combined.includes("no verified phone directory"));
 
   const printed = await skill([], { nativeGuide: () => null });
   assert.equal(printed.code, 0);

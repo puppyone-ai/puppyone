@@ -16,6 +16,33 @@ use std::{
     },
     time::Duration,
 };
+/// Keep the synthetic VEOF for a PTY without stdin out of captured output.
+/// Leave canonical mode intact so an application reading stdin sees EOF.
+#[cfg(unix)]
+pub fn suppress_pty_echo(master: &dyn portable_pty::MasterPty) -> std::io::Result<()> {
+    let fd = master.as_raw_fd().ok_or(std::io::ErrorKind::Unsupported)?;
+    let mut state = std::mem::MaybeUninit::<libc::termios>::uninit();
+    // SAFETY: the borrowed master owns the descriptor throughout both calls.
+    // tcgetattr initializes state on success and tcsetattr only reads it.
+    unsafe {
+        if libc::tcgetattr(fd, state.as_mut_ptr()) != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut state = state.assume_init();
+        state.c_lflag &= !libc::ECHO;
+        if libc::tcsetattr(fd, libc::TCSANOW, &state) != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+// ConPTY does not use a Unix terminal line discipline.
+#[cfg(windows)]
+pub fn suppress_pty_echo(_: &dyn portable_pty::MasterPty) -> std::io::Result<()> {
+    Ok(())
+}
+
 /// A process recipe passed directly to the PTY. An Agent session builds an
 /// interactive shell recipe from its verified executable and fixed arguments.
 #[derive(Clone, Debug, Default)]

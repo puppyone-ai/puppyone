@@ -1,8 +1,8 @@
 //! Authenticate the local control socket and attach the active desktop session.
 use super::service::{Person, PersonSession, ServerService};
 use crate::platform::{fs as platform_fs, local_ipc};
-pub use po_transport::control::{SERVER_PROTOCOL, connect, paths};
 use po_transport::control::{HELLO_TIMEOUT, Handler, Peer, run_peer};
+pub use po_transport::control::{SERVER_PROTOCOL, connect, paths};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -212,6 +212,16 @@ pub async fn serve(
             }
             let desktop = hello["role"] == "desktop";
             let maintenance = hello["role"] == "key-maintenance";
+            if hello["role"] == "headless-apps" {
+                if rest.is_empty()
+                    && let Some(handler) = server.local_apps()
+                    && stream.write_all(b"{\"type\":\"apps-v2\"}\n").await.is_ok()
+                {
+                    crate::app_session::serve(stream, handler, "local".to_owned(), u64::MAX, false)
+                        .await;
+                }
+                return;
+            }
             if stream.write_all(b"{\"type\":\"welcome\"}\n").await.is_err() {
                 return;
             }

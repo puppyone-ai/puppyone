@@ -11,6 +11,16 @@ pub const fn supports_chat_cli() -> bool {
     !cfg!(target_os = "ios")
 }
 
+/// Supply a predictable executable search path for a cleared App environment.
+pub fn set_app_path(command: &mut tokio::process::Command) {
+    #[cfg(unix)]
+    command.env("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin");
+    #[cfg(windows)]
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        command.env("PATH", std::path::PathBuf::from(root).join("System32"));
+    }
+}
+
 /// Device-wide SSH commands must never inherit a privileged Server token.
 pub fn unprivileged_user() -> bool {
     #[cfg(unix)]

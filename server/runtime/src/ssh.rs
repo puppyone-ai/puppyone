@@ -36,6 +36,7 @@ use std::{
 use tokio::io::{AsyncRead, AsyncWrite};
 
 mod agent_service;
+mod apps;
 mod authorization;
 use authorization::Authority;
 mod computer_execution;
@@ -46,6 +47,7 @@ mod computer_service;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope {
     Desktop,
+    Apps { expires: u64 },
     ExecuteInFolder { expires: u64 },
     ExecuteOnComputer { expires: u64 },
     Read { expires: u64 },
@@ -108,6 +110,11 @@ fn certificate_scope(
     }
     if certificate.key_id() == format!("user:{account}") {
         return Ok(Scope::Desktop);
+    }
+    if folder.is_some_and(|id| certificate.key_id() == format!("apps-v1:{account}:{id}")) {
+        return Ok(Scope::Apps {
+            expires: certificate.valid_before(),
+        });
     }
     if folder.is_some_and(|id| certificate.key_id() == format!("device-exec-v1:{account}:{id}")) {
         return Ok(Scope::ExecuteOnComputer {
@@ -181,6 +188,8 @@ pub struct ServerSsh {
     /// Channel 1 structured Agent session daemon (`puppyone-agent-session`)
     /// used in tests and Phase 3.
     pub agent_sessions: Option<Arc<dyn Channel1Handler>>,
+    pub(crate) apps: Option<Arc<dyn po_server_ports::apps::Apps>>,
+    apps_endpoint: bool,
     device_endpoint: bool,
     device_execution: Option<Arc<dyn Execution>>,
     pub(super) device_grant: tokio::sync::watch::Sender<Option<String>>,
@@ -231,6 +240,8 @@ impl ServerSsh {
             git: None,
             agent_bridge_dir: None,
             agent_sessions: None,
+            apps: None,
+            apps_endpoint: false,
             device_endpoint: false,
             device_execution: None,
             device_grant: tokio::sync::watch::Sender::new(None),
@@ -250,6 +261,9 @@ impl ServerSsh {
     }
 
     pub(super) fn shared(&self, folder: &str) -> bool {
+        if self.apps_endpoint {
+            return self.apps.is_some();
+        }
         self.folders
             .resolve(folder)
             .is_some_and(|g| g.allows(Capability::Read))
@@ -544,13 +558,15 @@ impl server::Handler for Connection {
         Ok(match verdict {
             Ok(scope)
                 if matches!(scope, Scope::ExecuteOnComputer { .. })
-                    != self.server.device_endpoint =>
+                    != self.server.device_endpoint
+                    || matches!(scope, Scope::Apps { .. }) != self.server.apps_endpoint =>
             {
                 Auth::reject()
             }
             Ok(
                 Scope::ExecuteOnComputer { .. }
                 | Scope::ExecuteInFolder { .. }
+                | Scope::Apps { .. }
                 | Scope::Read { .. },
             ) if !self
                 .server
@@ -585,6 +601,9 @@ impl server::Handler for Connection {
     ) -> Result<(), Self::Error> {
         match name {
             AGENT_SESSION_SUBSYSTEM if self.desktop() => self.agent_session(id, session),
+            po_contracts::apps::SUBSYSTEM
+            | po_contracts::apps::HEADLESS
+            | po_contracts::apps::CHAT => self.apps(id, session, name),
             FILES_SUBSYSTEM => self.files(id, session),
             _ => session.channel_failure(id),
         }
