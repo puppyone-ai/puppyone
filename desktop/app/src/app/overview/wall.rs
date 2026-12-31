@@ -2,9 +2,7 @@
 //! what happened there last and when. The person picks one of three looks
 //! (`DeviceWall`). They share the picture and the words, and differ only in
 //! where these go.
-use super::{
-    grid::activate, *,
-};
+use super::{grid::activate, *};
 use crate::{
     features::{
         flags,
@@ -309,9 +307,6 @@ impl Scene<'_> {
         phone: bool,
         cx: &Context<Shell>,
     ) -> Vec<Add> {
-        if !self.sidebar.read(cx).supports_local_phone(cx) {
-            return Vec::new();
-        }
         let any = Add {
             id: "computers-panel-add",
             art: None,
@@ -334,16 +329,31 @@ impl Scene<'_> {
             name: "ade.computers.addCloud",
             act: Shell::open_new_cloud_machine,
         });
-        let iphone = Add {
-            id: "computers-panel-add-iphone",
-            art: Some(("home/add-iphone.svg", 0.42)),
-            name: "ade.setup.iphone",
-            act: Shell::add_iphone,
+        let iphone = self
+            .sidebar
+            .read(cx)
+            .supports_local_phone(cx)
+            .then_some(Add {
+                id: "computers-panel-add-iphone",
+                art: Some(("home/add-iphone.svg", 0.42)),
+                name: "ade.setup.iphone",
+                act: Shell::add_iphone,
+            });
+        let android = Add {
+            id: "computers-panel-add-android",
+            art: Some(("home/add-android.svg", 0.42)),
+            name: "ade.setup.android",
+            act: Shell::add_android,
         };
         if own.is_none() && cloud.is_none() {
             return vec![any];
         }
-        cloud.into_iter().chain([iphone]).chain(own).collect()
+        cloud
+            .into_iter()
+            .chain(iphone)
+            .chain([android])
+            .chain(own)
+            .collect()
     }
 
     fn computer_cell(
@@ -424,9 +434,7 @@ impl Scene<'_> {
                 .size_full()
                 .rounded(px(radius))
                 .bg(theme::screen_surface())
-                .child(
-                    backdrop::computer(m, width, words, away).when(away, |d| d.opacity(DIM)),
-                ),
+                .child(backdrop::computer(m, width, words, away).when(away, |d| d.opacity(DIM))),
             bright: false,
         }
     }
@@ -492,7 +500,9 @@ impl Scene<'_> {
     ) -> AnyElement {
         let (width, height) = picture_size(look, rect);
         let preview = card.local_preview;
-        let last = preview.and_then(|_| self.sidebar.read(cx).phone_last(cx));
+        let last = preview
+            .filter(|target| target.apple())
+            .and_then(|_| self.sidebar.read(cx).phone_last(cx));
         let picture = backdrop::attachment(width, height, card, last, cx);
         let end = last
             .and_then(|(_, at_ms)| AgentSidebar::compact_time(*at_ms))
@@ -517,8 +527,8 @@ impl Scene<'_> {
                 chats: Vec::new(),
             },
             move |s, w, cx| {
-                if preview.is_some() && s.sidebar.read(cx).preview_target(cx) == preview {
-                    s.look_at_phone(w, cx);
+                if let Some(target) = preview {
+                    s.open_attachment(target, w, cx);
                 }
             },
             cx,

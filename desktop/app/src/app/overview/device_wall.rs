@@ -29,7 +29,9 @@ impl Scene<'_> {
         if matches!(m.machine, Machine::Cloud(_)) {
             // A stored picture and the screen session never determine power.
             return match m.presence.0 {
-                Presence::Starting | Presence::Connecting | Presence::Creating => Some(m.presence.key()),
+                Presence::Starting | Presence::Connecting | Presence::Creating => {
+                    Some(m.presence.key())
+                }
                 _ => m.away,
             };
         }
@@ -254,7 +256,9 @@ impl Scene<'_> {
             Some(item) => item.name.clone().into(),
             None => tr("ade.iphone.connect").into(),
         };
-        let last = preview.and_then(|_| self.sidebar.read(cx).phone_last(cx));
+        let last = preview
+            .filter(|target| target.apple())
+            .and_then(|_| self.sidebar.read(cx).phone_last(cx));
         let t = cx.palette();
         let space = visuals::spacing();
         v_flex()
@@ -289,10 +293,17 @@ impl Scene<'_> {
                 d.on_click(activate(cx, move |shell, _, w, cx| {
                     if shell.agent.overview.open()
                         && !shell.modal(cx)
-                        && shell.sidebar.read(cx).preview_target(cx) == preview
+                        && (preview.is_none()
+                            || preview.is_some_and(|target| {
+                                shell.sidebar.read(cx).can_open_attachment(target, cx)
+                            }))
                     {
                         shell.dismiss_overview(cx);
-                        shell.look_at_phone(w, cx);
+                        if let Some(target) = preview {
+                            shell.open_attachment(target, w, cx)
+                        } else {
+                            shell.look_at_phone(w, cx)
+                        }
                     }
                 }))
             })

@@ -1467,6 +1467,25 @@ impl Shell {
         dialogs::phone_setup::present(self, dialogs::phone_setup::Stage::Kinds, w, cx);
     }
 
+    pub(in crate::app) fn add_android(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        dialogs::phone_setup::present(self, dialogs::phone_setup::Stage::Android, w, cx);
+    }
+
+    pub(in crate::app) fn open_attachment(
+        &mut self,
+        target: crate::features::computers::PreviewTarget,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.sidebar.read(cx).can_open_attachment(target, cx) {
+            return;
+        }
+        self.sidebar
+            .update(cx, |s, cx| s.open_attachment(target, cx));
+        self.frame.focus.focus(w, cx);
+        cx.notify();
+    }
+
     pub(in crate::app) fn add_iphone(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         dialogs::phone_setup::present(self, dialogs::phone_setup::Stage::Mac, w, cx);
     }

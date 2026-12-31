@@ -1,7 +1,7 @@
 //! Resolve an already identified local binding against one live ADB inventory.
 //! Discovery and pairing must establish the binding first. A name, serial,
 //! network address or position in the list cannot be passed as a binding.
-//! This module neither launches adb nor grants permission to control a device.
+//! The local bridge handles discovery and user-initiated ADB sessions.
 use std::num::NonZeroU64;
 use uuid::Uuid;
 
@@ -121,3 +121,8 @@ impl Selection {
 #[cfg(test)]
 #[path = "../../../../../../tests/regression/platform/unit/po_platform/adb.rs"]
 mod unit_tests;
+
+mod bridge;
+mod session;
+pub use bridge::{Bridge, Device, Discovery, Error};
+pub use session::{Gesture, Session};

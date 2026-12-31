@@ -1,14 +1,13 @@
 //! Presentation shared by the wall, compact tiles and Home. A catalog
 //! attachment cannot dispatch input to the viewing computer.
-mod owner;
 
 use super::RightSidebar;
+use crate::features::computers::{AttachmentOwner, PreviewTarget};
 use crate::{
     features::computers,
     localization::{t, tf},
 };
 use gpui::App;
-pub(super) use owner::{AttachmentOwner, PreviewTarget};
 use po_client::application::computers::attached_devices::{Adapter, Attachment, Kind, Origin};
 
 pub(in crate::app) struct AttachedCard {
@@ -43,6 +42,17 @@ impl RightSidebar {
         self.context_drawer.read(cx).phone_target(cx)
     }
 
+    pub(in crate::app) fn active_attachment(&self, cx: &App) -> Option<PreviewTarget> {
+        self.context_drawer.read(cx).active_attachment(cx)
+    }
+
+    pub(in crate::app) fn can_open_attachment(&self, target: PreviewTarget, cx: &App) -> bool {
+        if target.apple() {
+            return self.preview_target(cx) == Some(target);
+        }
+        self.computers_panel().is_some() && target.valid(&self.preferences, cx)
+    }
+
     pub(in crate::app) fn attached_cards(&self, cx: &App) -> Vec<AttachedCard> {
         let mut cards = Vec::new();
         // Only an actual local preview can activate the Apple slot. A saved
@@ -68,7 +78,14 @@ impl RightSidebar {
             match entry.origin {
                 Origin::Local | Origin::LocalCatalog => {
                     if item.adapter != Adapter::AppleMirroring {
-                        cards.push(AttachedCard::saved("local", label, item));
+                        let mut card = AttachedCard::saved("local", label, item);
+                        if matches!(entry.origin, Origin::Local)
+                            && self.computers_panel().is_some()
+                            && let Some(source) = book.resolve(&owner.storage_key(), item.id)
+                        {
+                            card.local_preview = Some(owner.target(item.id, source));
+                        }
+                        cards.push(card);
                     }
                 }
                 Origin::Peer(host) => {

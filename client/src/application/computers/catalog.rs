@@ -48,7 +48,7 @@ pub struct Device {
     #[serde(default, deserialize_with = "folders")]
     pub folders: Vec<Folder>,
     /// Absent on older deployments. An empty array means the host has no saved entries.
-    #[serde(default, deserialize_with = "super::attached_devices::catalog::deserialize")]
+    #[serde(default, deserialize_with = "super::attached_devices::directory::deserialize")]
     pub attachments: Option<Vec<super::attached_devices::Attachment>>,
     #[serde(default)]
     pub exec_grant: Option<String>,
@@ -273,7 +273,7 @@ pub fn parse_catalog(value: &Value) -> Result<Vec<Device>, ServerError> {
                 d.online &= !routes.is_empty();
             }
             d.name = d.name.trim().chars().take(120).collect();
-            super::attached_devices::catalog::normalize(&mut d);
+            super::attached_devices::directory::normalize(&mut d);
             d.folders
                 .retain(|f| valid_id(&f.id) && !f.name.trim().is_empty());
             let personal_home =

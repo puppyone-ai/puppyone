@@ -112,3 +112,73 @@ fn duplicate_ids_ambiguous_links_and_revocation_fail_closed() {
         assert_eq!(changed.select(a), Err(reason));
     }
 }
+
+#[test]
+fn discovery_recognizes_usb_mdns_and_network_and_rejects_missing_transport_ids() {
+    let (usb, name) =
+        bridge::parse("X123 device usb:2-1 product:x model:Pixel_Tablet transport_id:17").unwrap();
+    assert_eq!(usb.link, Link::Usb);
+    assert_eq!(name, "Pixel Tablet");
+    assert_eq!(
+        bridge::parse("adb-key._adb-tls-connect._tcp device transport_id:7")
+            .unwrap()
+            .0
+            .link,
+        Link::Wifi
+    );
+    let wait = bridge::parse("192.168.1.2:35005 unauthorized transport_id:8")
+        .unwrap()
+        .0;
+    assert_eq!(wait.link, Link::Wifi);
+    assert_eq!(wait.state, State::Unauthorized);
+    for line in [
+        "List of devices attached",
+        "X123 device",
+        "X123 device transport_id:0",
+    ] {
+        assert!(bridge::parse(line).is_none());
+    }
+}
+
+#[test]
+fn pairing_addresses_identity_and_input_have_closed_formats() {
+    for invalid in [
+        "--help",
+        "192.168.1.9",
+        "host:5353",
+        "0.0.0.0:5",
+        "127.0.0.1:0",
+        "10.0.0.2:5555; echo",
+    ] {
+        assert!(bridge::endpoint(invalid).is_err());
+    }
+    assert!(bridge::endpoint("10.0.0.2:45678").is_ok());
+    assert!(bridge::endpoint("[::1]:45678").is_ok());
+    let read = |serial: &str, android: &str| {
+        bridge::Identity::read(&format!("{serial}\n{android}\ntablet\n"))
+    };
+    let android = "1234567890abcdef";
+    let (key, tablet) = read("A", android).unwrap();
+    assert!(tablet);
+    assert_ne!(key.binding(), read("B", android).unwrap().0.binding());
+    assert_ne!(
+        key.binding(),
+        read("A", "1234567890abcd00").unwrap().0.binding()
+    );
+    for serial in ["", "$HOME", "X'; exit #", "abc def"] {
+        assert!(read(serial, android).is_none())
+    }
+    assert!(read("A", "null").is_none());
+    assert!(Gesture::Tap(30, 50).command((30, 100)).is_err());
+    assert_eq!(
+        Gesture::Swipe {
+            start: (1, 2),
+            end: (3, 4),
+            ms: 5000
+        }
+        .command((50, 60))
+        .unwrap(),
+        "input swipe 1 2 3 4 1500"
+    );
+    assert!(session::png_size(b"bad").is_none());
+}

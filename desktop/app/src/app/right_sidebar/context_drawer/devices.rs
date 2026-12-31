@@ -2,10 +2,8 @@
 //! selection never changes the chat, the workspace, or the remote display.
 use super::{ContextDrawer, ContextDrawerEvent, ResolvedComputer};
 use crate::{
-    app::{
-        right_sidebar::attached_devices::{AttachmentOwner, PreviewTarget},
-        sessions::Machine,
-    },
+    app::sessions::Machine,
+    features::computers::{AttachmentOwner, PreviewTarget, saved_phone},
     features::{flags::iphone_mirroring_enabled, screen::Stills, settings::PreferencesStore},
     localization::t as tr,
     platform::views::screen::ScreenSurface,
@@ -21,6 +19,7 @@ use po_ui_templates::surface::{Region, Slot};
 
 use po_client::application::computers::attached_devices::{AttachmentId, Kind, Source};
 
+mod android;
 mod iphone;
 pub(in crate::app) use iphone::Preview as PhonePreview;
 
@@ -29,7 +28,7 @@ pub(in crate::app) use iphone::Preview as PhonePreview;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ScreenSource {
     Computer,
-    IPhoneMirror,
+    Attachment,
 }
 
 pub(in crate::app::right_sidebar) struct Resources {
@@ -43,15 +42,12 @@ impl Resources {
     }
 }
 
-pub(in crate::app) fn local_phone_saved(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
-    Devices::saved_phone(preferences, cx).is_some()
-}
-
 pub(super) struct Devices {
     owner: Option<(AttachmentOwner, AttachmentId)>,
     #[cfg(any(test, feature = "dev-capture"))]
     fixture: bool,
     preview: Option<Entity<iphone::Preview>>,
+    android: Option<(PreviewTarget, Entity<android::Preview>)>,
     /// What the phone last showed, and when.
     last: Option<(ScreenSurface, i64)>,
     /// The same picture on disk, for the next launch.
@@ -67,32 +63,17 @@ fn still_key(id: AttachmentId) -> String {
 }
 
 impl Devices {
-    fn saved_phone(
-        preferences: &Entity<PreferencesStore>,
-        cx: &App,
-    ) -> Option<(AttachmentOwner, AttachmentId)> {
-        if !iphone_mirroring_enabled(preferences, cx) {
-            return None;
-        }
-        let owner = AttachmentOwner::current(cx)?;
-        let id = preferences
-            .read(cx)
-            .state
-            .attached_devices
-            .apple(&owner.storage_key())?;
-        Some((owner, id))
-    }
-
     pub(super) fn showing_phone(&self) -> bool {
-        self.preview.is_some()
+        self.preview.is_some() || self.android.is_some()
     }
 
     pub(super) fn restore(preferences: &Entity<PreferencesStore>, cx: &App) -> Self {
         Self {
-            owner: Devices::saved_phone(preferences, cx),
+            owner: saved_phone(preferences, cx),
             #[cfg(any(test, feature = "dev-capture"))]
             fixture: false,
             preview: None,
+            android: None,
             last: None,
             stills: Stills::new("phone-stills", cx),
             scope: None,
@@ -121,11 +102,45 @@ impl Devices {
     }
 
     pub(super) fn body(&self) -> Option<AnyElement> {
+        if let Some((_, view)) = &self.android {
+            return Some(view.clone().into_any_element());
+        }
         self.preview.clone().map(IntoElement::into_any_element)
     }
 }
 
 impl ContextDrawer {
+    pub(in crate::app::right_sidebar) fn active_attachment(
+        &self,
+        cx: &App,
+    ) -> Option<PreviewTarget> {
+        if let Some((target, _)) = &self.devices.android {
+            return target.valid(&self.preferences, cx).then_some(*target);
+        }
+        self.devices.preview.as_ref()?;
+        self.phone_target(cx)
+    }
+
+    pub(in crate::app::right_sidebar) fn open_android(
+        &mut self,
+        target: PreviewTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if self.panel.is_none()
+            || !self.agent_shell
+            || self.showing_phone()
+            || !self.panes.read(cx).right().open
+            || target.apple()
+            || !target.valid(&self.preferences, cx)
+        {
+            return;
+        }
+        let view = cx.new(|cx| android::Preview::new(target, self.preferences.clone(), cx));
+        self.devices.android = Some((target, view));
+        cx.emit(ContextDrawerEvent::DevicesChanged);
+        cx.notify();
+    }
+
     pub(in crate::app::right_sidebar) fn has_phone(&self, cx: &App) -> bool {
         self.phone_target(cx).is_some()
     }
@@ -139,11 +154,11 @@ impl ContextDrawer {
         }
         #[cfg(any(test, feature = "dev-capture"))]
         if self.devices.fixture {
-            return Some(owner.target(*id));
+            return Some(owner.target(*id, Source::AppleMirroring));
         }
         let book = &self.preferences.read(cx).state.attached_devices;
         (book.resolve(&owner.storage_key(), *id) == Some(Source::AppleMirroring))
-            .then(|| owner.target(*id))
+            .then(|| owner.target(*id, Source::AppleMirroring))
     }
 
     /// A phone that was looked at before, with what it showed then.
@@ -176,7 +191,7 @@ impl ContextDrawer {
         if self.showing_phone() {
             Resources {
                 files: false,
-                screen: self.has_phone(cx).then_some(ScreenSource::IPhoneMirror),
+                screen: self.active_attachment(cx).map(|_| ScreenSource::Attachment),
             }
         } else {
             Resources {
@@ -222,6 +237,9 @@ impl ContextDrawer {
         if !change {
             return;
         }
+        if let Some((_, view)) = self.devices.android.take() {
+            view.update(cx, |v, cx| v.stop(cx));
+        }
         if !forget {
             self.devices.keep(cx);
         }
@@ -245,6 +263,21 @@ impl ContextDrawer {
     /// Only a deliberate disconnect removes the entry. Losing the preview,
     /// closing a window or switching accounts only releases window resources.
     pub(in crate::app::right_sidebar) fn disconnect_phone(&mut self, cx: &mut Context<Self>) {
+        if let Some((target, _)) = self.devices.android.as_ref() {
+            let target = *target;
+            if target.valid(&self.preferences, cx)
+                && let Some(owner) = AttachmentOwner::current(cx)
+            {
+                self.preferences.update(cx, |store, cx| {
+                    store.change(
+                        |p| p.attached_devices.remove(&owner.storage_key(), target.id),
+                        cx,
+                    )
+                });
+            }
+            self.leave_phone(false, cx);
+            return;
+        }
         if self.showing_phone()
             && self.has_phone(cx)
             && let Some((owner, id)) = &self.devices.owner
@@ -307,12 +340,22 @@ impl ContextDrawer {
     }
 
     pub(in crate::app::right_sidebar) fn reconcile_phone(&mut self, cx: &mut Context<Self>) {
+        if let Some((target, _)) = &self.devices.android {
+            if self.agent_shell
+                && self.panel.is_some()
+                && self.panes.read(cx).right().open
+                && target.valid(&self.preferences, cx)
+            {
+                return;
+            }
+            self.leave_phone(false, cx);
+        }
         #[cfg(any(test, feature = "dev-capture"))]
         let fixture = self.devices.fixture && self.has_phone(cx);
         #[cfg(not(any(test, feature = "dev-capture")))]
         let fixture = false;
         if !fixture {
-            let saved = Devices::saved_phone(&self.preferences, cx);
+            let saved = saved_phone(&self.preferences, cx);
             if self.devices.owner != saved {
                 self.leave_phone(true, cx);
                 if saved.is_some() {
@@ -370,7 +413,7 @@ impl ContextDrawer {
                     cx,
                 )
             });
-            self.devices.owner = Devices::saved_phone(&self.preferences, cx);
+            self.devices.owner = saved_phone(&self.preferences, cx);
             if self.devices.owner.is_none() {
                 preview.update(cx, |p, cx| p.stop(cx));
                 return;
