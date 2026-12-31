@@ -63,6 +63,33 @@ fn a_closing_explorer_moves_without_rendering_its_rows_again(cx: &mut TestAppCon
     );
 }
 #[gpui::test]
+fn narrowing_the_ide_file_tree_reuses_its_cached_rows(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    cx.run_until_parked();
+    draw(cx);
+    let explorer = explorer_of(&view, cx);
+    let start = cx.debug_bounds("left-sash").unwrap().center();
+    // Isolate cache reuse across layout changes from row hover invalidation.
+    let panes = view.read_with(cx, |s, _| s.panes.clone());
+    panes.update(cx, |p, cx| {
+        p.begin_drag(crate::app::panes::Side::Start, start, cx)
+    });
+    draw(cx);
+    let before = explorer.read_with(cx, |e, _| e.renders);
+    for shift in [20., 50., 80.] {
+        let moved = point(start.x - px(shift), start.y);
+        panes.update(cx, |p, cx| p.move_drag(moved, cx));
+        draw(cx);
+        assert_eq!(cx.debug_bounds("left-sash").unwrap().center().x, moved.x);
+        assert_eq!(explorer.read_with(cx, |e, _| e.renders), before);
+    }
+    panes.update(cx, |p, cx| p.end_drag(true, cx));
+    draw(cx);
+    assert!(explorer.read_with(cx, |e, _| e.renders) > before);
+}
+
+#[gpui::test]
 fn opening_a_pane_in_a_narrow_window_widens_it_to_the_pane_minima(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
     cx.simulate_resize(size(px(760.), px(700.)));

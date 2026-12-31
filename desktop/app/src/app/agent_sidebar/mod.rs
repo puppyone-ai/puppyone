@@ -1891,8 +1891,8 @@ impl AgentSidebarColumn {
 }
 impl RenderOnce for AgentSidebarColumn {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        // During a resize the cached plane can be wider than the visible pane.
-        // Rebuild only when a whole button fits or drops out, in the same frame.
+        // During open/close motion the plane can be wider than the visible
+        // pane. Update the picker as soon as a whole button fits or drops out.
         let sidebar = self.sidebar.read(cx);
         let prefs = &sidebar.preferences.read(cx).state;
         let templates = sidebar.templates.read(cx);

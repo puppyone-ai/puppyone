@@ -30,7 +30,11 @@ fn a_drag_commits_on_release_and_rolls_back_on_cancel(cx: &mut TestAppContext) {
         p.begin_drag(Side::Start, at(320.), cx);
         assert!(p.move_drag(at(280.), cx));
         // The preview moves; the committed width does not.
-        assert_eq!(p.frames(1280., 800., 0., true).layout.editor.x, 280.);
+        let preview = p.frames(1280., 800., 0., false);
+        assert_eq!(preview.layout.editor.x, 280.);
+        assert_eq!(preview.layout.explorer.w, 280.);
+        assert_eq!(preview.layout.footer.w, 280.);
+        assert!(!preview.running);
         assert_eq!(p.explorer().width, 320.);
         assert_eq!(p.end_drag(true, cx), Some(true));
         assert_eq!(
