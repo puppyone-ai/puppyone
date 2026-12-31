@@ -55,6 +55,7 @@ pub(crate) async fn serve(
         } else {
             "invalid".into()
         };
+        let interactive = run.interactive;
         let (mut reader, mut writer) = tokio::io::split(stream);
         let budget = Duration::from_millis(run.timeout_ms.unwrap_or(300000))
             .min(Duration::from_secs(expires.saturating_sub(now())));
@@ -118,7 +119,15 @@ pub(crate) async fn serve(
                 Ok(code) => frame(&mut writer, EXIT, &code.to_be_bytes()).await?,
                 Err(e) => frame(&mut writer, ERROR, e.code().as_bytes()).await?,
             }
-            writer.shutdown().await
+            writer.shutdown().await?;
+            if interactive {
+                // Rejecting a command before reading its stdin can reset an
+                // IPC socket on close, discarding the error we just sent.
+                // Drain only bytes in flight, bounded by this timeout and cap.
+                let mut pending = reader.take(1024 * 1024);
+                let _ = tokio::io::copy(&mut pending, &mut tokio::io::sink()).await;
+            }
+            Ok::<(), io::Error>(())
         })
         .await;
         return;

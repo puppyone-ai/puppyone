@@ -145,7 +145,7 @@ impl Session {
                     w.write_all(&buf[..n]).await.map_err(|_| unknown())?;
                 }
             }
-            std::future::pending().await
+            std::future::pending::<Result<u32, ServerError>>().await
         };
         let download = async {
             loop {
@@ -175,6 +175,18 @@ impl Session {
                 }
             }
         };
-        tokio::select! {biased;r=download=>r,r=upload=>r,_=tokio::time::sleep(duration)=>Err(unknown())}
+        // A denied or short-lived command can close stdin while its final
+        // frame is already on the wire. Keep partially read frames intact.
+        tokio::pin!(download);
+        let deadline = tokio::time::Instant::now() + duration;
+        tokio::select! {
+            biased;
+            result = &mut download => result,
+            failure = upload => {
+                let grace = tokio::time::Instant::now() + Duration::from_secs(3);
+                tokio::time::timeout_at(deadline.min(grace), download).await.unwrap_or(failure)
+            }
+            _ = tokio::time::sleep_until(deadline) => Err(unknown()),
+        }
     }
 }

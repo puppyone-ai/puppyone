@@ -86,7 +86,10 @@ function accept() {
   writePolicy(read, grant("fixture", "install"));
   assert.equal(output(cat), "original");
   request(["run", "files", "--", "cat", "/../note.txt"], "permission_denied");
-  request(["run", "-i", "files", "--", "write", "/note.txt"], "permission_denied", "forbidden");
+  // Also race an early refusal against several complete stdin frames.
+  for (const input of ["forbidden", "x".repeat(192 * 1024)]) {
+    request(["run", "-i", "files", "--", "write", "/note.txt"], "permission_denied", input);
+  }
   assert.equal(readFileSync(note, "utf8"), "original");
   request(install);
   request(tool, "permission_denied");

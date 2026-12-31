@@ -253,6 +253,19 @@ async fn apps_run_native_streams_files_and_revocation_are_independent_of_exec() 
     assert_eq!(err, b"stderr");
     out.clear();
     fs::hard_link(&path, data.join("outside-link")).unwrap();
+    // The Server can refuse this target before the Client finishes uploading.
+    // The terminal error must win over a simultaneous write-side disconnect.
+    let mut refused = cmd("files", &["write", "/outside-link"]);
+    refused.interactive = true;
+    let prior = fs::read(&path).unwrap();
+    let payload = vec![0x65; 192 * 1024];
+    let denial = session()
+        .await
+        .run(refused, payload.as_slice(), &mut out, &mut err)
+        .await
+        .unwrap_err();
+    assert_eq!(denial.code, "permission_denied");
+    assert_eq!(fs::read(&path).unwrap(), prior);
     for (id, args, code) in [
         ("files", vec!["cat", "outside-link"], "permission_denied"),
         ("files", vec!["rm", "hello"], "permission_denied"),
