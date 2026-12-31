@@ -1,5 +1,10 @@
 //! A catalog read never opens a tunnel. Only an explicit folder action uses the
 //! owner's Server, with the same device/folder binding and grants as desktop.
+mod history;
+pub use history::{
+    PersonalHistoryChange, PersonalHistoryUpdate, ServerHistoryFeed, follow_personal_history,
+};
+
 use std::sync::{Arc, Weak};
 
 use po_client::application::computers::directory::{DirectoryFailure, FolderAdmission};
@@ -360,28 +365,6 @@ impl SharedFolder {
             session_id,
             events,
         )
-    }
-
-    pub async fn sessions(self: Arc<Self>) -> Result<PersonalHistoryPage, MobileError> {
-        blocking(move || {
-            let client = self.agent_client()?;
-            let grant = po_client::application::chat::directory::DirectoryGrant::for_share(
-                self.is_home, self.name.clone(),
-            );
-            let result = grant.subscribe(&client, Vec::new());
-            self.current(Capability::Agent)?;
-            let (snapshot, _) = result.map_err(|e| {
-                use po_contracts::agent::contract::session_port::SessionPortErrorCode::*;
-                match e.code {
-                    Unauthorized | PermissionDenied => {
-                        MobileError::DirectoryDenied { reason: e.message }
-                    }
-                    _ => MobileError::Failed { reason: e.message },
-                }
-            })?;
-            Ok(project_page(&MachineTarget::personal_key(&self.device), snapshot))
-        })
-        .await
     }
 
     pub async fn list_files(self: Arc<Self>, path: String) -> Result<Vec<FileEntry>, MobileError> {

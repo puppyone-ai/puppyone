@@ -2,6 +2,7 @@ package ai.puppyone.mobile.ui
 
 import ai.puppyone.mobile.model.Computer
 import ai.puppyone.mobile.model.Store
+import ai.puppyone.mobile.model.historyLocations
 import ai.puppyone.mobile.model.serverGroups
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,48 +24,22 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
-import uniffi.po_mobile.MobileException
 
 /** Only the visible computer opens history channels. Reading a grant does not select it for sending. */
 @Composable
 internal fun ServerChats(store: Store, computer: Computer, padding: PaddingValues) {
-    val folders = computer.folders.distinct().sorted().filter { computer.canSend(it) }
+    val locations = computer.historyLocations
+    val history = store.history
     val chats = store.chatsOn(computer.id)
-    val admissions = folders.map { computer.chatAdmission(it) }
-    var refresh by remember(computer.id, computer.registration) { mutableStateOf(0) }
-    var loading by remember(computer.id, computer.target, admissions, folders) { mutableStateOf(folders.isNotEmpty()) }
-    var failure by remember(computer.id, computer.target, admissions, folders) { mutableStateOf<String?>(null) }
+    var refresh by remember(computer.id, computer.target, locations) { mutableStateOf(0) }
     val owner = LocalLifecycleOwner.current
-    LaunchedEffect(owner, computer.id, computer.target, admissions, folders, refresh) {
-        if (folders.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(owner, store, computer.id, computer.target, locations, refresh) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            loading = true
-            while (true) {
-                var issue: String? = null
-                // Exactly one grant at a time; a failed page never replaces cached groups.
-                for (folder in folders) {
-                    currentCoroutineContext().ensureActive()
-                    try { store.loadServerChats(computer, folder) }
-                    catch (cancel: CancellationException) { throw cancel }
-                    catch (e: Exception) {
-                        if (issue == null) issue = when (e) {
-                            is MobileException.DirectoryDenied -> e.reason
-                            is MobileException.Failed -> e.reason
-                            else -> "Couldn’t load chat groups."
-                        }
-                    }
-                }
-                currentCoroutineContext().ensureActive()
-                failure = issue
-                loading = false
-                delay(30_000)
-            }
+            store.followChatHistory(computer.id, locations)
         }
     }
+    val loading = history.loading
+    val failure = history.failure
     PullToRefreshBox(isRefreshing = loading && refresh > 0, onRefresh = {
         if (!loading) { store.reload(); refresh++ }
     }) {

@@ -18,7 +18,7 @@ final class WorkspaceChats {
     var openIDs: Set<String> { Set(open.keys) }
     @ObservationIgnored var open: [String: any ChatHandle] = [:]
     @ObservationIgnored private var retiring = Set<String>()
-    @ObservationIgnored private var historyReads: [String: UUID] = [:]
+    let history = ServerHistory()
     @ObservationIgnored private var snapshotGate = SnapshotGate()
     @ObservationIgnored private var reads = SingleFlight<String>()
     @ObservationIgnored private var readWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
@@ -41,20 +41,6 @@ final class WorkspaceChats {
         if directory.computer(cid)?.isCloud == true {
             backend.directory.loadSessions(computerId: cid)
         }
-    }
-
-    func beginHistoryRead(_ folder: String) -> UUID {
-        let id = UUID()
-        historyReads[folder] = id
-        return id
-    }
-
-    func ownsHistoryRead(_ id: UUID, folder: String) -> Bool {
-        !stopped && historyReads[folder] == id
-    }
-
-    func endHistoryRead(_ id: UUID, folder: String) {
-        if historyReads[folder] == id { historyReads[folder] = nil }
     }
 
     func openChat(_ id: String) {
@@ -98,7 +84,7 @@ final class WorkspaceChats {
 
     func shutdown() {
         stopped = true
-        historyReads.removeAll()
+        history.stop()
         chatCoalescer.cancelAll()
         reads.dropAllPending()
         snapshotGate.invalidateAll()

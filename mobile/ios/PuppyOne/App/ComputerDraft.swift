@@ -79,6 +79,9 @@ extension AppStore {
                 workspaces[old.id]?.chats.draft.picker.stop(clear: true)
                 workspaces[old.id]?.closeScreen()
             }
+            if old.isPersonalComputer && old.historyLocations != computer?.historyLocations {
+                workspaces[old.id]?.chats.history.stop()
+            }
             let removed = computer == nil || replaced
             let expiredReads = old.readAdmissions.keys.filter { old.readAdmissions[$0] != computer?.readAdmissions[$0] }
             let expiredAgents = old.agentAdmissions.keys.filter { old.agentAdmissions[$0] != computer?.agentAdmissions[$0] }
@@ -124,36 +127,5 @@ extension AppStore {
         guard computer.isCloud, syncsRemoteHistory, signedIn, !signingOut,
               directory.chats(on: computer.id).isEmpty, !directory.loadingSessions.contains(computer.id) else { return }
         backend.directory.loadSessions(computerId: computer.id)
-    }
-
-    /// Only the visible Chats page contacts this personal Host. Check the grant on both sides of the read.
-    func loadPersonalChats(_ computer: Computer, folder: String) async throws {
-        try Task.checkCancellation()
-        guard let service = backend as? any PersonalHistory, signedIn, !signingOut, computer.isPersonalComputer,
-              let location = AgentLocation(computer, folder: folder),
-              AgentLocation(directory.computer(computer.id), folder: folder) == location else { throw ServiceUnavailable() }
-        let chats = workspace(computer.id).chats
-        let request = chats.beginHistoryRead(folder)
-        defer { chats.endHistoryRead(request, folder: folder) }
-        func currentGrant() -> Computer? {
-            guard !Task.isCancelled, signedIn, !signingOut, let current = directory.computer(computer.id),
-                  chats.ownsHistoryRead(request, folder: folder),
-                  AgentLocation(current, folder: folder) == location,
-                  workspaces[computer.id]?.chats === chats else { return nil }
-            return current
-        }
-        do {
-            let page = try await service.personalHistory(at: location)
-            guard let current = currentGrant() else { return }
-            applyDirectory(on: current, rows: page.rows + page.historyOnly,
-                           status: page.complete ? .complete : .partial, folder: folder,
-                           projects: page.projects, primaryCount: page.rows.count)
-        } catch {
-            guard currentGrant() != nil else { return }
-            if case MobileError.DirectoryDenied = error {
-                forgetDirectoryChats(on: computer.id, folder: folder)
-            }
-            throw error
-        }
     }
 }

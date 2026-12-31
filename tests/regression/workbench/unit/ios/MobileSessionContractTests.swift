@@ -86,19 +86,6 @@ struct MobileSessionContractTests {
         #expect(store.navigator.path.isEmpty)
     }
 
-    @Test func aLateReadCannotReplaceAnotherFolderOrNewerRequest() {
-        let chats = AppStore.sample().workspace("todo").chats
-        let first = chats.beginHistoryRead("a")
-        let other = chats.beginHistoryRead("b")
-        let second = chats.beginHistoryRead("a")
-        chats.endHistoryRead(first, folder: "a")
-        #expect(!chats.ownsHistoryRead(first, folder: "a"))
-        #expect(chats.ownsHistoryRead(second, folder: "a"))
-        #expect(chats.ownsHistoryRead(other, folder: "b"))
-        chats.shutdown()
-        #expect(!chats.ownsHistoryRead(second, folder: "a"))
-    }
-
     @Test func directoryDoesNotClobberAnOpenApproval() {
         let chat = ChatModel(session: row(nil))
         chat.st = .approval

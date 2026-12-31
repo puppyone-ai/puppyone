@@ -71,6 +71,12 @@ extension AppStore {
     func signOut() {
         guard !signingOut else { return }
         signingOut = true
+        // Stop live readers and input immediately, before push unregistration awaits.
+        for workspace in workspaces.values {
+            workspace.chats.history.stop()
+            workspace.chats.draft.picker.stop(clear: true)
+            workspace.closeScreen()
+        }
         deviceAccess?.reset()
         pushRevision += 1
         let revision = pushRevision

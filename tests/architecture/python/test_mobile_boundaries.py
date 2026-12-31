@@ -14,7 +14,7 @@ class MobileBoundaries(unittest.TestCase):
         self.assertTrue({
             'Mobile', 'LiveChatProtocol', 'LiveScreenInterface', 'ServerAgentCatalog',
             'MobileAgents', 'MobileFileWatchProtocol', 'MobileFileEdit', 'SharedFolder',
-            'AccessDeviceInterface', 'ServerAgentFeedProtocol',
+            'AccessDeviceInterface', 'ServerAgentFeedProtocol', 'ServerHistoryFeed',
         } <= bridge_handles())
         self.assertNotIn('VersionInfo', bridge_handles())
 
@@ -57,7 +57,7 @@ class MobileBoundaries(unittest.TestCase):
                 )
 
     def test_handles_imports_method_references_and_aliases(self):
-        for code in ('typealias Connection = LiveChatProtocol', 'let fn = service?.nextAgents',
+        for code in ('typealias Connection = LiveChatProtocol', 'let fn = service?.nextAgents', 'feed.nextHistory()',
                      'let handle: any ChatHandle', 'store?\n /* comment */ .core',
                      'let action = { card.revoke() }', 'store.backend.files', 'Core.start()'):
             with self.subTest(code):

@@ -54,6 +54,7 @@ fn personal_folder_is_scoped_to_the_login_and_does_not_implicitly_grant_agent_ac
     let grant = &computers[0].folders[0];
     assert_eq!(grant.id, FOLDER);
     assert!(grant.agent_admission.is_none());
+    assert!(follow_personal_history(vec![grant.handle.clone()]).is_err());
     assert!(grant.handle.clone().agent_feed(false).is_err());
     assert!(
         grant
@@ -109,10 +110,61 @@ fn personal_folder_reports_unsupported_and_denial_without_requesting_flat_histor
     ));
     let computers = runtime::get().block_on(mobile.personal_computers()).unwrap();
     let grant = &computers[0].folders[0];
-    let read = || runtime::get().block_on(grant.handle.clone().sessions());
-    assert!(matches!(read(), Err(MobileError::Failed { reason }) if !reason.is_empty() && reason != "no directory"));
-    assert!(matches!(read(), Err(MobileError::DirectoryDenied { .. })));
+    let feed = follow_personal_history(vec![grant.handle.clone()]).unwrap();
+    let pending = history_event(&feed).unwrap().unwrap();
+    assert_eq!(pending.folder, FOLDER);
+    assert_eq!(Some(pending.admission), grant.agent_admission);
+    assert!(!pending.loading);
+    assert!(pending.issue.is_some_and(|s| !s.is_empty() && s != "no directory"));
+    assert!(matches!(pending.change, PersonalHistoryChange::Unavailable));
+    let denied = history_event(&feed).unwrap().unwrap();
+    assert!(matches!(denied.change, PersonalHistoryChange::Denied));
+    assert!(denied.issue.is_some());
+    // An explicit denial does not trigger repeated unauthorized requests.
+    assert!(history_event(&feed).unwrap().is_none());
     assert_eq!(peer.0.load(Ordering::SeqCst), 2);
+}
+
+fn history_event(feed: &ServerHistoryFeed) -> Result<Option<PersonalHistoryUpdate>, MobileError> {
+    runtime::get().block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(8), feed.next_history())
+            .await
+            .expect("history subscription must make progress")
+    })
+}
+
+#[test]
+fn personal_history_stops_without_another_read_and_rechecks_the_signed_in_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = po_platform::platform::paths::canonical_user_path(dir.path()).unwrap();
+    let host = agent_peer::fake_with_agent(root, Arc::new(Echo));
+    let mobile = phone(host.clone());
+    let computers = runtime::get().block_on(mobile.personal_computers()).unwrap();
+    let folder = &computers[0].folders[0].handle;
+    assert!(follow_personal_history(vec![]).is_err());
+    assert!(follow_personal_history(vec![folder.clone(), folder.clone()]).is_err());
+    assert!(host.tunnels.lock().unwrap().is_empty());
+    let feed = follow_personal_history(vec![folder.clone()]).unwrap();
+    let initial = history_event(&feed).unwrap().unwrap();
+    assert!(!initial.loading && initial.issue.is_none());
+    assert!(matches!(initial.change, PersonalHistoryChange::Available { .. }));
+    runtime::get().block_on(async {
+        let pending = feed.next_history();
+        tokio::pin!(pending);
+        tokio::select! {
+            _ = &mut pending => panic!("a quiet folder must not spin"),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(40)) => {}
+        }
+        feed.stop_history();
+        assert!(tokio::time::timeout(std::time::Duration::from_secs(1), pending)
+            .await.unwrap().unwrap().is_none());
+    });
+    feed.stop_history();
+    assert!(history_event(&feed).unwrap().is_none());
+    let stale = follow_personal_history(vec![folder.clone()]).unwrap();
+    auth::sign_in_again(&mobile.shared.broker, ACCOUNT);
+    assert!(history_event(&stale).is_err());
+    assert!(follow_personal_history(vec![folder.clone()]).is_err());
 }
 
 struct Echo;

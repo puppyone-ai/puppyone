@@ -10,6 +10,7 @@ import uniffi.po_mobile.Mobile
 import uniffi.po_mobile.PersonalIssue
 import uniffi.po_mobile.SpaceInfo
 import uniffi.po_mobile.debugDemoAgents
+import uniffi.po_mobile.followPersonalHistory
 import android.annotation.SuppressLint
 import android.content.Context
 import androidx.compose.runtime.getValue
@@ -78,7 +79,7 @@ class Store private constructor(private val ctx: Context, private val data: Samp
     )
     val pushReady get() = delivery.ready
     private val signingOut get() = delivery.signingOut
-    private val historyReads = HistoryReads()
+    internal val history = ServerHistory()
     fun replyDraft(id: String): ReplyDraft = directory.draft(id)
     var account by mutableStateOf<AccountInfo?>(null)
     /** The sign-in page to show while the core waits for its callback. */
@@ -217,6 +218,7 @@ class Store private constructor(private val ctx: Context, private val data: Samp
     private fun reconcileComputer(old: Computer, incoming: Computer?) {
         val current = incoming?.takeIf { it.target == old.target && it.registration == old.registration }
         val cid = old.id
+        if (old.personal && old.historyLocations != current?.historyLocations) history.stop(cid)
         if (current == null || old.personal && (!current.status.isUp || current.paused)) {
             screens.revoke(cid)
         }
@@ -260,7 +262,7 @@ class Store private constructor(private val ctx: Context, private val data: Samp
         delivery.reset()
         live?.clear()
         directory.clear()
-        historyReads.clear()
+        history.stop()
         userName = ""; userEmail = ""
         screenExpanded = false; computerTab.clear()
         personal.apply(emptyList()); personalIssue = null
@@ -295,13 +297,17 @@ class Store private constructor(private val ctx: Context, private val data: Samp
         },
     )
 
-    suspend fun loadServerChats(c: Computer, folder: String) {
-        val target = c.target ?: return
-        historyReads.load(c, folder,
-            current = { computer(c.id)?.takeIf { signedIn && !signingOut } },
-            fetch = { personal.grant(target, folder, it, agent = true).sessions() },
-            publish = { applyPage(c, ChatPage.personal(folder, it)) },
-        )
+    internal suspend fun followChatHistory(id: String, locations: List<AgentLocation>) {
+        history.follow(
+            id, locations,
+            current = { signedIn && !signingOut && computer(id)?.historyLocations == locations },
+            open = {
+                val handles = locations.map { personal.grant(it.target, it.folder, it.admission, agent = true) }
+                NativeHistoryUpdates(followPersonalHistory(handles))
+            },
+        ) { folder, page ->
+            computer(id)?.let { applyPage(it, ChatPage.personal(folder, page)) }
+        }
     }
 
     /** Signed in with the computers loaded (sample: always). */
@@ -456,6 +462,7 @@ class Store private constructor(private val ctx: Context, private val data: Samp
 
     fun signOut() {
         if (signingOut) return
+        history.stop()
         cloudAgents.clear()
         live?.clear()
         deviceAccess.reset()

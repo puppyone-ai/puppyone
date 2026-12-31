@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import Synchronization
 
 /// Offline preview & screenshot backend powered by bundled `sample-data.json` and a small script simulator.
 @MainActor @Observable
@@ -379,10 +380,41 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
 }
 
 #if DEBUG
+private final class SampleHistory: ServerHistoryFeedProtocol {
+    private let updates: Mutex<ArraySlice<PersonalHistoryUpdate>>
+
+    init(_ updates: [PersonalHistoryUpdate]) {
+        self.updates = Mutex(updates[...])
+    }
+
+    func nextHistory() async throws -> PersonalHistoryUpdate? {
+        updates.withLock { $0.popFirst() }
+    }
+
+    func stopHistory() {
+        updates.withLock { $0.removeAll() }
+    }
+}
+
 extension SampleBackend: PersonalHistory {
     func refreshPersonal() {}
 
-    func personalHistory(at location: AgentLocation) async throws -> PersonalHistoryPage {
+    func historyFeed(for locations: [AgentLocation]) throws -> any ServerHistoryFeedProtocol {
+        var issue: String?
+        return SampleHistory(locations.enumerated().map { index, location in
+            let change: PersonalHistoryChange
+            do {
+                change = .available(page: try sampleHistory(at: location))
+            } catch {
+                issue = (error as? MobileError)?.text ?? error.localizedDescription
+                change = .unavailable
+            }
+            return PersonalHistoryUpdate(folder: location.folder, admission: location.admission,
+                                         change: change, loading: index + 1 < locations.count, issue: issue)
+        })
+    }
+
+    private func sampleHistory(at location: AgentLocation) throws -> PersonalHistoryPage {
         let computer = location.computer
         let folder = location.folder
         guard computer == "device:pc", self.computer(computer)?.canSend(in: folder) == true else {

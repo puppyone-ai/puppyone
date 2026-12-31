@@ -122,6 +122,7 @@ SERVICE_TYPES = {
     'ChatSubmissionRetry', 'ChatSelection', 'FileWatch', 'PushRegistration',
 }
 DIRECT_CALLS = {
+    'followPersonalHistory', 'nextHistory', 'stopHistory', 'historyFeed',
     'accessDevices', 'agentFeed', 'nextAgents', 'stopFollowing', 'machineSnapshot',
     'sessionPage', 'openScreen', 'controlState', 'takeFrame', 'readUpdate',
     'listFiles', 'readFile', 'editFile', 'watchFile', 'nextChange', 'fileAccountScope',

@@ -65,6 +65,7 @@ pub use clients::AccessDevice;
 pub use server_catalog::{ServerAgent, ServerAgentCatalog, ServerAgentChoice, ServerAgentFeed, ServerAgentState, ServerDraft, StarterPreference};
 pub use personal::{
     MachineSnapshot, PersonalChatProject, PersonalComputerInfo, PersonalHistoryPage, PersonalIssue,
+    PersonalHistoryChange, PersonalHistoryUpdate, ServerHistoryFeed, follow_personal_history,
     SharedFolder, SharedFolderInfo,
 };
 pub use places::{CloudSessionPage, ComputerKind, ComputerInfo, ComputeStatus, LoadState, SessionActivity, SessionInfo, SpaceInfo};

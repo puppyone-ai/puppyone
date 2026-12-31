@@ -15,7 +15,7 @@ ANDROID_DEVICE = {'SmokeUiTest', 'VideoDecoderTest', 'DirectoryBridgeTest'}
 IOS_XCTEST = (
     'ArchitectureTests', 'CoreSyncTests', 'RefreshPipelineTests', 'SignInTests',
     'DeviceAccessTests', 'ChatModelPickerTests', 'PageReadTests', 'ScreenPointerTests',
-    'FileSessionTests', 'FileAutosaveTests', 'OrganizationSelectionTests',
+    'FileSessionTests', 'FileAutosaveTests', 'OrganizationSelectionTests', 'ServerHistoryTests',
     'SmokeTests', 'ChatUITests', 'ComputerPageNavigationUITests',
 )
 IOS_SWIFT_TESTING = (

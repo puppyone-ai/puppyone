@@ -68,7 +68,7 @@ final class PersonalDirectory {
 @MainActor
 protocol PersonalHistory {
     func refreshPersonal()
-    func personalHistory(at location: AgentLocation) async throws -> PersonalHistoryPage
+    func historyFeed(for locations: [AgentLocation]) throws -> any ServerHistoryFeedProtocol
 }
 
 extension CoreBackend: PersonalHistory, ServerAgentDirectory {
@@ -81,10 +81,7 @@ extension CoreBackend: PersonalHistory, ServerAgentDirectory {
         try agentFolder(at: location).agentFeed(refresh: refresh)
     }
 
-    func personalHistory(at location: AgentLocation) async throws -> PersonalHistoryPage {
-        let handle = try agentFolder(at: location)
-        let rows = try await handle.sessions()
-        _ = try agentFolder(at: location)
-        return rows
+    func historyFeed(for locations: [AgentLocation]) throws -> any ServerHistoryFeedProtocol {
+        try followPersonalHistory(folders: locations.map { try agentFolder(at: $0) })
     }
 }

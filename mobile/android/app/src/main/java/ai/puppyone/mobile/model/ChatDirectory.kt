@@ -2,12 +2,8 @@ package ai.puppyone.mobile.model
 
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import uniffi.po_mobile.DirectoryStatus
 import uniffi.po_mobile.ListedSession
-import uniffi.po_mobile.MobileException
 import uniffi.po_mobile.PersonalChatProject
 import uniffi.po_mobile.PersonalHistoryPage
 import uniffi.po_mobile.SessionAnchor
@@ -20,48 +16,6 @@ class ReplyDraft {
     val text = mutableStateOf("")
     val attachments = mutableStateListOf<String>()
     val pending get() = text.value.isNotEmpty() || attachments.isNotEmpty()
-}
-
-/** A read can finish after a refresh of the same folder or an account reset. */
-internal class HistoryReads {
-    private val active = mutableMapOf<Pair<String, String>, Any>()
-
-    suspend fun load(
-        computer: Computer,
-        folder: String,
-        current: () -> Computer?,
-        fetch: suspend (admission: String) -> PersonalHistoryPage,
-        publish: (PersonalHistoryPage?) -> Unit,
-    ) {
-        val admission = computer.chatAdmission(folder) ?: return
-        fun admitted(): Boolean {
-            val now = current() ?: return false
-            return now.personal && now.target == computer.target && now.registration == computer.registration &&
-                now.chatAdmission(folder) == admission && now.canSend(folder)
-        }
-        if (!admitted()) return
-        val key = computer.id to folder
-        val request = Any()
-        active[key] = request
-        try {
-            val page = try {
-                fetch(admission)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                currentCoroutineContext().ensureActive()
-                if (active[key] !== request || !admitted()) return
-                if (failure is MobileException.DirectoryDenied) publish(null)
-                throw failure
-            }
-            currentCoroutineContext().ensureActive()
-            if (active[key] === request && admitted()) publish(page)
-        } finally {
-            if (active[key] === request) active.remove(key)
-        }
-    }
-
-    fun clear() = active.clear()
 }
 
 internal data class ChatPage(
