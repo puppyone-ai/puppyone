@@ -96,8 +96,8 @@ fun Throwable.text(): String = (this as? MobileException.Failed)?.reason ?: mess
 fun kindIcon(kind: String): Int = when (kind) {
     "folder" -> R.drawable.ms_folder_filled
     "html" -> R.drawable.ms_public
-    "code" -> R.drawable.ms_code
-    "spreadsheet" -> R.drawable.ms_table
+    "code", "json" -> R.drawable.ms_code
+    "spreadsheet", "excel" -> R.drawable.ms_table
     "image" -> R.drawable.ms_image
     else -> R.drawable.ms_description
 }

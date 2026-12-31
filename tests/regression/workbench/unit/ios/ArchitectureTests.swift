@@ -4,6 +4,14 @@ import XCTest
 
 @MainActor
 final class ArchitectureTests: XCTestCase {
+    func testFileTilesUseTheDirectoryRegistryForNamesAndPaths() {
+        var node = FileNode(n: "Report.Final.MD", d: "Today")
+        XCTAssertEqual(FileItem(sample: node).kind, "markdown")
+        XCTAssertEqual(FileItem(sample: node).kind, fileDisplayKind(name: "docs/Report.Final.MD"))
+        node.kids = []
+        XCTAssertEqual(FileItem(sample: node).kind, "folder-empty")
+    }
+
     // MARK: - Backend Services (B1)
 
     func testSampleBackendExposesLocalServicesOnly() {

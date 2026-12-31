@@ -311,7 +311,7 @@ fun FileScreen(store: Store, cid: String, path: List<String>) {
                         }
                     }
                 }
-                else -> Empty(node?.let(::fileIcon) ?: R.drawable.ms_description, node?.n ?: "File",
+                else -> Empty(node?.kind?.let(::kindIcon) ?: R.drawable.ms_description, node?.n ?: "File",
                     "${node?.sz ?: ""} · Edited ${node?.d ?: ""}\nNo preview on the phone. Ask an Agent about it.") {
                     Button(ask) { Text("Ask about this file") }
                 }

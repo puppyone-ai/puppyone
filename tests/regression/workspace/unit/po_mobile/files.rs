@@ -201,6 +201,10 @@ fn entry_formatting_uses_core_files_browser_formatters() {
     );
     assert_eq!(file.path, "docs/report.md");
     assert_eq!(file.kind, "markdown");
+    assert_eq!(file.kind, file_display_kind("docs/Report.Final.MD"));
+    for name in ["Makefile", "file.tar.gz", ".env", "data.json", "archive/notes.py", "未知"] {
+        assert_eq!(file_display_kind(name), formats::of(name).semantic_kind());
+    }
     assert_eq!(file.size_text, "42 KB");
     assert!(file.modified_text.starts_with("2025-08-1"));
 

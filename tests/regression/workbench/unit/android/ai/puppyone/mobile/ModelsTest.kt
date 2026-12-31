@@ -99,17 +99,17 @@ class ModelsTest {
     }
 
     @Test
-    fun fileNodePropertiesHandleFoldersExtensionsAndPluralization() {
+    fun fileNodePropertiesHandleFoldersAndPluralization() {
         val file = FileNode("Report.Final.MD", "Today", "12 KB", null)
         assertFalse(file.isFolder)
-        assertEquals("md", file.ext)
         assertEquals("0 items", file.itemCount)
 
         val noExt = FileNode("Makefile", "Today", "1 KB", null)
-        assertEquals("", noExt.ext)
+        assertFalse(noExt.isFolder)
 
         val singleFolder = FileNode("docs", "Today", null, listOf(file))
         assertTrue(singleFolder.isFolder)
+        assertEquals("folder", singleFolder.kind)
         assertEquals("1 item", singleFolder.itemCount)
 
         val multiFolder = FileNode("src", "Today", null, listOf(file, noExt))

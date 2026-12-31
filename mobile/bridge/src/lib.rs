@@ -56,7 +56,10 @@ pub use chat::{
 };
 pub use file_edit::{FileEditorKind, FileSaveResult, MobileFileEdit, MobileFilePreview, MobileFileWatch, OpenFileEdit};
 pub use file_markup::{FileMark, MarkKind, file_markup};
-pub use files::{ChangeKind, ChangedFile, FileContent, FileEntry, FilesState, VersionInfo, VersionList};
+pub use files::{
+    ChangeKind, ChangedFile, FileContent, FileEntry, FilesState, VersionInfo, VersionList,
+    file_display_kind,
+};
 pub use markdown::{
     MdAlign, MdBlockInfo, MdCellInfo, MdFileKind, MdSpanInfo, MdSpanKind, MdTableRowInfo,
     parse_markdown,

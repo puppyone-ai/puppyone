@@ -426,6 +426,13 @@ pub(crate) fn list_workspace(ws: &Workspace, path: &str) -> Result<Vec<FileEntry
     Ok(rows)
 }
 
+/// The same registry as directory rows, including compound extensions and
+/// names without suffixes. This presentation hint grants no preview or edit.
+#[uniffi::export]
+pub fn file_display_kind(name: &str) -> String {
+    formats::of(name).semantic_kind().to_owned()
+}
+
 fn entry_from_node(n: po_contracts::model::Node, today: &str, yesterday: &str) -> FileEntry {
     let size_text = if n.folder {
         String::new()
@@ -446,7 +453,7 @@ fn entry_from_node(n: po_contracts::model::Node, today: &str, yesterday: &str) -
         kind: if n.folder {
             "folder".into()
         } else {
-            formats::of(&n.name).semantic_kind().to_owned()
+            file_display_kind(&n.name)
         },
         folder: n.folder,
         size: n.size,

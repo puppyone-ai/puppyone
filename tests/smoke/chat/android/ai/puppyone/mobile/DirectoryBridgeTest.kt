@@ -1,6 +1,7 @@
 package ai.puppyone.mobile
 
 import ai.puppyone.mobile.model.Computer
+import ai.puppyone.mobile.model.FileNode
 import ai.puppyone.mobile.model.ShapeCatalog
 import ai.puppyone.mobile.model.Status
 import org.junit.Assert.*
@@ -10,6 +11,7 @@ import uniffi.po_mobile.AccountState
 import uniffi.po_mobile.DirectoryStatus
 import uniffi.po_mobile.ListedSession
 import uniffi.po_mobile.SessionAnchor
+import uniffi.po_mobile.fileDisplayKind
 import uniffi.po_mobile.accountTransition
 import uniffi.po_mobile.prepareCloudCreation
 import uniffi.po_mobile.reconcileChatDirectory
@@ -33,6 +35,13 @@ class DirectoryBridgeTest {
         assertTrue(second.reset)
         assertTrue(second.signedIn)
         assertFalse(accountTransition(second.login, snapshot(AccountState.SIGNED_IN, "second")).reset)
+    }
+
+    @Test fun sampleTilesAndChatFilesUseTheDirectoryFormatRegistry() {
+        val node = FileNode("Report.Final.MD", "Today", "12 KB", null)
+        assertEquals("markdown", node.kind)
+        assertEquals(node.kind, fileDisplayKind("docs/Report.Final.MD"))
+        assertEquals("folder", node.copy(kids = emptyList()).kind)
     }
 
     @Test fun markGeometryAndDefaultSuggestionsComeFromTheClient() {

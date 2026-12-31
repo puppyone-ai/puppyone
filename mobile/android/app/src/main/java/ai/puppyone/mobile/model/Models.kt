@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicLong
 import uniffi.po_mobile.ComputerKind
 import uniffi.po_mobile.MachineTarget
 import uniffi.po_mobile.SpaceInfo
+import uniffi.po_mobile.fileDisplayKind
 
 /** A revoked choice stays unresolved even if only one other organization remains. */
 internal fun List<SpaceInfo>.creationDestination(selectedId: String?): SpaceInfo? =
@@ -88,7 +89,7 @@ data class Computer(
 
 data class FileNode(val n: String, val d: String, val sz: String?, val kids: List<FileNode>?) {
     val isFolder get() = kids != null
-    val ext get() = if (n.contains('.')) n.substringAfterLast('.').lowercase() else ""
+    val kind get() = if (isFolder) "folder" else fileDisplayKind(n)
     val itemCount get() = (kids?.size ?: 0).let { "$it item${if (it == 1) "" else "s"}" }
 }
 

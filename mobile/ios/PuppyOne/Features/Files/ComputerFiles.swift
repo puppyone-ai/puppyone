@@ -4,57 +4,6 @@ import SwiftUI
 // desk-object tiles, when it last changed on the right. A folder opens in place; the path above goes back up.
 // Files come from the core (a cloud computer's live Workspace, opening it may wake it) or the sample.
 
-func pathComponents(_ path: String) -> [String] { path.split(separator: "/").map(String.init) }
-
-/// One file or folder as Explore lists it.
-struct FileItem: Hashable, Identifiable {
-    var name: String
-    /// The tile: `folder`, `folder-empty`, or the format registry's kind.
-    var kind: String
-    var folder: Bool
-    var when: String
-    var grant: String? = nil
-    var id: String { grant ?? name }
-}
-
-extension FileItem {
-    init(core e: FileEntry) {
-        name = e.name
-        folder = e.folder
-        kind = e.folder ? (e.empty == true ? "folder-empty" : "folder") : e.kind
-        when = e.modifiedText
-    }
-
-    init(sample n: FileNode) {
-        name = n.n
-        folder = n.isFolder
-        kind = n.isFolder ? ((n.kids ?? []).isEmpty ? "folder-empty" : "folder") : Self.kind(ext: n.ext)
-        when = n.d
-    }
-
-    /// The sample names files only; the core's format registry would say the same for these.
-    static func kind(ext: String) -> String {
-        switch ext {
-        case "md", "markdown": "markdown"
-        case "html", "htm": "html"
-        case "js", "ts", "py", "rs", "css", "toml", "swift", "sh": "code"
-        case "json": "json"
-        case "csv": "spreadsheet"
-        case "xlsx", "xls": "excel"
-        case "docx", "doc": "word"
-        case "pptx", "key": "presentation"
-        case "png", "jpg", "jpeg", "gif", "heic": "image"
-        case "mov", "mp4": "video"
-        case "mp3", "wav", "m4a": "audio"
-        case "pdf": "pdf"
-        case "zip", "tar", "gz": "archive"
-        case "contextmap": "context-map"
-        case "txt", "log": "text"
-        default: "file"
-        }
-    }
-}
-
 /// A computer's Files tab: one folder at a time, starting in its first folder; the path goes back up, and History
 /// (Changes, on your own computer) is at the top right. The folder is kept per computer, so it is still there
 /// after a chat or another tab.
