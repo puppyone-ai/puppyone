@@ -33,7 +33,7 @@ export RANLIB_aarch64_linux_android="$TOOLCHAIN/llvm-ranlib"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
 
 cd "$ROOT"
-cargo build -p po-mobile --lib --target aarch64-linux-android ${CARGO_PROFILE[@]+"${CARGO_PROFILE[@]}"}
+cargo build --locked -p po-mobile --lib --target aarch64-linux-android ${CARGO_PROFILE[@]+"${CARGO_PROFILE[@]}"}
 SO="$TARGET_DIR/aarch64-linux-android/$PROFILE/libpo_mobile.so"
 
 JNI="$MOBILE/android/app/src/main/jniLibs/arm64-v8a"
@@ -42,7 +42,7 @@ cp "$SO" "$JNI/libpo_mobile.so"
 # The C++ runtime the core's native parts link against.
 cp "$NDK/toolchains/llvm/prebuilt/$HOST_TAG/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNI/"
 
-cargo run -q -p po-mobile-bindgen --bin uniffi-bindgen -- generate \
+cargo run --locked -q -p po-mobile-bindgen --bin uniffi-bindgen -- generate \
   --library "$SO" --language kotlin --no-format \
   --out-dir "$MOBILE/android/app/src/main/java"
 

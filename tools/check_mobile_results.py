@@ -5,6 +5,24 @@ import re
 import xml.etree.ElementTree as ET
 
 
+ANDROID_UNIT = {
+    'ModelsTest', 'StoreTest', 'OrganizationSelectionTest', 'Yuv420Test',
+    'ChatDirectoryTest', 'ChatProjectionTest', 'ComputerCreationTest', 'DeviceAccessTest',
+    'PageReadTest', 'ServerPickerTest', 'CloudAgentsTest', 'ScreenInputTest',
+    'LiveChatsTest', 'PushDeliveryTest',
+}
+ANDROID_DEVICE = {'SmokeUiTest', 'VideoDecoderTest', 'DirectoryBridgeTest'}
+IOS_XCTEST = (
+    'ArchitectureTests', 'CoreSyncTests', 'RefreshPipelineTests', 'SignInTests',
+    'DeviceAccessTests', 'ChatModelPickerTests', 'PageReadTests', 'ScreenPointerTests',
+    'FileSessionTests', 'FileAutosaveTests', 'OrganizationSelectionTests',
+    'SmokeTests', 'ChatUITests', 'ComputerPageNavigationUITests',
+)
+IOS_SWIFT_TESTING = (
+    'ComputerPageAndChatTests', 'MobileSessionContractTests', 'ComputerContinuityTests',
+)
+
+
 def check_android(path, suites):
     completed = set()
     for file in path.rglob('*.xml'):
@@ -18,13 +36,13 @@ def check_android(path, suites):
 
 def check_ios(path):
     log = path.read_text(encoding='utf-8', errors='replace')
-    for suite in ('ArchitectureTests', 'CoreSyncTests', 'RefreshPipelineTests', 'SignInTests',
-                  'SmokeTests', 'ChatUITests', 'ComputerPageNavigationUITests'):
+    for suite in IOS_XCTEST:
         if not re.search(rf'Test [Cc]ase [^\n]*\b{suite}\b[^\n]* passed', log):
             raise ValueError(f'No passing XCTest case found for {suite}')
     # Swift Testing emits a suite result separately from libXCTest.
-    if not re.search(r'\bSuite ComputerPageAndChatTests passed\b', log):
-        raise ValueError('Missing Swift Testing result for ComputerPageAndChatTests')
+    for suite in IOS_SWIFT_TESTING:
+        if not re.search(rf'\bSuite "?{suite}"? passed\b', log):
+            raise ValueError(f'Missing Swift Testing result for {suite}')
 
 
 if __name__ == '__main__':
@@ -35,4 +53,4 @@ if __name__ == '__main__':
     if args.kind == 'ios':
         check_ios(args.path)
     else:
-        check_android(args.path, {'ModelsTest', 'StoreTest', 'Yuv420Test'} if args.kind == 'android-unit' else {'SmokeUiTest', 'VideoDecoderTest'})
+        check_android(args.path, ANDROID_UNIT if args.kind == 'android-unit' else ANDROID_DEVICE)

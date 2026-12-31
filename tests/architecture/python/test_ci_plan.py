@@ -13,6 +13,8 @@ def select(*paths, event='pull_request', branch='qubits', **kwargs):
 class RoutingTests(unittest.TestCase):
     def test_mobile_native_changes_do_not_compile_desktop(self):
         for platform, source in [('ios', 'mobile/ios/PuppyOne/Chat.swift'),
+                                 ('ios', 'mobile/tools/check_ios_structure.py'),
+                                 ('android', 'mobile/tools/check_android_structure.py'),
                                  ('ios', 'tests/smoke/chat/ios/SmokeTests.swift'),
                                  ('android', 'mobile/android/ui/Chat.kt'),
                                  ('android', 'tests/regression/workbench/unit/android/StoreTest.kt')]:
@@ -29,6 +31,13 @@ class RoutingTests(unittest.TestCase):
             result = select(path)
             self.assertTrue(all(result[k] for k in ('ios', 'android', 'bridge')))
             self.assertFalse(result['desktop'])
+
+    def test_shared_mobile_contract_reaches_every_consumer(self):
+        checks = select('mobile/tools/bridge_boundaries.py')
+        self.assertTrue(checks['ios'] and checks['android'])
+        self.assertFalse(checks['desktop'])
+        fixture = select('tests/regression/chat/unit/fixtures/mobile-chat.json')
+        self.assertTrue(all(fixture[k] for k in ('ios', 'android', 'bridge', 'desktop')))
 
     def test_crate_selection_and_rename_union(self):
         result = select('desktop/ui/src/chat.rs', 'tests/regression/chat/component/po_app/ui/chat.rs')

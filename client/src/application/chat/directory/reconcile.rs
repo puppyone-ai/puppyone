@@ -119,4 +119,4 @@ pub fn reconcile(
 
 #[cfg(test)]
 #[path = "../../../../../tests/regression/chat/unit/po_client/application/chat/directory/reconcile.rs"]
-mod tests;
+mod unit_tests;
