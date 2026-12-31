@@ -95,7 +95,8 @@ def check(binary, output, profile, verify_pixels):
     official.write_text(EXIT)
     output.mkdir(parents=True, exist_ok=True)
 
-    def capture(name, style=None, failure=None, mode='dark', drawer=False, expected_width=None, overview=False, saved=None):
+    def capture(name, style=None, failure=None, mode='dark', drawer=False, expected_width=None,
+                overview=False, saved=None, grid=False):
         png = profile / f'{name}.png'
         env = {k: v for k, v in os.environ.items() if not k.startswith('PUPPYONE_')}
         env.update(PUPPYONE_RUST_DATA_DIR=str(profile), PUPPYONE_APPEARANCE_DIR=str(appearance),
@@ -112,9 +113,10 @@ def check(binary, output, profile, verify_pixels):
             env.update(HOME=str(home), USERPROFILE=str(home))
             env['PUPPYONE_CAPTURE_SCENARIO'] = ('view:agent;preset-fixture;chat-fixture;'
                 'location-fixture;move:-1,-1;wait:1150')
-        if overview:
-            env['PUPPYONE_CAPTURE_SCENARIO'] = ('view:agent;preset-fixture;chat-fixture;'
-                'overview-fixture;move:-1,-1;wait:1150')
+        if grid or overview:
+            home = 'overview-fixture;' if overview else ''
+            env['PUPPYONE_CAPTURE_SCENARIO'] = ('view:agent;style-grid;preset-fixture;chat-fixture;'
+                f'{home}move:-1,-1;wait:1150')
         if drawer:
             env['PUPPYONE_CAPTURE_SCENARIO'] = ('view:agent;preset-fixture;chat-fixture;'
                 'show-context-drawer;wait:1150' + ';wait:0' * 12)
@@ -264,7 +266,7 @@ pub fn view() -> Widget {
             if not grid.exists():
                 # An inherited Default grid lives beside the native window
                 # controls. The first button must fit the compact title bar.
-                png, scale = capture('titlebar-card', 'my-style', mode=mode)
+                png, scale = capture('titlebar-card', 'my-style', mode=mode, grid=True)
                 check_card_and_tile(png, scale, 28, 106 if sys.platform == 'darwin' else 32)
                 # An explicit grid owns its placement and size. Use the SDK
                 # with the exact same picker, outside the title bar.
@@ -279,7 +281,7 @@ pub fn view() -> Sidebar {
         .child(account_footer())
 }
 ''')
-            png, scale = capture(layout, 'my-style', mode=mode)
+            png, scale = capture(layout, 'my-style', mode=mode, grid=True)
             # Home is gated in regular sessions, so the computer is first.
             check_card_and_tile(png, scale, width, 42)
             print('PASS', layout, flush=True)
