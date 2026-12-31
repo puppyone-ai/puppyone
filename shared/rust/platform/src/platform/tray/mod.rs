@@ -58,8 +58,7 @@ pub struct Menu {
     pub rows: Vec<Row>,
 }
 
-// Use the actual two-tone folder mark. In a menu bar template the dark
-// outline and facial details are transparent, showing the system material.
+// Use the product mark in color and cut the white 1 out of the idle macOS template.
 #[cfg(any(target_os = "macos", windows))]
 fn icon(badge: Badge) -> Option<Vec<u8>> {
     use resvg::{
@@ -93,7 +92,8 @@ fn icon(badge: Badge) -> Option<Vec<u8>> {
             }
         }
         if cfg!(target_os = "macos") && dot.is_none() {
-            let a = ((p[0].saturating_sub(14) as u16 * 255) / 223).min(255) as u8;
+            // Premultiplied blue is zero on #ff6000 and equals alpha on white.
+            let a = p[3].saturating_sub(p[2]);
             p.copy_from_slice(&[0, 0, 0, a]);
         }
     }

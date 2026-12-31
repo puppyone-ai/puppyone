@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Refresh and sign a local macOS dev wrapper after cargo build -p po-app --bins.
 
-Pass the existing target/debug/*.app as the only argument. The profile, icon
-and bundle ID stay the same. Use a local Apple Development identity so privacy
+Pass the existing target/debug/*.app as the only argument. Refresh its dev icon
+and keep the profile and bundle ID. Use a local Apple Development identity so privacy
 grants can follow changes to the binary. Never sign Cargo's hard links, modify
 the keychain, or fall back to an ad-hoc identity.
 """
@@ -15,7 +15,11 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'release'))
+import icon  # noqa: E402
 
 
 def signed_requirement(app):
@@ -63,7 +67,7 @@ def stage_wrapper(contents, staged):
     generated = {
         contents: {'Info.plist', '_CodeSignature'},
         contents / 'MacOS': {'puppy-one-rust', 'puppyone'},
-        contents / 'Resources': {'desktop-cloud.json'},
+        contents / 'Resources': {'desktop-cloud.json', 'icon.icns', '.icon.blake3'},
     }
     shutil.copytree(contents, staged / 'Contents', symlinks=True,
                     ignore=lambda folder, names: generated.get(Path(folder), set()))
@@ -92,6 +96,7 @@ def refresh(root, dev, app, ensure):
             or info['CFBundleExecutable'] != exe or info['CFBundleName'] != app.stem):
         raise SystemExit('Expected the local GPUI development bundle')
     sources = [dev / name for name in (exe, 'puppyone', 'desktop-cloud.json')]
+    sources.append(icon.source_for('dev'))
     stamp = source_stamp(sources)
     previous = signed_requirement(app)
     verify = ['/usr/bin/codesign', '--verify', '--deep', '--strict']
@@ -116,6 +121,8 @@ def refresh(root, dev, app, ensure):
         stage_wrapper(contents, staged)
         mac.mkdir(exist_ok=True)
         resources.mkdir(exist_ok=True)
+        icon.build_for('dev', staged)
+        info['CFBundleIconFile'] = 'icon.icns'
         (staged / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
         for name in (exe, 'puppyone'):
             shutil.copy(dev / name, mac / name)

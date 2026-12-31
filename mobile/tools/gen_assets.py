@@ -287,10 +287,10 @@ def main():
     # app icon: the opaque body of the desktop icon
     icon = Image.open(REPO / 'assets/release/puppy-app-image.png').convert('RGBA')
     body = icon.crop(icon.split()[3].point(lambda v: 255 if v > 200 else 0).getbbox())
-    inner = body.crop((int(body.width * .04), int(body.height * .04), int(body.width * .96), int(body.height * .96)))
-    bg = inner.getpixel((inner.width // 2, 6))[:3]
+    bg = body.getpixel((body.width // 2, 6))[:3]
     full = Image.new('RGB', (1024, 1024), bg)
-    full.paste(inner.resize((1024, 1024), Image.LANCZOS), (0, 0), inner.resize((1024, 1024), Image.LANCZOS))
+    mark = body.resize(full.size, Image.LANCZOS)
+    full.paste(mark, (0, 0), mark)
     appicon = IOS_APP_ASSETS / 'AppIcon.appiconset'
     appicon.mkdir(parents=True, exist_ok=True)
     full.save(appicon / 'icon-1024.png')
@@ -307,17 +307,22 @@ def main():
     hexbg = '#%02X%02X%02X' % bg
     for density, px in {'mdpi': 108, 'hdpi': 162, 'xhdpi': 216, 'xxhdpi': 324, 'xxxhdpi': 432}.items():
         fg = Image.new('RGBA', (px, px), (0, 0, 0, 0))
-        art = inner.resize((int(px * .7), int(px * .7)), Image.LANCZOS)
-        fg.paste(art, ((px - art.width) // 2, (px - art.height) // 2), art)
+        art = body.resize((int(px * .7), int(px * .7)), Image.LANCZOS)
+        fg.paste(art, ((px - art.width) // 2, (px - art.height) // 2))
         folder = RES / f'mipmap-{density}'
         folder.mkdir(parents=True, exist_ok=True)
         fg.save(folder / 'ic_launcher_foreground.png')
+        # For themed icons only the white 1 should be tinted. Orange has no blue.
+        if density == 'xxxhdpi':
+            mono = Image.new('RGBA', fg.size, 'white')
+            mono.putalpha(fg.getchannel('B'))
+            mono.save(folder / 'ic_launcher_monochrome.png')
     (RES / 'mipmap-anydpi-v26').mkdir(parents=True, exist_ok=True)
     (RES / 'mipmap-anydpi-v26/ic_launcher.xml').write_text(
         '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
         '  <background android:drawable="@color/ic_launcher_background"/>\n'
         '  <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
-        '  <monochrome android:drawable="@mipmap/ic_launcher_foreground"/>\n</adaptive-icon>\n')
+        '  <monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>\n</adaptive-icon>\n')
     (RES / 'values').mkdir(parents=True, exist_ok=True)
     (RES / 'values/ic_launcher.xml').write_text(f'<resources>\n  <color name="ic_launcher_background">{hexbg}</color>\n</resources>\n')
 

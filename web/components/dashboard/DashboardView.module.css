@@ -74,7 +74,6 @@
 
 :global(.dark) .brandArtworkDark {
   display: block;
-  filter: grayscale(1) brightness(0.7);
 }
 
 .brandPrompt {
