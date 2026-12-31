@@ -60,9 +60,9 @@ class CoreEvents(private val apply: (Change) -> Unit) : MobileEvents {
     override fun changed(change: Change) { main.post { apply(change) } }
 }
 
-class ChatListener(private val chatId: String, private val refresh: (String) -> Unit) : ChatEvents {
+internal class ChatListener(private val refresh: () -> Unit) : ChatEvents {
     private val main = Handler(Looper.getMainLooper())
-    override fun changed() { main.post { refresh(chatId) } }
+    override fun changed() { main.post { refresh() } }
 }
 
 /** Receives Personal BYO CLI state changes, device codes, and browser sign-in URLs from core. */

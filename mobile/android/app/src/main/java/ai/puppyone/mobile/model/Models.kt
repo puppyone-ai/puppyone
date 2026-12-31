@@ -188,8 +188,10 @@ data class DiffLine(val kind: String, val text: String) {
 }
 data class FileBody(val kind: String, val blocks: List<Block>?, val lines: List<String>?)
 
+data class PlanSummary(val name: String, val used: Double, val resets: String)
+
 data class SampleData(
-    val userName: String, val userEmail: String, val planName: String, val planUsed: Double, val planResets: String,
+    val userName: String, val userEmail: String, val plan: PlanSummary,
     val shapes: Map<String, ShapeInfo>, val shapeOrder: List<String>, val pickerOrder: List<String>, val quietColors: List<String>,
     val computers: List<Computer>, val fs: Map<String, List<FileNode>>, val chats: List<Chat>,
     val commits: Map<String, List<Commit>>, val changes: Map<String, List<FileChange>>,
@@ -201,7 +203,7 @@ data class SampleData(
             val user = j.getJSONObject("user"); val plan = j.getJSONObject("plan")
             return SampleData(
                 userName = user.getString("name"), userEmail = user.getString("email"),
-                planName = plan.getString("name"), planUsed = plan.getDouble("used"), planResets = plan.getString("resets"),
+                plan = PlanSummary(plan.getString("name"), plan.getDouble("used"), plan.getString("resets")),
                 shapes = j.getJSONObject("shapes").let { o ->
                     o.keys().asSequence().associateWith { k ->
                         val s = o.getJSONObject(k)

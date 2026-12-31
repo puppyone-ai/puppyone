@@ -182,6 +182,20 @@ class StoreTest {
     }
 
     @Test
+    fun stoppingWhileThePreviewWakesCancelsItsEntirePendingScript() {
+        val store = newSampleStore()
+        val id = requireNotNull(store.newChat(requireNotNull(store.computer("bondi")), null,
+            Agent.PUPPY, null, "Wake"))
+        dispatcher.scheduler.runCurrent()
+        store.stop(id)
+        val stopped = store.chat(id)
+        dispatcher.scheduler.advanceTimeBy(20_000)
+        dispatcher.scheduler.runCurrent()
+        assertEquals(ChatState.DONE, stopped?.st)
+        assertEquals(stopped, store.chat(id))
+    }
+
+    @Test
     fun decideHandlesDenyAlwaysAndOnceApprovals() {
         // Deny branch clears ask and completes immediately.
         val denyStore = newSampleStore()

@@ -107,13 +107,13 @@ fun SettingsScreen(store: Store) {
                 ListItem(colors = rowColors, leadingContent = { Avatar(store.userName, 40.dp) },
                     headlineContent = { Text(store.userName) }, supportingContent = { Text(store.userEmail) })
             }
-            if (store.hasPlan) {
+            store.plan?.let { plan ->
                 GroupTitle("Plan")
                 Group {
                     Column(Modifier.padding(16.dp)) {
-                        Row { Text(store.planName, Modifier.weight(1f)); Text("Resets ${store.planResets}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        LinearProgressIndicator({ store.planUsed.toFloat() }, Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp))
-                        Text("${(store.planUsed * 100).toInt()}% of this month’s credits used", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row { Text(plan.name, Modifier.weight(1f)); Text("Resets ${plan.resets}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        LinearProgressIndicator({ plan.used.toFloat() }, Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp))
+                        Text("${(plan.used * 100).toInt()}% of this month’s credits used", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

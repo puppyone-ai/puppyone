@@ -1,12 +1,5 @@
 package ai.puppyone.mobile.model
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import uniffi.po_mobile.LiveChat
 import uniffi.po_mobile.Mobile
 import uniffi.po_mobile.CreationIntent
 import uniffi.po_mobile.prepareCloudCreation
@@ -60,30 +53,3 @@ data class Capabilities(
     val requiresOrganization: Boolean = false,
     val sizeAndRegion: Boolean = false,
 )
-
-/** Exactly one reader per live handle. Calls from a busy stream collapse into
- * one follow-up; cancelling the job prevents a retired read touching the store. */
-internal class ChatReader(
-    scope: CoroutineScope,
-    val live: LiveChat,
-    apply: (ChatSnapshot) -> Unit,
-) {
-    private val changes = Channel<Unit>(Channel.CONFLATED)
-    private val worker = scope.launch {
-        val projection = ChatProjection()
-        for (ignored in changes) {
-            val snapshot = withContext(Dispatchers.Default) {
-                projection.apply(live.readUpdate(projection.revision))
-            }
-            apply(snapshot)
-            delay(50)
-        }
-    }
-
-    fun refresh() { changes.trySend(Unit) }
-    fun leave() {
-        changes.close()
-        worker.cancel()
-        live.leave()
-    }
-}
