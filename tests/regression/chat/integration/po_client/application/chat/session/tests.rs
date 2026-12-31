@@ -409,7 +409,7 @@ fn computer_lease_is_revoked_on_refusal_and_close_without_polluting_the_draft() 
         execute::Target,
         connections::{ServerConnections, runtime},
     };
-    use po_server_runtime::testing::{FOLDER, fake};
+    use po_server_runtime::testing::fake;
     let dir = tempfile::tempdir().unwrap();
     let servers = ServerConnections::new(fake(dir.path().to_owned()));
     let device = runtime().block_on(servers.catalog()).unwrap().remove(0);
@@ -419,7 +419,7 @@ fn computer_lease_is_revoked_on_refusal_and_close_without_polluting_the_draft() 
         chat.submit_draft_with_computers(vec![super::ComputerSelection {
             intent: None,
             servers: servers.clone(),
-            access: Target::resolve(&device, FOLDER).unwrap().into(),
+            access: Target::apps(&device).unwrap(),
             alias: "CNM".into(),
         }])
         .unwrap();

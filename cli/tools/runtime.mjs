@@ -25,6 +25,8 @@ if (action === "stage" && source) {
   const run = args => execFileSync(binary, args, { encoding: "utf8", timeout: 15000 }).trimEnd();
   const info = JSON.parse(run(["version", "--json"]));
   assert.equal(info.distribution, "native");
+  assert.equal(info.apps_protocol, 2);
+  assert.match(run(["--help"]), /-c COMPUTER run/);
   assert.equal(info.cli, version);
   assert.equal(info.platform, { linux: "linux", darwin: "macos", win32: "windows" }[process.platform]);
   assert.equal(info.arch, process.arch === "arm64" ? "aarch64" : "x86_64");

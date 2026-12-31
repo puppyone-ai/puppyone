@@ -28,7 +28,8 @@ bench = false
 
 [features]
 default = ["full"]
-full = ["human-agent", "agent-runtime"]
+full = ["human-agent", "agent-runtime", "apps"]
+apps = ["dep:po-server-apps"]
 human-agent = ["files", "git", "terminal", "screen"]
 files = ["execute", "dep:po-server-files"]
 git = ["files", "dep:po-server-git"]
@@ -39,6 +40,7 @@ agent-runtime = ["files", "dep:po-server-agent-runtime"]
 test-support = ["full", "po-server-agent-runtime/test-support"]
 
 [dependencies]
+po-server-apps = { path = "../modules/apps", optional = true }
 po-transport = { path = "../../shared/rust/transport" }
 po-server-files = { path = "../modules/files", optional = true }
 po-server-git = { path = "../modules/git", optional = true }
@@ -52,6 +54,8 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "macros"] }
 
 [dev-dependencies]
+po-client = { path = "../../client", features = ["test-support"] }
+sha2 = "0.10"
 po-server-runtime = { path = "../runtime", features = ["test-support"] }
 tempfile = "3"
 
@@ -67,3 +71,8 @@ path = "../../tests/regression/server/integration/puppyone_server/integration_se
 [[test]]
 name = "integration_modules"
 path = "../../tests/regression/server/integration/puppyone_server/integration_modules.rs"
+
+[[test]]
+name = "integration_apps"
+required-features = ["apps"]
+path = "../../tests/regression/server/integration/puppyone_server/integration_apps.rs"

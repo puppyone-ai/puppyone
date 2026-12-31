@@ -46,6 +46,7 @@ pub use po_server_ports::files::FilesModule;
 #[derive(Clone, Default)]
 pub struct ServerModules {
     pub server_version: Option<&'static str>,
+    pub apps: Option<po_server_ports::apps::Factory>,
     pub execute: Option<Arc<dyn super::process_channel::Execution>>,
     pub files: Option<FilesModule>,
     pub git: Option<GitFactory>,
@@ -56,6 +57,13 @@ pub struct ServerModules {
 
 impl ServerModules {
     pub fn profile(&self) -> &'static str {
+        if self.apps.is_some() && self.files.is_none() {
+            return if self.execute.is_none() && self.screen.is_none() {
+                "apps-only"
+            } else {
+                "custom"
+            };
+        }
         match (
             self.files.is_some(),
             self.git.is_some(),
@@ -75,6 +83,7 @@ impl ServerModules {
     /// also need a functioning platform backend and the owner's approval.
     pub fn installed(&self) -> Vec<&'static str> {
         [
+            ("apps", self.apps.is_some()),
             ("execute", self.execute.is_some()),
             ("files", self.files.is_some()),
             ("git", self.git.is_some()),
@@ -91,7 +100,7 @@ impl ServerModules {
         if self.files.is_some() {
             return self.execute.is_some();
         }
-        (self.execute.is_some() || self.screen.is_some())
+        (self.execute.is_some() || self.screen.is_some() || self.apps.is_some())
             && self.git.is_none()
             && self.terminal.is_none()
             && !self.agent_runtime
@@ -258,12 +267,21 @@ pub fn run_server(app_data: &Path, app_version: &str, options: ServerProcessOpti
             }
         };
         tokio::select! {
-            _ = stopped.recv() => {}
+            // A failed listener drops the sender too. Only an explicit shutdown
+            // request is success. Otherwise collect the serving task's error.
+            Some(()) = stopped.recv() => {}
             _ = asked_by_system => {}
             served = serving => {
-                if let Ok(Err(error)) = served {
-                    po_platform::diagnosticln!("PuppyOne Server failed to start: {error}");
-                    return 1;
+                match served {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        po_platform::diagnosticln!("PuppyOne Server control endpoint failed: {error}");
+                        return 1;
+                    }
+                    Err(error) => {
+                        po_platform::diagnosticln!("PuppyOne Server control task failed: {error}");
+                        return 1;
+                    }
                 }
             }
         }

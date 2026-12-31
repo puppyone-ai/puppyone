@@ -369,22 +369,22 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/device-challenge",
       "sources": [
-        "server/runtime/src/connector.rs:815"
+        "server/runtime/src/connector.rs:833"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/folders",
       "sources": [
-        "server/runtime/src/service.rs:1042",
-        "server/runtime/src/service.rs:1151"
+        "server/runtime/src/service.rs:1063",
+        "server/runtime/src/service.rs:1172"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "server/runtime/src/service.rs:1233"
+        "server/runtime/src/service.rs:1254"
       ]
     },
     {
@@ -419,7 +419,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/ssh-certificate",
       "sources": [
-        "client/src/cloud_access/authorization/mod.rs:40"
+        "client/src/cloud_access/authorization/mod.rs:45"
       ]
     },
     {
@@ -447,7 +447,7 @@
       "method": "GET",
       "path": "/api/v1/hosts/ssh-authority",
       "sources": [
-        "server/runtime/src/connector.rs:845"
+        "server/runtime/src/connector.rs:863"
       ]
     },
     {
@@ -848,6 +848,12 @@
   ],
   "websockets": [
     {
+      "path": "/api/v1/hosts/devices/{param}/apps",
+      "sources": [
+        "shared/rust/transport/src/relay.rs:107"
+      ]
+    },
+    {
       "path": "/api/v1/hosts/devices/{param}/connect",
       "sources": [
         "server/runtime/src/connector.rs:119",
@@ -863,13 +869,13 @@
     {
       "path": "/api/v1/hosts/devices/{param}/tunnel",
       "sources": [
-        "shared/rust/transport/src/relay.rs:104"
+        "shared/rust/transport/src/relay.rs:111"
       ]
     },
     {
       "path": "/api/v1/hosts/folders/{param}/tunnel",
       "sources": [
-        "shared/rust/transport/src/relay.rs:100"
+        "shared/rust/transport/src/relay.rs:103"
       ]
     },
     {

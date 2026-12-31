@@ -763,3 +763,63 @@ async fn computer_exec_reaches_a_separate_sandboxed_server_over_loopback() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn apps_credentials_cannot_open_files_execute_or_pty_even_on_a_shared_folder() {
+    struct App;
+    impl po_server_ports::apps::Apps for App {
+        fn handle(&self, _: &str, _: po_contracts::apps::Request) -> po_contracts::apps::Reply {
+            unreachable!()
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let ca = new_key();
+    let host_key = new_key();
+    let mut host = ServerSsh::new(
+        Arc::new(ServerIdentity {
+            account: ACCOUNT.into(),
+            device: DEVICE.into(),
+            key: host_key.clone(),
+        }),
+        Arc::new(Ca(ca.public_key().clone())),
+        Arc::new(Shared(tmp.path().into(), Mutex::new(true))),
+        None,
+    );
+    host.enable_computer_cli(None);
+    host.apps = Some(Arc::new(App));
+    let connect = |host: ServerSsh, user: PrivateKey, cert: String| {
+        let host_line = public_line(&host_key);
+        async move {
+            let (a, b) = tokio::io::duplex(256 * 1024);
+            tokio::spawn(async move { host.serve(a, FOLDER.into()).await });
+            Access::connect(b, FOLDER, user, &cert, &host_line).await
+        }
+    };
+    let user = new_key();
+    let cert = |id: &str| certificate(&ca, &user, DEVICE, id, (now() - 60, now() + 300));
+    let app = cert(&format!("apps-v1:{ACCOUNT}:{FOLDER}"));
+    assert!(
+        connect(host.clone(), user.clone(), app.clone())
+            .await
+            .is_err()
+    );
+    let endpoint = host.apps_endpoint().unwrap();
+    for id in [
+        format!("user:{ACCOUNT}"),
+        format!("apps-v1:{ACCOUNT}:{DEVICE}"),
+        format!("exec-v1:{ACCOUNT}:{FOLDER}"),
+    ] {
+        assert!(
+            connect(endpoint.clone(), user.clone(), cert(&id))
+                .await
+                .is_err()
+        );
+    }
+    let access = connect(endpoint.clone(), user.clone(), app.clone())
+        .await
+        .unwrap();
+    assert!(access.files().await.is_err());
+    assert!(access.exec("true").await.is_err());
+    assert!(access.terminal("shell", 80, 24).await.is_err());
+    assert!(connect(endpoint, user, app).await.is_err());
+}

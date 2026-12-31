@@ -167,7 +167,7 @@ for (const operation of ["login", "logout", "whoami"]) {
   assert.equal(JSON.parse(info.output).distribution, "npm");
 }
 
-for (const args of [["@Studio Mac","execute","echo '$HOME' | cat"], ["ls","--json"], ["@CNM","inspect"]]) {
+for (const args of [["-c", "Studio Mac", "run", "apps", "--", "", "--json", "--", "-c"], ["--computer", "Mac", "apps", "ls"], ["@Studio Mac","execute","echo '$HOME' | cat"], ["ls","--json"], ["@CNM","inspect"]]) {
   const h = createHarness();
   const status = await runCli(args, { ...h.dependencies, nativeRunner(received) {
     assert.deepEqual(received, args);
@@ -182,7 +182,7 @@ for (const args of [["@Studio Mac","execute","echo '$HOME' | cat"], ["ls","--jso
   const h = createHarness();
   const opts = { ...h.dependencies, candidates: [file], run(binary, argv, options) {
     assert.equal(binary, file);
-    assert.deepEqual(argv, args);
+    assert.deepEqual(argv, ["-c", "CNM", "run", "execute", "--", args[2]]);
     assert.deepEqual(options, { shell: false, stdio: "inherit" });
     return { status: 7 };
   }};
@@ -193,5 +193,29 @@ for (const args of [["@Studio Mac","execute","echo '$HOME' | cat"], ["ls","--jso
   assert.deepEqual(installedPaths("win32", {ProgramData:"C:/ProgramData"}), ["C:\\ProgramData\\PuppyOne\\bin\\puppyone.exe"]);
   assert.ok(installedPaths("win32", {LOCALAPPDATA:"C:/User Data"})[0].endsWith("puppyone.exe"));
   assert.equal(installedPaths("darwin")[0],"/Applications/PuppyOne.app/Contents/MacOS/puppyone");
+}
+{
+  const saved = process.env.PUPPYONE_MANAGED_AGENT;
+  try {
+    process.env.PUPPYONE_MANAGED_AGENT = "1";
+    for (const args of [["cloud","auth","whoami"], ["open","."], ["fs","ls","/"], ["account","login"], ["login"], ["check"]]) {
+      const h = createHarness();
+      assert.equal(await runCli(args, h.dependencies), 125);
+      assert.deepEqual(h.calls, []);
+    }
+    const h = createHarness();
+    const args = ["-c", "Studio", "run", "jq", "--", "", "--json", "-c", "--"];
+    assert.equal(await runCli(args, {...h.dependencies, nativeRunner(received) {
+      assert.deepEqual(received, args);
+      return 17;
+    }}),17);
+    assert.deepEqual(h.calls, []);
+    assert.equal(runNative(["@CNM","execute","--folder","Notes","pwd"], {
+      ...h.dependencies, candidates: [fileURLToPath(import.meta.url)], run() { assert.fail("cannot widen a folder grant"); }
+    }),125);
+  } finally {
+    if (saved === undefined) delete process.env.PUPPYONE_MANAGED_AGENT;
+    else process.env.PUPPYONE_MANAGED_AGENT = saved;
+  }
 }
 console.log("router tests passed");

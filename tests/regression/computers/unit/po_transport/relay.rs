@@ -21,6 +21,12 @@ fn folder_and_computer_use_different_proofs_even_when_the_ids_are_identical() {
         format!("wss://relay.example.test/api/v1/hosts/devices/{ID}/tunnel")
     );
     assert_eq!(scope, format!("device-exec-v1:{ID}"));
+    let (url, scope) = TunnelTarget::Apps(ID.into()).endpoint(API, None).unwrap();
+    assert_eq!(
+        url.as_str(),
+        format!("wss://api.example.test/api/v1/hosts/devices/{ID}/apps")
+    );
+    assert_eq!(scope, format!("apps-v1:{ID}"));
 }
 
 #[test]

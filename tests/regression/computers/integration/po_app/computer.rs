@@ -92,41 +92,42 @@ async fn ambiguous_paused_managed_and_unauthorized_targets_fail_closed() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn cli_confirms_and_runs_one_literal_ssh_command_over_ssh() {
+async fn legacy_execute_only_uses_apps_and_does_not_upgrade_a_project_grant() {
     let dir = tempfile::tempdir().unwrap();
     let cloud = fake(dir.path().to_owned());
     let servers = ServerConnections::new(cloud.clone());
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let args = [
-        "@Studio Mac",
-        "execute",
-        r#"a='a b $(false)'
-printf '%s\000' "$a" | cat
-echo msg >&2
-exit 13"#,
-    ]
-    .map(str::to_owned);
+    let args = ["@Studio Mac", "execute", "echo hi"].map(str::to_owned);
     let action = Action::parse(&args).unwrap();
     assert!(
-        commands::execute(&servers, action, &mut out, &mut err, |prompt| {
-            assert!(
-                prompt.contains(DEVICE)
-                    && prompt.contains(FOLDER)
-                    && prompt.contains("a b $(false)")
-            );
+        commands::execute(&servers, action.clone(), &mut out, &mut err, |prompt| {
+            assert!(prompt.contains(DEVICE) && prompt.contains("echo hi"));
             false
         })
         .await
         .is_err()
     );
-    assert!(cloud.tunnels.lock().unwrap().is_empty());
-    let code = commands::execute(&servers, action, &mut out, &mut err, |_| true)
+    let scoped = ["@Studio Mac", "execute", "--folder", FOLDER, "echo hi"].map(str::to_owned);
+    assert!(
+        commands::execute(
+            &servers,
+            Action::parse(&scoped).unwrap(),
+            &mut out,
+            &mut err,
+            |_| panic!()
+        )
         .await
-        .unwrap();
-    assert_eq!(code, 13);
-    assert_eq!(out, b"a b $(false)\0");
-    assert_eq!(err, b"msg\n");
-    assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
+        .is_err()
+    );
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
+    assert!(
+        commands::execute(&servers, action, &mut out, &mut err, |_| true)
+            .await
+            .is_err()
+    );
+    let tunnels = cloud.tunnels.lock().unwrap();
+    assert_eq!(tunnels.len(), 1);
+    assert!(tunnels[0].ends_with("/apps"));
 }
 
 #[tokio::test]
@@ -155,14 +156,15 @@ async fn computer_ls_lists_devices_without_command_access_or_tunnels() {
             assert_eq!(rows[0]["name"], "Studio Mac");
             assert_eq!(rows[0]["id"], DEVICE);
             assert_eq!(rows[0]["status"], "online");
-            assert_eq!(rows[0]["shell"], "sh");
+            assert_eq!(rows[0]["type"], "personal");
+            assert!(rows[0].get("shell").is_none());
             assert!(rows[0].get("execGrant").is_none());
         } else {
             let printed = String::from_utf8(out).unwrap();
             assert!(
                 printed.contains("Studio Mac")
                     && printed.contains("NAME")
-                    && printed.contains("SHELL")
+                    && printed.contains("TYPE")
             );
         }
     }
@@ -228,7 +230,7 @@ async fn inspect_is_passive_and_explicit_selection_never_escalates() {
         .await
         .unwrap();
     let data: serde_json::Value = serde_json::from_slice(&out).unwrap();
-    assert_eq!(data["execute"]["scopes"][0]["shell"], "sh");
+    assert!(data.get("execute").is_none());
     assert!(cloud.tunnels.lock().unwrap().is_empty());
     let mut devices = servers.catalog().await.unwrap();
     assert!(select(&devices, DEVICE, Scope::Computer, |_| panic!()).is_err());
@@ -261,4 +263,109 @@ fn json_diagnostics_have_a_stable_error_code() {
     );
     let value: serde_json::Value = serde_json::from_str(&error).unwrap();
     assert_eq!(value["error"]["code"], "computer_not_found");
+}
+
+#[test]
+fn app_arguments_cannot_supply_sources_scripts_or_grants() {
+    for args in [
+        "@Desk app ls",
+        "@Desk app inspect ffmpeg --json",
+        "@Desk app install ocr",
+        "@Desk app update pdf-tools",
+        "@Desk app repair ocr",
+        "@Desk app uninstall ocr",
+    ] {
+        let argv: Vec<_> = args.split_whitespace().map(String::from).collect();
+        assert!(matches!(Action::parse(&argv), Some(Action::App { .. })));
+    }
+    for args in [
+        "@Desk app ls secret",
+        "@Desk app install",
+        "@Desk app update ../ffmpeg",
+        "@Desk app install https://example.org",
+        "@Desk app run ocr",
+        "@Desk app install --json",
+        "@Desk app inspect ffmpeg --scope computer",
+        "@Desk app update foo;ls",
+        "@Desk app install foo --version 2",
+    ] {
+        let argv: Vec<_> = args.split_whitespace().map(String::from).collect();
+        assert!(Action::parse(&argv).is_none(), "{args}");
+    }
+}
+
+#[test]
+fn headless_grammar_has_one_argv_boundary_and_no_verb_fallback() {
+    let args = [
+        "--json",
+        "--timeout",
+        "30s",
+        "--computer",
+        "Studio Mac",
+        "run",
+        "-i",
+        "-w",
+        "/Shared",
+        "-e",
+        "A=a=b",
+        "apps",
+        "--",
+        "--json",
+        "-c",
+        "",
+        "--",
+        "a b",
+        "; echo hi",
+    ]
+    .map(String::from);
+    let Some((
+        Action::Run {
+            computer,
+            request,
+            json: true,
+        },
+        Some(30000),
+    )) = Action::plan(&args)
+    else {
+        panic!()
+    };
+    assert_eq!(computer, "Studio Mac");
+    assert_eq!(request.id, "apps");
+    assert!(request.interactive);
+    assert_eq!(request.args, &args[13..]);
+    assert_eq!(request.env["A"], "a=b");
+    for line in [
+        "-c B apps ls --available --enabled --type system",
+        "-c B apps search ffmpeg",
+        "-c B apps describe files read",
+        "-c local run -it python",
+        "ls --type cloud --os linux --online",
+        "-c B apps disable execute",
+    ] {
+        let args = line
+            .split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        assert!(Action::plan(&args).is_some(), "{line}")
+    }
+    for line in [
+        "-c B run ../path",
+        "-c B run file --other",
+        "-c B run -id file",
+        "-c A -c B run files",
+        "-c A screen",
+        "-c A run -i -d foo",
+        "-c A run -e X=1 -e X=2 foo",
+        "-c A apps run foo",
+        "-c A apps ls -- --json",
+        "-c A run -e 0bad=1 foo",
+        "--timeout 0s ls",
+        "-c A run files;ls",
+    ] {
+        let args = line
+            .split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        assert!(Action::plan(&args).is_none(), "{line}")
+    }
 }

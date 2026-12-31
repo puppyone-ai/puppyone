@@ -39,11 +39,13 @@ pub enum CertificateScope {
     Read,
     ExecuteInFolder,
     ExecuteOnComputer,
+    Apps,
 }
 
 impl CertificateScope {
     pub fn prefix(self) -> &'static str {
         match self {
+            Self::Apps => "apps-v1",
             Self::Read => "read-v1",
             Self::ExecuteInFolder => "exec-v1",
             Self::ExecuteOnComputer => "device-exec-v1",
@@ -57,6 +59,7 @@ impl CertificateScope {
 pub enum TunnelTarget {
     Folder(String),
     Computer(String),
+    Apps(String),
 }
 
 impl TunnelTarget {
@@ -87,7 +90,7 @@ impl TunnelTarget {
         };
         url.set_scheme(scheme).map_err(|_| invalid())?;
         let id = match self {
-            Self::Folder(id) | Self::Computer(id) => id,
+            Self::Folder(id) | Self::Computer(id) | Self::Apps(id) => id,
         };
         let canonical = uuid::Uuid::parse_str(id)
             .map_err(|_| invalid())?
@@ -99,6 +102,10 @@ impl TunnelTarget {
             Self::Folder(_) => (
                 format!("/api/v1/hosts/folders/{canonical}/tunnel"),
                 canonical,
+            ),
+            Self::Apps(_) => (
+                format!("/api/v1/hosts/devices/{canonical}/apps"),
+                format!("apps-v1:{canonical}"),
             ),
             Self::Computer(_) => (
                 format!("/api/v1/hosts/devices/{canonical}/tunnel"),
@@ -116,6 +123,9 @@ pub trait AccessGateway: Send + Sync {
     fn catalog(&self) -> Result<Value, ServerError>;
     /// `POST /hosts/devices/{device}/ssh-certificate`.
     fn certificate(&self, device: &str, public_key: &str) -> Result<Value, ServerError>;
+    fn apps_certificate(&self, _device: &str, _key: &str) -> Result<Value, ServerError> {
+        Err(ServerError::new("not_allowed"))
+    }
     fn device_certificate(
         &self,
         _device: &str,

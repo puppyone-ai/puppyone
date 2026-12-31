@@ -1,5 +1,5 @@
 //! Explicit computer mentions in a private local chat. A text match can
-//! show a picker. A selection pins a device and a ceiling on the projects this chat may use.
+//! show a picker. A selection pins an Apps destination, never a shell.
 use super::{UnifiedChatConversation, UnifiedSessionState};
 use crate::agent::contract::dto::PromptMention;
 use crate::features::chat_session::AgentTheme;
@@ -75,10 +75,10 @@ fn replace(draft: &mut String, files: &mut [PromptMention], range: Range<usize>,
     edit(draft, files, range, &format!("@{name}{space}"));
 }
 
-struct Folder {
+struct PickerItem {
     id: String,
     name: String,
-    command: Option<Target>,
+    apps: Option<Target>,
 }
 
 struct Peer {
@@ -89,24 +89,25 @@ struct Peer {
     label: String,
     platform: String,
     status: Option<&'static str>,
-    folders: Vec<Folder>,
+    folders: Vec<PickerItem>,
 }
 
 impl Peer {
-    // Pin identity and authorized scopes. A whole-device choice is explicit.
-    fn choice(&self, folder: Option<&Target>) -> Choice {
-        let targets = self.folders.iter().filter_map(|f| f.command.as_ref())
-            .filter(|target| self.status.is_none() && folder.is_none_or(|wanted| wanted == *target))
+    // Only an Apps target can enter the Chat lease.
+    fn choice(&self) -> Choice {
+        let targets = self.folders.iter()
+            .filter_map(|item| item.apps.as_ref())
+            .filter(|_| self.status.is_none())
             .cloned();
         Choice::live(&self.account, &self.id, &self.registration, &self.alias, targets)
     }
 
     fn contains(&self, choice: &Choice) -> bool {
-        self.choice(None).contains(choice)
+        self.choice().contains(choice)
     }
 }
 
-// Presence, read access and terminal access are three separate questions.
+// A readable folder can be attached by a person, never delegated as a shell.
 fn rows(cx: &App) -> Vec<Peer> {
     if !flags::personal_computers_available(cx) {
         return Vec::new();
@@ -129,26 +130,22 @@ fn rows(cx: &App) -> Vec<Peer> {
             } else {
                 None
             };
-            let mut folders: Vec<Folder> = device
+            let mut folders: Vec<PickerItem> = device
                 .readable_projects()
                 .filter(|_| status.is_none())
-                .map(|path| {
-                    let name = device.path_label(path);
-                    let command = Target::resolve(device, &path.id);
-                    Folder {
-                        id: path.id.clone(),
-                        name,
-                        command,
-                    }
+                .map(|path| PickerItem {
+                    id: path.id.clone(),
+                    name: device.path_label(path),
+                    apps: None,
                 })
                 .collect();
-            if let Some(target) = Target::device(device).filter(|_| status.is_none()) {
+            if let Some(target) = Target::apps(device).filter(|_| status.is_none()) {
                 folders.insert(
                     0,
-                    Folder {
+                    PickerItem {
                         id: target.folder_revision().0,
-                        name: t("hosts.exec.computer").into(),
-                        command: Some(target),
+                        name: t("agent.computer.apps").into(),
+                        apps: Some(target),
                     },
                 );
             }

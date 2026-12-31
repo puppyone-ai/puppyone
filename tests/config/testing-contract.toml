@@ -59,6 +59,7 @@ canonical = [
 "desktop/file-bench/src/bench.rs" = "editor"
 "desktop/file-bench/" = "editor"
 "shared/rust/contracts/src/server/" = "server"
+"shared/rust/packages/" = "server"
 "client/src/application/screen/" = "screen"
 "client/src/server_access/screen/" = "screen"
 "desktop/app/src/features/screen/" = "screen"

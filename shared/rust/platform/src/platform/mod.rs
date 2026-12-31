@@ -44,6 +44,10 @@ pub mod iphone_mirroring;
 pub mod key_repeat;
 pub mod local_agent_setup;
 pub mod local_ipc;
+#[cfg(all(unix, feature = "test-support"))]
+pub mod chat_ipc;
+#[cfg(not(all(unix, feature = "test-support")))]
+pub use local_ipc as chat_ipc;
 pub mod local_vm;
 pub use local_vm as local_computers;
 pub mod locale;

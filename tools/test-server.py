@@ -23,18 +23,20 @@ def main():
                               stdout=subprocess.PIPE if capture else None).stdout
 
     standalone = ["-p", "puppyone-server", "--no-default-features", "--features"]
-    modules = {"execute", "files", "git", "terminal", "screen", "agent-runtime"}
+    modules = {"execute", "files", "git", "terminal", "screen", "agent-runtime", "apps"}
     profiles = {
+        "apps": {"apps"},
         "execute": {"execute"},
         "files": {"execute", "files"},
         "git": {"execute", "files", "git"},
         "terminal": {"execute", "files", "terminal"},
         "screen": {"screen"},
         "agent-runtime": {"execute", "agent-runtime", "files"},
-        "human-agent": modules - {"agent-runtime"},
+        "human-agent": modules - {"agent-runtime", "apps"},
         "full": modules,
         # The existing headless cloud artifact has a separate media service.
-        "agent-runtime,git,terminal": modules - {"screen"},
+        "agent-runtime,git,terminal": modules - {"screen", "apps"},
+        "agent-runtime,git,terminal,apps": modules - {"screen"},
     }
     for profile, enabled in profiles.items():
         tree = cargo("tree", *standalone, profile, "--edges", "normal", "--prefix", "none",
@@ -62,11 +64,11 @@ def main():
 
     for profile in ("execute", "screen", "human-agent"):
         cargo("test", *standalone, profile)
-    for profile in ("files", "agent-runtime,git,terminal"):
+    for profile in ("apps", "files", "agent-runtime,git,terminal,apps"):
         cargo("test", *standalone, profile, "--test", "integration_modules")
     cargo("test", "-p", "puppyone-server", "-p", "po-server-runtime", "-p", "po-server-execute",
           "-p", "po-server-files", "-p", "po-server-git", "-p", "po-server-screen",
-          "-p", "po-server-terminal", "-p", "po-server-agent-runtime")
+          "-p", "po-server-apps", "-p", "po-packages", "-p", "po-server-terminal", "-p", "po-server-agent-runtime")
     cargo("test", "-p", "po-client", "--lib", "--", "server_access::", "cloud_access::devices::", "application::computers::", "application::screen::")
 
 
