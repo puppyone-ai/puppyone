@@ -38,7 +38,9 @@ impl Target {
     pub(crate) fn command_for(&self, device: &str, registration: &str) -> bool {
         matches!(
             self.purpose,
-            CertificateScope::ExecuteInFolder | CertificateScope::ExecuteOnComputer
+            CertificateScope::Apps
+                | CertificateScope::ExecuteInFolder
+                | CertificateScope::ExecuteOnComputer
         ) && self.device == device
             && self.registration == registration
     }
@@ -49,6 +51,24 @@ impl Target {
         } else {
             (self.folder.clone(), self.revision)
         }
+    }
+
+    /// A selection is a routing pin only. The target verifies Chat-specific grants.
+    pub fn apps(device: &Device) -> Option<Self> {
+        if device.availability(Operation::Apps)
+            != po_contracts::computer::Availability::ProbeRequired
+        {
+            return None;
+        }
+        Some(Self {
+            device: device.id.clone(),
+            platform: device.platform.clone(),
+            registration: device.registration().into(),
+            folder: format!("apps:{}", device.registration()),
+            revision: 1,
+            shell: ComputerShell::Multiple,
+            purpose: CertificateScope::Apps,
+        })
     }
 
     pub fn device(device: &Device) -> Option<Self> {
@@ -81,6 +101,7 @@ impl Target {
 
     fn for_action(device: &Device, folder: &str, purpose: CertificateScope) -> Option<Self> {
         let operation = match purpose {
+            CertificateScope::Apps => return None,
             CertificateScope::ExecuteOnComputer => {
                 return Self::device(device).filter(|t| t.folder == folder);
             }

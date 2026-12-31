@@ -6,7 +6,7 @@ use crate::agent::contract::session_port::{
     DurableRun, SessionPortError,
 };
 use crate::server_access::{
-    execute::cli::{CheckAttachment, CommandAccess, Lease},
+    execute::{Target, cli::{CheckAttachment, Lease}},
     connections::{ServerConnections, runtime},
 };
 use std::sync::{Arc, atomic::Ordering};
@@ -14,7 +14,7 @@ use std::sync::{Arc, atomic::Ordering};
 pub struct ComputerSelection {
     pub intent: Option<ComputerIntent>,
     pub servers: Arc<ServerConnections>,
-    pub access: CommandAccess,
+    pub access: Target,
     pub alias: String,
 }
 

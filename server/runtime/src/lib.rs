@@ -1,4 +1,5 @@
 //! Shared process lifetime. The selected modules run under one profile lease.
+mod app_session;
 pub mod config;
 pub mod enrollment;
 pub mod file_keys;

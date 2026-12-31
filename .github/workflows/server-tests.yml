@@ -54,7 +54,7 @@ jobs:
       # Cloud desktop media has its own service. Keep this artifact runnable
       # on a headless Debian image without personal screen capture libraries.
       - name: Build the cloud Server
-        run: cargo build --locked --release -p puppyone-server --no-default-features --features agent-runtime,git,terminal
+        run: cargo build --locked --release -p puppyone-server --no-default-features --features agent-runtime,git,terminal,apps
       - name: Build the companion CLI without the Desktop
         shell: bash
         run: |
@@ -64,7 +64,7 @@ jobs:
           cp target/release/puppyone-headless-cli target/release/puppyone
           cli_version="$(python3 -c 'import json;print(json.load(open("cli/package.json"))["version"])')"
           target/release/puppyone skill | grep -Fx "[puppyone:skill] end of guide v$cli_version"
-          target/release/puppyone version --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["build"] == sys.argv[1]' "$version"
+          target/release/puppyone version --json | python3 -c 'import json,sys; info=json.load(sys.stdin); assert info["build"] == sys.argv[1] and info["apps_protocol"] == 2' "$version"
           ldd target/release/puppyone
       - name: Package
         run: |

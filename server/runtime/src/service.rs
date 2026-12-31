@@ -548,17 +548,36 @@ impl ServerService {
         );
         self.emit("status", self.status_value(false));
     }
+    pub(crate) fn local_apps(&self) -> Option<Arc<dyn po_server_ports::apps::Apps>> {
+        if !crate::platform::process::unprivileged_user() {
+            return None;
+        }
+        (self.modules.apps?)(&self.dir, "local", "local")
+    }
+
     fn connect_active(&self, services: &Services) {
         let sharing = self.sharing();
         if sharing.paused || services.connector.is_active() {
             return;
         }
-        let Some(owner) = sharing.active.clone().filter(|o| {
-            (self.supported.read && services.registry.has_active(o))
-                || sharing
-                    .device_exec
-                    .as_ref()
-                    .is_some_and(|(who, _)| who == o && self.device_exec_available())
+        // A local policy may enable Apps without enabling home sharing or command execution.
+        let announced = services.presence.lock().unwrap().clone();
+        let candidate = sharing.active.clone().or_else(|| announced.clone());
+        let apps = candidate.as_ref().and_then(|o| {
+            let factory = self.modules.apps?;
+            if !self.personal_device_available() || !crate::platform::process::unprivileged_user() {
+                return None;
+            }
+            factory(&self.dir, &o.account_id, &o.device_id)
+        });
+        let Some(owner) = candidate.filter(|o| {
+            apps.is_some()
+                || (sharing.active.as_ref() == Some(o)
+                    && ((self.supported.read && services.registry.has_active(o))
+                        || sharing
+                            .device_exec
+                            .as_ref()
+                            .is_some_and(|(who, _)| who == o && self.device_exec_available())))
         }) else {
             let presence = services.presence.lock().unwrap().clone();
             // A standalone screen receiver only needs a presence socket, never SSH.
@@ -582,7 +601,8 @@ impl ServerService {
         runtime().spawn(async move {
             authorities.fetch().await;
         });
-        *services.owner.lock().unwrap() = Some(owner.clone());
+        // Presence alone must never reactivate historical folder grants.
+        *services.owner.lock().unwrap() = sharing.active.clone();
         let mut ssh = ServerSsh::with_modules(
             Arc::new(ServerIdentity {
                 account: owner.account_id.clone(),
@@ -603,6 +623,7 @@ impl ServerService {
         );
         if self.authority == super::access::AgentAuthority::PersonalOwner {
             ssh.enable_computer_cli(self.modules.execute.clone());
+            ssh.apps = apps;
             if let Some((who, id)) = sharing.device_exec
                 && who == owner
                 && self.device_exec_available()
@@ -1344,7 +1365,9 @@ impl ServerService {
         }
         // Do not expose retained folder grants when Files was not selected.
         if self.modules.files.is_none()
-            && (self.modules.execute.is_some() || self.modules.screen.is_some())
+            && (self.modules.execute.is_some()
+                || self.modules.screen.is_some()
+                || self.modules.apps.is_some())
             && !matches!(
                 method,
                 "configure"

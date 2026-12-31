@@ -1,6 +1,6 @@
 {
   "name": "puppyone",
-  "version": "0.8.0-rc.1",
+  "version": "0.8.0-rc.2",
   "description": "PuppyOne CLI for personal computers, file preview and PuppyOne Cloud",
   "type": "module",
   "bin": {

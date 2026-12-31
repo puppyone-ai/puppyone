@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.8.0-rc.2 (unreleased)
+
+- Select a computer with `-c`. Use `apps` for management and `run ID -- ARGS` for native commands.
+- Chat selections can only open Headless Apps. Project shell grants cannot authorize the Execute App.
+- Preserve the first argument separator, binary input/output and child status. Use `--json` before the separator for machine output.
+- Require an Apps v2 target for calls. The host still supports management from older v1 clients.
 
 - Maintain the npm package, Rust client and Agent Skill in the PuppyOne repository.
 - Use `puppyone account` for personal computers and `puppyone cloud auth` for Cloud.

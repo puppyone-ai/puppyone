@@ -3159,7 +3159,7 @@ fn local_launcher_distinguishes_server_inventory_from_legacy_and_missing_install
 }
 
 #[gpui::test]
-fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
+fn computer_picker_in_launcher_pins_apps_independently_of_human_folders(
     cx: &mut TestAppContext,
 ) {
     use crate::features::{cloud::account, flags, computers};
@@ -3202,7 +3202,7 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Studio PC","online":true,"state":"active",
             "folders":[{"id":"11111111-1111-4111-8111-111111111111","name":"Project","state":"active","revision":7,
             "capabilities":["folder.read","folder.write","folder.shell"]}]},
-            {"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","name":"Laptop","online":true,"state":"active",
+            {"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","name":"Laptop","online":true,"state":"active","client_disabled":["apps"],
             "folders":[{"id":"22222222-2222-4222-8222-222222222222","name":"Home","state":"active","is_home":true,
             "capabilities":["folder.read","folder.write","folder.shell"]}]}
         ]});
@@ -3217,7 +3217,7 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
     let panel = cx.debug_bounds("computer-picker").unwrap();
     assert!(panel.size.width <= gpui::px(300.) && panel.size.height <= gpui::px(208.));
     assert!(cx.debug_bounds("select-computer-0").is_none());
-    // A Home-only computer opens the file browser, never an empty command grant.
+    // A computer without Apps still supports human file attachments.
     cx.simulate_keystrokes("down enter");
     draw(cx);
     assert!(cx.debug_bounds("chat-computer").is_none());
@@ -3281,6 +3281,19 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
             h.install(h.servers().unwrap(), peers, cx);
         })
     });
+    // A human folder revision cannot alter the Apps selection. Revoking
+    // Apps itself must invalidate it even while the folder is still readable.
+    launcher.read_with(cx, |l, cx| {
+        let state = &l.pages[&LauncherSlot::Tab(tab)].computer;
+        assert_eq!(state.resolve(&text, &[], cx).unwrap()[0].alias, "Studio-PC");
+    });
+    cx.update(|_, cx| {
+        computers::global(cx).update(cx, |h, cx| {
+            let mut peers = h.devices().to_vec();
+            peers[0].client_disabled.push("apps".into());
+            h.install(h.servers().unwrap(), peers, cx);
+        })
+    });
     launcher.read_with(cx, |l, cx| {
         assert!(
             l.pages[&LauncherSlot::Tab(tab)]
@@ -3331,7 +3344,7 @@ fn computer_picker_in_launcher_attaches_one_file_from_home_without_shell(cx: &mu
     });
     draw(cx);
     cx.simulate_input("@");
-    for selector in ["computer-folders-0", "browse-computer-0", "computer-file-0"] {
+    for selector in ["computer-folders-0", "browse-computer-1", "computer-file-0"] {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
             cx.run_until_parked();

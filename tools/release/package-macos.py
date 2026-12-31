@@ -136,6 +136,8 @@ def main():
         'puppy-app-image.png': icon_source.read_bytes(),
     })
     bundle.stage_cli(binary, app / 'Contents/MacOS')
+    import system_packages
+    system_packages.stage_driver(app / 'Contents/MacOS', app / 'Contents/Resources', 'macos')
     import native_ui
     native_ui.stage(target, stamps, app / 'Contents/Resources', skip_build=args.skip_build)
     icon.build_for(args.channel, app)

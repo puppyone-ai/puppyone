@@ -1197,6 +1197,7 @@ pub(super) fn tunnel_address(url: &url::Url, env: &Environment) -> bool {
                 .and_then(|s| {
                     s.strip_suffix("/screen")
                         .or_else(|| s.strip_suffix("/tunnel"))
+                        .or_else(|| s.strip_suffix("/apps"))
                 })
         });
     let trusted = if env.self_hosted {

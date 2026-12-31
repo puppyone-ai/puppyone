@@ -63,7 +63,7 @@ tempfile = "3"
 # Routes owns the dial and TLS. Keep framing and handshake helpers only;
 # the raw connect_async dialer would bypass the shared proxy policy.
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "process", "io-util", "net"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "process", "io-std", "io-util", "net"] }
 tokio-util = "0.7"
 uuid = { version = "1", features = ["v4", "serde"] }
 # Cloud Computer Screen WebRTC H.264 transport (pure Rust ICE/STUN/TURN/DTLS/SRTP/SCTP).

@@ -1,6 +1,8 @@
 //! User-facing workflows and state shared by client applications.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod account;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod apps;
 pub mod chat;
 pub mod computers;
 #[cfg(not(target_arch = "wasm32"))]

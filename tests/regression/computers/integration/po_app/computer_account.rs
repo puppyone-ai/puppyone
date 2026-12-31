@@ -28,14 +28,14 @@ async fn login_lock_is_released_before_command_and_logout_revokes_all_generation
             .await
             .is_err()
     );
-    let _first_hosts = first.authorize(action).await.unwrap().unwrap();
+    let _first_hosts = first.authorize(&action).await.unwrap().unwrap();
     let mut second = client(dir.path()).await;
-    let _second_hosts = second.authorize(action).await.unwrap().unwrap();
+    let _second_hosts = second.authorize(&action).await.unwrap().unwrap();
     assert!(first.current() && second.current());
     let mut logout = client(dir.path()).await;
-    assert!(logout.authorize(Action::Logout).await.unwrap().is_none());
+    assert!(logout.authorize(&Action::Logout).await.unwrap().is_none());
     assert!(!first.current() && !second.current());
-    assert!(logout.authorize(action).await.is_err());
+    assert!(logout.authorize(&action).await.is_err());
     logout.generation.current().unwrap();
     assert!(!first.current());
     assert!(desktop.signed_in_binding().is_some());
@@ -50,7 +50,7 @@ async fn deployment_must_allow_personal_computers_before_cli_access() {
     let mut session = client(dir.path()).await;
     session.capabilities = |_| DeploymentCapabilities::LOCAL;
     let result = session
-        .authorize(Action::Execute {
+        .authorize(&Action::Execute {
             scope: Default::default(),
             computer: "Studio",
             script: "pwd",
