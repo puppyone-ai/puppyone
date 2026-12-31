@@ -10,6 +10,7 @@ struct ApprovalCard: View {
     var body: some View {
         let ask = chat.activityTurn?.ask
         let request = chat.approvalId
+        let actions = chat.approvalActions
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
                 AgentMark(kind: chat.agent, size: 20)
@@ -29,16 +30,25 @@ struct ApprovalCard: View {
             if let d = ask?.d, !d.isEmpty, d != ask?.cmd {
                 Text(d).font(PO.text).foregroundStyle(PO.muted).lineLimit(3).padding(.top, 10)
             }
-            HStack(spacing: 10) {
-                Button("Don’t Allow") { store.decide(chat.id, .deny, requestId: request) }
-                    .buttonStyle(QuietButtonStyle(height: 50, wide: true))
-                    .accessibilityIdentifier("approval-deny")
-                Button("Allow") { store.decide(chat.id, .once, requestId: request) }
-                    .buttonStyle(InkButtonStyle(height: 50))
-                    .accessibilityIdentifier("approval-allow")
+            if let actions, actions.once || actions.deny {
+                HStack(spacing: 10) {
+                    if actions.deny {
+                        Button("Don’t Allow") { store.decide(chat.id, .deny, requestId: request) }
+                            .buttonStyle(QuietButtonStyle(height: 50, wide: true))
+                            .accessibilityIdentifier("approval-deny")
+                    }
+                    if actions.once {
+                        Button("Allow") { store.decide(chat.id, .once, requestId: request) }
+                            .buttonStyle(InkButtonStyle(height: 50))
+                            .accessibilityIdentifier("approval-allow")
+                    }
+                }
+                .padding(.top, 16)
             }
-            .padding(.top, 16)
-            if chat.canAllowAlways {
+            if actions?.resolving == true {
+                Text("Waiting for confirmation…").font(PO.text).foregroundStyle(PO.muted).padding(.top, 10)
+            }
+            if actions?.always == true {
                 Button { store.decide(chat.id, .always, requestId: request) } label: {
                     Text("Always allow \(Self.kind(of: ask?.cmd ?? "")) here")
                         .font(PO.text).foregroundStyle(PO.muted)
@@ -49,9 +59,10 @@ struct ApprovalCard: View {
                 .accessibilityIdentifier("approval-always")
             }
         }
+        .disabled(actions?.resolving != false)
         .padding(.horizontal, 16)
         .padding(.top, 16)
-        .padding(.bottom, chat.canAllowAlways ? 6 : 16)
+        .padding(.bottom, actions?.always == true ? 6 : 16)
         .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(PO.surface))
         .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(PO.edge, lineWidth: 1))
         .shadow(color: .black.opacity(0.25), radius: 24, y: -6)

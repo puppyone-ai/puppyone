@@ -39,7 +39,7 @@ struct WorkspaceFileChips: View {
                 ForEach(draft.references, id: \.self) { path in
                     Button { draft.references.removeAll { $0 == path } } label: {
                         HStack(spacing: 7) {
-                            let kind = FileItem.kind(ext: (path as NSString).pathExtension.lowercased())
+                            let kind = fileDisplayKind(name: path)
                             FileTile(kind: draft.folderReferences.contains(path) ? "folder" : kind, size: 20)
                             Text(path).lineLimit(1).truncationMode(.middle).frame(maxWidth: 200)
                             Image(systemName: "xmark.circle.fill").foregroundStyle(PO.muted)

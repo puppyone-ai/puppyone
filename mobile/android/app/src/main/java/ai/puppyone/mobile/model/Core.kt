@@ -1,11 +1,7 @@
 package ai.puppyone.mobile.model
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.net.ConnectivityManager
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
@@ -60,36 +56,15 @@ class CoreEvents(private val apply: (Change) -> Unit) : MobileEvents {
     override fun changed(change: Change) { main.post { apply(change) } }
 }
 
-class ChatListener(private val chatId: String, private val refresh: (String) -> Unit) : ChatEvents {
+internal class ChatListener(private val refresh: () -> Unit) : ChatEvents {
     private val main = Handler(Looper.getMainLooper())
-    override fun changed() { main.post { refresh(chatId) } }
+    override fun changed() { main.post { refresh() } }
 }
 
-/** Receives Personal BYO CLI state changes, device codes, and browser sign-in URLs from core. */
-class AgentsListener(
-    private val ctx: Context,
-    private val refresh: (String) -> Unit,
-    private val openUrls: Boolean = true,
-    private val onCode: (String, String) -> Unit,
-) : AgentsEvents {
+/** Receives invalidations for the current cloud CLI subscription. */
+internal class AgentsListener(private val refresh: (String) -> Unit) : AgentsEvents {
     private val main = Handler(Looper.getMainLooper())
     override fun changed(computerId: String) { main.post { refresh(computerId) } }
-    override fun copyCode(computerId: String, code: String) {
-        main.post {
-            val cb = ctx.getSystemService(ClipboardManager::class.java)
-            cb?.setPrimaryClip(ClipData.newPlainText("PuppyOne sign-in code", code))
-            onCode(computerId, code)
-        }
-    }
-    override fun openUrl(url: String) {
-        if (!openUrls) return
-        main.post {
-            runCatching {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                ctx.startActivity(intent)
-            }
-        }
-    }
 }
 
 /**
@@ -127,7 +102,8 @@ class KeystoreStore(ctx: Context) : SecureStore {
 }
 
 fun Computer.Companion.of(v: ComputerInfo) = Computer(
-    id = v.id, name = v.name, shape = v.shape, color = v.color, kind = if (v.kind == ComputerKind.CLOUD) "cloud" else "local",
+    id = v.target.id, name = v.name, shape = v.shape, color = v.color, target = v.target,
+    kind = if (v.target.kind == ComputerKind.CLOUD) "cloud" else "device",
     status = when (v.compute) {
         ComputeStatus.RUNNING -> Status.RUNNING
         ComputeStatus.WAKING -> Status.WAKING
@@ -140,10 +116,16 @@ fun Computer.Companion.of(v: ComputerInfo) = Computer(
     organizationId = v.spaceId, space = v.spaceName, updated = v.updatedMs, computeIssue = v.computeIssue,
 )
 
-fun Chat.Companion.of(v: SessionInfo): Chat {
+fun Chat.Companion.of(
+    v: SessionInfo,
+    localId: String = java.util.UUID.randomUUID().toString(),
+    admission: String = v.computerId,
+    folder: String? = null,
+): Chat {
     val updated = parseTime(v.updatedAt)
     return Chat(
-        id = v.id, c = v.computerId, f = null, a = agentKey(v.agentId), model = null, t = v.title,
+        id = localId, c = v.computerId, f = folder, sessionId = v.id, admission = admission,
+        a = v.agentId, model = null, t = v.title, directoryOnly = true,
         tm = updated?.let(::compactTime) ?: "", st = when (v.activity) {
             SessionActivity.WORKING -> ChatState.WORKING
             SessionActivity.NEEDS_REVIEW -> ChatState.APPROVAL
@@ -151,15 +133,6 @@ fun Chat.Companion.of(v: SessionInfo): Chat {
         }, turns = emptyList(),
         updated = updated, owner = v.ownerName, shared = v.shared,
     )
-}
-
-/** The Agent a session runs (`cloud_pi` sessions run the built-in PuppyOne Agent). */
-fun agentKey(agentId: String): String = when (agentId) {
-    "cloud_pi", "puppyone-agent" -> "puppy"
-    "github-copilot" -> "copilot"
-    "claude-code" -> "claude"
-    "CODEX" -> "codex"
-    else -> agentId
 }
 
 fun parseTime(s: String): Long? = runCatching { OffsetDateTime.parse(s).toInstant().toEpochMilli() }.getOrNull()
@@ -179,6 +152,7 @@ fun compactTime(ms: Long): String {
 
 fun Turn.Companion.of(t: TurnInfo) = Turn(
     u = t.prompt,
+    queued = t.queued,
     worked = if (t.running) null else t.durationMs?.let { Math.round(it / 100) / 10.0 },
     live = if (t.running) "working" else null,
     steps = t.steps.map { Step.of(it) },

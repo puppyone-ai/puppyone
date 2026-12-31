@@ -3,13 +3,13 @@ import Testing
 @testable import PuppyOne
 
 private final class PickerResult: ServerAgentCatalog, @unchecked Sendable {
-    override func draftDefault() -> ServerAgentChoice? {
-        ServerAgentChoice(provider: "test-agent", model: nil, effort: nil, mode: nil)
+    override func reconcile(draft: ServerDraft, preference: StarterPreference) -> ServerDraft {
+        let choice = draft.choice ?? ServerAgentChoice(provider: "test-agent", model: nil, effort: nil, mode: nil)
+        return ServerDraft(choice: choice, needsSelection: false)
     }
     override func rows() -> [ServerAgent] {
         [ServerAgent(id: "test-agent", label: "Test", iconKey: nil, state: .ready, models: [], modes: ["plan"])]
     }
-    override func selection(previous: ServerAgentChoice?, allowDefault: Bool) -> ServerAgentChoice? { previous }
 }
 
 private final class PickerFeed: ServerAgentFeedProtocol {
@@ -25,7 +25,7 @@ private final class PickerFeed: ServerAgentFeedProtocol {
 @MainActor
 struct ComputerContinuityTests {
     private func computer() -> Computer {
-        Computer(id: "device:1", name: "Mac", shape: "macbook", color: "#000000", kind: "local", status: .online,
+        Computer(id: "device:1", name: "Mac", shape: "macbook", color: "#000000", kind: "device", status: .online,
                  folders: ["a", "b"], folderLabels: ["a": "Notes", "b": "Notes", "view": "Shared"], registration: "r1")
     }
 
@@ -219,8 +219,16 @@ struct ComputerContinuityTests {
         nav.openComputer(place.cid)
         let picker = store.workspace(place.cid).chats.draft.picker
         var opened: [PickerFeed] = []
-        func show(refresh: Bool = false, registration: String = "r1") {
-            picker.follow(at: place, registration: registration, refresh: refresh) {
+        func show(refresh: Bool = false, registration: String = "r1", admission: String = "first") {
+            var host = computer()
+            host.registration = registration
+            host.target = MachineTarget(id: host.id, kind: .device, admission: "device")
+            host.agentAdmissions["a"] = admission
+            guard let location = AgentLocation(host, folder: place.folder) else {
+                Issue.record("Expected an available folder")
+                return
+            }
+            picker.follow(at: location, refresh: refresh) {
                 let feed = PickerFeed()
                 opened.append(feed)
                 return feed
@@ -256,6 +264,16 @@ struct ComputerContinuityTests {
         #expect(opened.count == 4)
         #expect(picker.agents.ready.isEmpty && picker.choice == nil)
         opened[2].publish()
+        await Task.yield()
+        #expect(picker.agents.ready.isEmpty)
+        opened[3].publish()
+        let ready = ContinuousClock.now + .seconds(2)
+        while picker.loading && ContinuousClock.now < ready { await Task.yield() }
+        #expect(picker.choice?.provider == "test-agent")
+        show(registration: "r2", admission: "regranted")
+        #expect(opened.count == 5)
+        #expect(picker.agents.ready.isEmpty && picker.choice == nil)
+        opened[3].publish()
         await Task.yield()
         #expect(picker.agents.ready.isEmpty)
         nav.reset()

@@ -228,7 +228,7 @@ struct ChangedFiles: View {
                         if let d = step.diff, d.count == 3, let path = d[2] { onOpenDiff(d[0] ?? computerId, d[1], path) }
                     } label: {
                         HStack(spacing: 12) {
-                            FileTile(kind: FileItem.kind(ext: (name as NSString).pathExtension.lowercased()), size: 26)
+                            FileTile(kind: fileDisplayKind(name: name), size: 26)
                             Text(name).foregroundStyle(PO.ink).lineLimit(1)
                             Spacer(minLength: 8)
                             if let counts = DiffCounts(step.m) { counts }

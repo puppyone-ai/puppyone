@@ -79,13 +79,20 @@ struct DraftStore {
     }
 
     func prune(account: String, personal: Bool, keeping volumes: Set<String>) {
+        prune(account: account) { $0.hasPrefix(personal ? "device-" : "cloud-") && !volumes.contains($0) }
+    }
+
+    func remove(account: String, volumes: Set<String>) {
+        prune(account: account) { volumes.contains($0) }
+    }
+
+    private func prune(account: String, removing: (String) -> Bool) {
         let folder = root.appending(path: FileIdentity.digest(account))
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         for file in files where file.pathExtension == "draft" {
             let name = file.deletingPathExtension().lastPathComponent
-            guard name.hasPrefix(personal ? "device-" : "cloud-") else { continue }
             let volume = String(name.dropLast(65))
-            if !volumes.contains(volume) { try? FileManager.default.removeItem(at: file) }
+            if removing(volume) { try? FileManager.default.removeItem(at: file) }
         }
     }
 

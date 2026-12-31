@@ -79,6 +79,9 @@ targets:
     sources:
       - path: ../../tests/regression/workbench/unit/ios
         group: PuppyOneTests
+      - path: ../../tests/regression/chat/unit/fixtures/mobile-chat.json
+        group: PuppyOneTests
+        buildPhase: resources
     dependencies:
       - target: PuppyOne
     settings:

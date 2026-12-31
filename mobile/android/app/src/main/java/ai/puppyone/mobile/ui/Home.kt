@@ -99,14 +99,14 @@ fun App(store: Store) {
                 null -> Home(store)
                 is Route.ChatR -> ChatScreen(store, route.id)
                 is Route.ComputerR -> ComputerScreen(store, route.cid)
-                is Route.FolderR -> if (store.isSample) FolderScreen(store, route.cid, route.path) else CoreFolderScreen(store, route.cid, route.path)
-                is Route.FileR -> if (store.isSample) FileScreen(store, route.cid, route.path) else CoreFileScreen(store, route.cid, route.path)
-                is Route.CommitR -> if (store.isSample) CommitScreen(store, route.cid, route.id) else CoreVersionScreen(store, route.cid, route.id)
+                is Route.FolderR -> if (store.capabilities.localContent) FolderScreen(store, route.cid, route.path) else CoreFolderScreen(store, route.cid, route.path)
+                is Route.FileR -> if (store.capabilities.localContent) FileScreen(store, route.cid, route.path) else CoreFileScreen(store, route.cid, route.path)
+                is Route.CommitR -> if (store.capabilities.localContent) CommitScreen(store, route.cid, route.id) else CoreVersionScreen(store, route.cid, route.id)
                 is Route.DiffR -> DiffScreen(store, route.cid, route.commit, route.path)
                 is Route.TerminalR -> TerminalScreen(store, route.cid, route.folder)
                 is Route.NewChatR -> NewChatScreen(store, route)
                 Route.Computers -> ComputersScreen(store)
-                Route.NewComputer -> NewComputerScreen(store)
+                is Route.NewComputer -> NewComputerScreen(store, route)
                 Route.UseOwnComputer -> UseOwnComputerScreen(store)
                 Route.Settings -> SettingsScreen(store)
             }
@@ -147,7 +147,7 @@ fun Home(store: Store) {
                             OutlinedButton({ store.reload() }) { Text("Try again") }
                         }
                     }
-                    store.computers.isEmpty() && !store.isSample && load !is LoadState.Ready -> item {
+                    store.computers.isEmpty() && store.capabilities.remoteContent && load !is LoadState.Ready -> item {
                         Box(Modifier.fillMaxWidth().padding(top = 80.dp), contentAlignment = Alignment.Center) { Spinner(28.dp) }
                     }
                     store.computers.isEmpty() -> item { EmptyComputers(store) }
@@ -314,8 +314,8 @@ private fun EmptyComputers(store: Store) {
         Text("Where should your Agents work?", style = MaterialTheme.typography.titleLarge)
         Text("Pick one. You can add more later.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(16.dp))
-        if (store.capabilities.provisioning) Button({ store.push(Route.NewComputer) }, Modifier.fillMaxWidth()) { Text("A new cloud computer") }
-        if (store.isSample) OutlinedButton({ store.push(Route.UseOwnComputer) }, Modifier.fillMaxWidth()) { Text("Your own computer") }
+        if (store.capabilities.provisioning) Button({ store.push(Route.NewComputer()) }, Modifier.fillMaxWidth()) { Text("A new cloud computer") }
+        if (store.capabilities.ownComputerSetup) OutlinedButton({ store.push(Route.UseOwnComputer) }, Modifier.fillMaxWidth()) { Text("Your own computer") }
     }
 }
 

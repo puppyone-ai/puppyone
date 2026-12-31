@@ -11,9 +11,9 @@ final class FileTextKitTests: XCTestCase {
         let s = FileSession(key, drafts: DraftStore(root: root))
         let original = "# 周报\n\n- [ ] **任务** 🐕\n"
         try await s.load {
-            MobileFilePreview(content: .text(text: original, kind: "markdown", language: nil), editor: .markdown, readOnlyReason: nil)
+            MobileFilePreview(content: .text(text: original, kind: "markdown", language: nil), editor: .markdown, maxBytes: 4096, readOnlyReason: nil)
         }
-        await s.start { FileWriter(base: original) { _, text in .saved(text: text) } }
+        await s.start { FileWriter(base: original, maxBytes: 4096) { _, text in .saved(text: text) } }
         let coordinator = FileTextSurface.Coordinator(s)
         let view = FileTextView(frame: CGRect(x: 0, y: 0, width: 370, height: 600))
         view.delegate = coordinator
@@ -62,9 +62,9 @@ final class FileTextKitTests: XCTestCase {
         let s = FileSession(id, drafts: DraftStore(root: root))
         let initial = "001,hello"
         try await s.load {
-            MobileFilePreview(content: .text(text: initial, kind: "spreadsheet", language: nil), editor: .csv, readOnlyReason: nil)
+            MobileFilePreview(content: .text(text: initial, kind: "spreadsheet", language: nil), editor: .csv, maxBytes: 4096, readOnlyReason: nil)
         }
-        await s.start { FileWriter(base: initial) { _, text in .saved(text: text) } }
+        await s.start { FileWriter(base: initial, maxBytes: 4096) { _, text in .saved(text: text) } }
         let editor = CellEditor.Coordinator(s, IndexPath(item: 1, section: 0))
         let view = FileTextView()
         view.text = "hello"

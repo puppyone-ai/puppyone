@@ -1,4 +1,4 @@
-package ai.puppyone.mobile.ui
+package ai.puppyone.mobile.screen
 
 import android.graphics.Bitmap
 import android.media.Image

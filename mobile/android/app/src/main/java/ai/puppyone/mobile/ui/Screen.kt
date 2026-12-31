@@ -147,7 +147,7 @@ fun CameraScreen(store: Store) {
         ) {
             ComputerMark(c, 18.dp, store.isBusy(c.id), store.shapes)
             Spacer(Modifier.weight(1f))
-            if (store.isSample) RemoteScreen(c.id, off = !c.status.isUp, modifier = Modifier.width(40.dp).clip(RoundedCornerShape(6.dp)))
+            if (store.capabilities.previewScreen) RemoteScreen(c.id, off = !c.status.isUp, modifier = Modifier.width(40.dp).clip(RoundedCornerShape(6.dp)))
             // Live only while its Agent works (the computer is awake then); a glance never wakes it.
             else if (ch.st == ai.puppyone.mobile.model.ChatState.WORKING) LiveScreenView(store, c.id, Modifier.width(40.dp).clip(RoundedCornerShape(6.dp)), compact = true)
             else Sym(R.drawable.ms_desktop_windows, 18.dp, tint = Color.White.copy(alpha = 0.7f))
@@ -156,26 +156,27 @@ fun CameraScreen(store: Store) {
             Modifier.wrapContentSize(Alignment.TopCenter, unbounded = true).requiredSize(panelW, panelH).alpha(((k - 0.2f) * 2).coerceIn(0f, 1f))
                 .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
         ) {
-            val mine = c.id in store.tookOver
+            val input = store.screens.input(c.id)
+            val mine = input.enabled
             Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 ComputerMark(c, 16.dp, store.isBusy(c.id), store.shapes)
                 Text(c.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp))
                 Spacer(Modifier.weight(1f).width(40.dp))
                 Box(Modifier.size(7.dp).background(if (mine) Orange else Color(0xFF34C759), CircleShape))
                 Text(
-                    if (mine) "You’re in control" else if (store.isBusy(c.id)) "${ch.agent.label} is using it" else c.status.label,
+                    if (mine) "Input enabled" else if (store.isBusy(c.id)) "${ch.agent.label} is using it" else c.status.label,
                     color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp),
                 )
             }
             ScreenWithControl(store, c.id, Modifier.clip(RoundedCornerShape(14.dp)))
             Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FilledTonalButton(
-                    { if (mine) store.tookOver.remove(c.id) else store.tookOver.add(c.id) },
-                    Modifier.weight(1f).height(40.dp),
+                    input::toggle,
+                    Modifier.weight(1f).height(40.dp), enabled = input.available,
                     colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color.White.copy(alpha = 0.15f), contentColor = Color.White),
                 ) {
                     Sym(if (mine) R.drawable.ms_undo else R.drawable.ms_pan_tool, 18.dp, tint = Color.White)
-                    Text(if (mine) "Give back" else "Take over", modifier = Modifier.padding(start = 8.dp))
+                    Text(if (mine) "Disable input" else "Enable input", modifier = Modifier.padding(start = 8.dp))
                 }
                 FilledTonalIconButton({ full = true }, Modifier.size(40.dp),
                     colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Color.White.copy(alpha = 0.15f))) {
@@ -194,9 +195,9 @@ fun CameraScreen(store: Store) {
 @Composable
 fun ScreenWithControl(store: Store, cid: String, modifier: Modifier = Modifier) {
     val c = store.computer(cid)
-    val mine = cid in store.tookOver
+    val mine = store.screens.input(cid).enabled
     var pointer by remember { mutableStateOf<Offset?>(null) }
-    if (!store.isSample) {
+    if (store.capabilities.liveScreen) {
         Box(modifier) {
             LiveScreenView(store, cid, Modifier.fillMaxWidth(), interactive = mine)
             if (mine) Box(Modifier.matchParentSize().border(3.dp, Orange, RoundedCornerShape(14.dp)))
@@ -327,18 +328,19 @@ fun FullScreen(store: Store, cid: String, dismiss: () -> Unit) {
         onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
     Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val mine = cid in store.tookOver
+        val input = store.screens.input(cid)
+        val mine = input.enabled
         var typing by remember { mutableStateOf(false) }
         LaunchedEffect(mine) { if (!mine) typing = false }
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                val feed = store.screen(cid)
-                val aspect = if (feed.width > 0 && feed.height > 0) feed.width.toFloat() / feed.height else 1.6f
+                val feed = if (store.capabilities.liveScreen) store.screens.feed(cid) else null
+                val aspect = if (feed != null && feed.width > 0 && feed.height > 0) feed.width.toFloat() / feed.height else 1.6f
                 val wFit = minOf(maxWidth, maxHeight * aspect)
                 ScreenWithControl(store, cid, Modifier.width(wFit))
             }
-            if (mine && typing && !store.isSample) {
-                ScreenKeyboard(store.screen(cid), store.computer(cid)?.name ?: "", Modifier.align(Alignment.BottomCenter).padding(16.dp))
+            if (mine && typing && store.capabilities.liveScreen) {
+                ScreenKeyboard(store.screens.feed(cid), store.computer(cid)?.name ?: "", Modifier.align(Alignment.BottomCenter).padding(16.dp))
             }
             Row(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -346,11 +348,11 @@ fun FullScreen(store: Store, cid: String, dismiss: () -> Unit) {
                     Sym(R.drawable.ms_close_fullscreen, 20.dp, tint = Color.White)
                 }
                 Text(store.computer(cid)?.name ?: "", Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1)
-                if (store.computer(cid)?.personal == true) ScreenDisplayMenu(store, cid, full = true)
-                if (mine) FilledTonalIconButton({ typing = !typing }, colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Color.White.copy(alpha = 0.15f))) {
+                if (store.capabilities.liveScreen && store.computer(cid)?.personal == true) ScreenDisplayMenu(store, cid, full = true)
+                if (mine && store.capabilities.liveScreen) FilledTonalIconButton({ typing = !typing }, colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Color.White.copy(alpha = 0.15f))) {
                     Sym(R.drawable.ms_keyboard, 20.dp, tint = Color.White)
                 }
-                FilledTonalButton({ store.toggleInput(cid) }, enabled = store.isSample || store.screen(cid).canControl,
+                FilledTonalButton(input::toggle, enabled = input.available,
                     colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color.White.copy(alpha = 0.15f), contentColor = Color.White)) {
                     Text(if (mine) "Disable input" else "Enable input")
                 }

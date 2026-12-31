@@ -4,6 +4,14 @@ import XCTest
 
 @MainActor
 final class ArchitectureTests: XCTestCase {
+    func testFileTilesUseTheDirectoryRegistryForNamesAndPaths() {
+        var node = FileNode(n: "Report.Final.MD", d: "Today")
+        XCTAssertEqual(FileItem(sample: node).kind, "markdown")
+        XCTAssertEqual(FileItem(sample: node).kind, fileDisplayKind(name: "docs/Report.Final.MD"))
+        node.kids = []
+        XCTAssertEqual(FileItem(sample: node).kind, "folder-empty")
+    }
+
     // MARK: - Backend Services (B1)
 
     func testSampleBackendExposesLocalServicesOnly() {
@@ -24,7 +32,52 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertEqual(store.directory.folded, ["p44", "issues"])
     }
 
+    func testSampleRetryOnlyReplacesTheObservedRefusalOnce() throws {
+        let backend = SampleBackend(onlyRealServices: false)
+        let handle = try XCTUnwrap(backend.existingChatHandle("c1") as? SampleChatHandle)
+        var failed = Turn(u: "Review the attachment")
+        failed.attachments = ["workspace/README.md"]
+        failed.retryId = failed.id
+        failed.delivery = .unknown
+        handle.state = .done
+        handle.turns = [failed]
+        handle.error = "No Host"
+        try handle.retryRefused(requestId: failed.id)
+        XCTAssertEqual(handle.turns, [failed])
+        failed.delivery = .refused
+        handle.turns = [failed]
+        try handle.retryRefused(requestId: "stale")
+        XCTAssertEqual(handle.turns, [failed])
+
+        try handle.retryRefused(requestId: failed.id)
+        let replacement = try XCTUnwrap(handle.turns.last)
+        XCTAssertNotEqual(replacement.id, failed.id)
+        XCTAssertEqual(replacement.u, failed.u)
+        XCTAssertEqual(replacement.attachments, failed.attachments)
+        XCTAssertNil(replacement.retryId)
+        XCTAssertNil(handle.error)
+        try handle.retryRefused(requestId: failed.id)
+        XCTAssertEqual(handle.turns, [replacement])
+    }
+
     #if DEBUG
+    func testCloudAgentRowsAndActionsAreScopedToTheDisplayedAdmission() throws {
+        let store = AppStore.byoDemo(mode: "menu")
+        let machine = try XCTUnwrap(store.directory.computers.first)
+        let row = try XCTUnwrap(store.agentsInfo(for: machine.id))
+        XCTAssertEqual(row.target, machine.target)
+        XCTAssertEqual(row.selectedCli, "codex")
+        let stale = MachineTarget(id: machine.id, kind: .cloud, admission: "previous")
+        XCTAssertFalse(store.selectCloudAgent(stale, cliId: nil, model: nil, effort: nil))
+        var delayed = row
+        delayed.target = stale
+        delayed.selectedCli = nil
+        store.backendDidUpdateAgents(delayed)
+        XCTAssertEqual(store.agentsInfo(for: machine.id)?.selectedCli, "codex")
+        XCTAssertTrue(store.selectCloudAgent(row.target, cliId: nil, model: nil, effort: nil))
+        XCTAssertNil(store.agentsInfo(for: machine.id)?.selectedCli)
+    }
+
     func testCoreByoDemoBackendExposesRemoteServicesAndOmitsSampleServices() {
         let backend = CoreBackend.byoDemo(mode: "menu")
         XCTAssertNotNil(backend.files)
@@ -56,7 +109,7 @@ final class ArchitectureTests: XCTestCase {
             XCTAssertEqual(caps.terminal, backend.terminal != nil, name)
             XCTAssertEqual(caps.remoteFiles, backend.files != nil, name)
             XCTAssertEqual(caps.liveScreen, backend.screen != nil, name)
-            XCTAssertEqual(caps.personalAgents, backend.agents != nil, name)
+            XCTAssertEqual(caps.cloudAgents, backend.agents != nil, name)
             XCTAssertEqual(caps.localFiles, backend.localContent != nil, name)
             XCTAssertEqual(caps.attachments, backend.chats.acceptsAttachments, name)
         }
@@ -133,7 +186,8 @@ final class ArchitectureTests: XCTestCase {
             t: "",
             tm: "",
             st: .working,
-            turns: [Turn(u: "Still running", startedAt: nil)]
+            turns: [Turn(u: "Still running", startedAt: nil)],
+            sessionId: "s1"
         )
         let localChat = ChatModel(
             id: "new-1",
@@ -146,7 +200,7 @@ final class ArchitectureTests: XCTestCase {
             sessionId: "s2"
         )
         let rows = [
-            SessionInfo(id: "s1", computerId: "c1", title: "Fetched Title", agentId: "cloud_pi", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
+            SessionInfo(id: "s1", computerId: "c1", title: "Fetched Title", agentId: "puppy", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
             SessionInfo(id: "s2", computerId: "c1", title: "Server S2", agentId: "claude", ownerName: nil, updatedAt: "2026-12-10T01:05:00Z", shared: false),
             SessionInfo(id: "s3", computerId: "c1", title: "Other Chat", agentId: "codex", ownerName: nil, updatedAt: "2026-12-10T00:50:00Z", shared: false),
         ]
@@ -160,7 +214,10 @@ final class ArchitectureTests: XCTestCase {
             computerName: "Box"
         )
 
-        XCTAssertEqual(merged.map { $0.id }, ["new-1", "s1", "s3"])
+        XCTAssertEqual(merged.compactMap(\.sessionId), ["s2", "s1", "s3"])
+        XCTAssertTrue(merged[0] === localChat)
+        XCTAssertTrue(merged[1] === openChat)
+        XCTAssertNotEqual(merged[2].id, "s3")
         XCTAssertEqual(merged[1].turns.count, 1)
         XCTAssertEqual(merged[1].t, "Fetched Title")
         let afterDeletion = ChatModel.mergeSessions(
@@ -189,13 +246,14 @@ final class ArchitectureTests: XCTestCase {
                 openIds: [],
                 computerName: "Box"
             )
-            XCTAssertEqual(current.map(\.id), drafts.map(\.id) + ["s1"])
+            XCTAssertEqual(current.dropLast().map(\.id), drafts.map(\.id))
+            XCTAssertEqual(current.last?.sessionId, "s1")
         }
     }
 
     func testMergeSessionsReusesExistingChatModelIdentityAndPreservesExpandedSteps() {
         let rows1 = [
-            SessionInfo(id: "s1", computerId: "c1", title: "Initial Title", agentId: "cloud_pi", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
+            SessionInfo(id: "s1", computerId: "c1", title: "Initial Title", agentId: "puppy", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
             SessionInfo(id: "s2", computerId: "c1", title: "Second Chat", agentId: "claude", ownerName: "Alex", updatedAt: "2026-12-10T01:05:00Z", shared: true),
         ]
 
@@ -207,12 +265,12 @@ final class ArchitectureTests: XCTestCase {
             openIds: [],
             computerName: "Box"
         )
-        XCTAssertEqual(first.map(\.id), ["s2", "s1"])
+        XCTAssertEqual(first.compactMap(\.sessionId), ["s2", "s1"])
         first[1].toggleStep("0:0")
         first[1].toggleStep("0:2")
 
         let rows2 = [
-            SessionInfo(id: "s1", computerId: "c1", title: "Updated Title", agentId: "cloud_pi", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
+            SessionInfo(id: "s1", computerId: "c1", title: "Updated Title", agentId: "puppy", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
             SessionInfo(id: "s2", computerId: "c1", title: "Second Chat", agentId: "claude", ownerName: "Alex", updatedAt: "2026-12-10T01:05:00Z", shared: true),
         ]
         let byId = Dictionary(uniqueKeysWithValues: first.map { ($0.id, $0) })
@@ -236,10 +294,10 @@ final class ArchitectureTests: XCTestCase {
         let store = AppStore.sample()
         let rows = [
             SessionInfo(id: "sess-a", computerId: "todo", title: "Stable Chat", agentId: "claude", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
-            SessionInfo(id: "sess-b", computerId: "todo", title: "Older Chat", agentId: "cloud_pi", ownerName: nil, updatedAt: "2026-12-10T00:30:00Z", shared: false),
+            SessionInfo(id: "sess-b", computerId: "todo", title: "Older Chat", agentId: "puppy", ownerName: nil, updatedAt: "2026-12-10T00:30:00Z", shared: false),
         ]
         store.backendDidUpdateSessions(computerId: "todo", sessions: rows)
-        guard let chatA = store.directory.chat("sess-a") else {
+        guard let chatA = store.directory.chats(on: "todo").first(where: { $0.sessionId == "sess-a" }) else {
             return XCTFail("Expected sess-a")
         }
 
@@ -258,7 +316,7 @@ final class ArchitectureTests: XCTestCase {
 
         store.backendDidUpdateSessions(computerId: "todo", sessions: rows)
         XCTAssertFalse(invalidated.withLock { $0 })
-        XCTAssertTrue(store.directory.chat("sess-a") === chatA)
+        XCTAssertTrue(store.directory.chat(chatA.id) === chatA)
     }
 
     // MARK: - StressChatHandle & Signpost Stats (B3)

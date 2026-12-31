@@ -2,6 +2,39 @@ use super::*;
 use crate::cloud_access::projects::ProjectAppearance;
 use core::prelude::v1::test;
 
+#[test]
+fn creation_picker_prefers_unused_retro_shapes_and_non_neutral_colors_without_repeats() {
+    let shapes = ComputerShape::CLOUD_PICKER_ORDER;
+    let colors = COMPUTER_COLORS;
+    let first = CloudAppearancePool::new(&HashSet::new(), &HashSet::new(), None);
+    assert_eq!(first.shapes, shapes);
+    assert_eq!(first.colors, colors[1..]);
+    let previous = Some((shapes[0], colors[1]));
+    let remaining = CloudAppearancePool::new(
+        &shapes[1..].iter().copied().collect(),
+        &colors[2..].iter().copied().collect(),
+        previous,
+    );
+    assert_eq!(remaining.shapes, [shapes[0]]);
+    assert_eq!(remaining.colors, [colors[1]]);
+    let full = CloudAppearancePool::new(
+        &shapes.into_iter().collect(),
+        &colors.into_iter().collect(),
+        previous,
+    );
+    assert_eq!(full.shapes, shapes[1..]);
+    assert_eq!(full.colors.len(), colors.len() - 1);
+    assert!(!full.colors.contains(&colors[1]));
+    assert_eq!(full.colors[0], colors[0]);
+}
+
+#[test]
+fn creation_name_comparison_trims_and_folds_the_visible_catalog() {
+    let names = CloudNames::from_visible([" BONDI ", "bondi 2", "Bondi 4", "apple"]);
+    assert_eq!(names.suggest("Bondi"), "Bondi 3");
+    assert_eq!(names.suggest("Cube"), "Cube");
+}
+
 fn entry(id: &str, can_rename: bool, color: Option<u32>) -> CloudEntry {
     CloudEntry {
         id: id.into(),

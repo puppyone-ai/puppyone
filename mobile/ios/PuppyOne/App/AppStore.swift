@@ -22,33 +22,35 @@ final class AppStore: BackendSink {
     @ObservationIgnored let navigator: Navigator
     @ObservationIgnored let preferences: Preferences
     @ObservationIgnored let directory: ChatDirectory
+    @ObservationIgnored let deviceAccess: DeviceAccess?
 
     @ObservationIgnored private(set) var workspaces: [String: ComputerWorkspace] = [:]
+    @ObservationIgnored private var login: String?
     @ObservationIgnored var pushToken: String?
     @ObservationIgnored var pushRevision = 0
     @ObservationIgnored var pushReady = false
     @ObservationIgnored var signingOut = false
 
     var capabilities: Capabilities { Capabilities(backend) }
-    var account: AccountInfo?
+    private(set) var account: AccountInfo?
     var signInURL: URL?
     var loadState: LoadState
     var startError: String?
-    var signedIn: Bool
+    private(set) var signedIn: Bool
     var user: UserInfo
     var plan: PlanInfo?
     var shapes: [String: ShapeInfo]
     var shapeOrder: [String]
-    /// The Hall of Fame a new cloud computer comes from, in order.
-    var pickerOrder: [String]
     var quietColors: [String]
 
     @ObservationIgnored let fileRegistry = FileRegistry()
     var computerAgents: [String: ComputerAgentsInfo] = [:]
-    var copiedDeviceCode: String?
 
     init(backend: any Backend, preferences: Preferences? = nil) {
         self.backend = backend
+        self.deviceAccess = (backend as? any AccessDirectory).map { service in
+            DeviceAccess { try await service.accessDevices() }
+        }
         self.navigator = Navigator()
         self.preferences = preferences ?? Preferences()
         let initial = backend.initialState
@@ -60,13 +62,16 @@ final class AppStore: BackendSink {
         self.startError = initial.startError
         self.loadState = initial.loadState
         self.signedIn = initial.signedIn
+        // Only local previews start signed in without a broker binding.
+        self.login = initial.signedIn ? initial.account?.login ?? "preview" : nil
         self.account = initial.account
         self.user = initial.user
         self.plan = initial.plan
         self.shapes = initial.shapes
         self.shapeOrder = initial.shapeOrder
-        self.pickerOrder = initial.pickerOrder
         self.quietColors = initial.quietColors
+        // Record initial admissions without pruning drafts from an incomplete snapshot.
+        reconcileFileAccess(initial.computers, loadState: .loading)
         recomputePresence()
         navigator.didNavigate = { [weak self] in self?.navigationChanged() }
         backend.attach(sink: self)
@@ -92,7 +97,7 @@ final class AppStore: BackendSink {
     }
 
     var askForNotifications: Bool {
-        backend.account.shouldRequestNotifications(account: account, loadState: loadState)
+        signedIn && !signingOut && backend.account.shouldRequestNotifications(account: account, loadState: loadState)
     }
 
     var islandChat: ChatModel? {
@@ -128,7 +133,7 @@ final class AppStore: BackendSink {
     }
 
     func removeWorkspace(_ cid: String) {
-        workspaces.removeValue(forKey: cid)?.shutdown()
+        workspaces.removeValue(forKey: cid)?.stopReaders()
     }
 
     func chats(for id: String) -> WorkspaceChats? {
@@ -147,9 +152,12 @@ final class AppStore: BackendSink {
         text: String
     ) -> String {
         let id = backend.chats.makeNewChatId()
+        guard signedIn, !signingOut, let computer = directory.computer(cid),
+              let admission = computer.chatAdmission(in: folder) else { return id }
         let ch = ChatModel(
             id: id,
             c: cid,
+            admission: admission,
             f: folder,
             a: agent.rawValue,
             model: model,
@@ -158,7 +166,7 @@ final class AppStore: BackendSink {
             tm: "Now",
             st: .draft,
             turns: [],
-            computerName: directory.computer(cid)?.name
+            computerName: computer.name
         )
         ch.serverMode = mode
         directory.insertChatAtTop(ch)
@@ -170,8 +178,9 @@ final class AppStore: BackendSink {
     /// True means accepted locally, not delivered to the Host.
     @discardableResult
     func send(_ chatId: String, text: String, attachments: [String] = []) -> Bool {
-        guard signedIn, !signingOut, let ch = directory.chat(chatId), !ch.teammate,
-              let computer = directory.computer(ch.c), computer.canSend(in: ch.f) else { return false }
+        guard signedIn, !signingOut, let ch = directory.chat(chatId), !ch.readOnly,
+              let computer = directory.computer(ch.c), computer.chatAdmission(in: ch.f) == ch.admission,
+              computer.canSend(in: ch.f) else { return false }
         return workspace(ch.c).chats.send(ch, text: text, attachments: attachments)
     }
 
@@ -204,19 +213,42 @@ final class AppStore: BackendSink {
 
     // MARK: BackendSink
 
-    func backendDidUpdateAccount(_ a: AccountInfo, signedIn nextSignedIn: Bool) {
+    func backendDidUpdateAccount(_ a: AccountInfo) {
+        let next = accountTransition(previous: login, account: a)
         let wasIn = signedIn
+        login = next.login
         account = a
-        signedIn = nextSignedIn
+        if next.reset {
+            signedIn = false
+            clearAccount()
+        } else if wasIn && !next.signedIn && !signingOut {
+            pauseAccount()
+        }
+        signedIn = next.signedIn
+        guard signedIn, !signingOut else { return }
         if let email = a.email {
             let local = email.split(separator: "@").first.map(String.init) ?? email
             user = UserInfo(name: local.prefix(1).uppercased() + local.dropFirst(), email: email)
         }
-        if signedIn && !wasIn { Task { await registerPush() } }
-        guard !signedIn && wasIn && a.state != .restoring else { return }
+        if !wasIn || next.reset {
+            workspaces.values.forEach { $0.chats.resume() }
+            navigationChanged()
+            let expected = login
+            Task {
+                guard login == expected else { return }
+                await registerPush()
+            }
+        }
+    }
+
+    private func clearAccount() {
+        loadState = .idle
+        plan = nil
+        signInURL = nil
+        deviceAccess?.reset()
         fileRegistry.clear()
         resetPush()
-        workspaces.values.forEach { $0.shutdown() }
+        workspaces.values.forEach { $0.stopReaders() }
         workspaces.removeAll()
         navigator.reset()
         preferences.lastComputer = nil
@@ -224,7 +256,6 @@ final class AppStore: BackendSink {
         LiveActivities.sync(self)
         user = UserInfo(name: "", email: "")
         computerAgents = [:]
-        copiedDeviceCode = nil
     }
 
     func backendDidOpenSignInURL(_ url: URL?) {
@@ -241,15 +272,31 @@ final class AppStore: BackendSink {
         restorePlace()
     }
 
-    func backendDidUpdateSessions(computerId cid: String, sessions rows: [SessionInfo]) {
-        guard signedIn, directory.computer(cid) != nil else { return }
-        directory.mergeSessions(
-            computerId: cid,
-            rows: rows,
-            openIds: workspaces[cid]?.chats.openIDs ?? []
-        ) { [weak self] id in
-            self?.canDecide(id) ?? false
+    func backendDidUpdateSessions(computerId cid: String, sessions rows: [SessionInfo],
+                                  status: DirectoryStatus = .complete) {
+        guard let computer = directory.computer(cid), computer.isCloud else { return }
+        applyDirectory(on: computer, rows: rows, status: status)
+    }
+
+    func applyDirectory(on computer: Computer, rows: [SessionInfo], status: DirectoryStatus,
+                        folder: String? = nil, projects: [PersonalChatProject] = [], primaryCount: Int? = nil) {
+        let cid = computer.id
+        guard signedIn, !signingOut, let current = directory.computer(cid),
+              current.target == computer.target, let admission = computer.chatAdmission(in: folder),
+              current.chatAdmission(in: folder) == admission else { return }
+        let previous = directory.chats(on: cid).map(\.id)
+        directory.setChats(ChatModel.mergeSessions(
+            computerId: cid, rows: rows, existing: directory.allChats, byId: directory.chatsById,
+            openIds: workspaces[cid]?.chats.openIDs ?? [], computerName: current.name,
+            admission: admission, folder: folder, status: status,
+            projects: projects, primaryCount: primaryCount
+        ))
+        for id in previous where directory.chat(id) == nil {
+            workspaces[cid]?.chats.invalidate(id)
+            navigator.removeChatRoutes(id)
         }
+        directory.syncedAt = .now
+        recomputePresence()
     }
 
     func backendDidUpdateFilesState(computerId cid: String, state: FilesState) {
@@ -261,8 +308,8 @@ final class AppStore: BackendSink {
         chats(for: chatId)?.changed(chatId, immediate: immediate)
     }
 
-    func backendDidUpdateAgents(computerId cid: String, info: ComputerAgentsInfo, copiedCode: String?) {
-        if let copiedCode { copiedDeviceCode = copiedCode }
-        computerAgents[cid] = info
+    func backendDidUpdateAgents(_ info: ComputerAgentsInfo) {
+        guard signedIn, !signingOut, directory.computer(info.target.id)?.target == info.target else { return }
+        computerAgents[info.target.id] = info
     }
 }

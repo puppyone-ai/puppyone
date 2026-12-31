@@ -4,7 +4,6 @@ import ai.puppyone.mobile.R
 import ai.puppyone.mobile.model.Appearance
 import ai.puppyone.mobile.model.Route
 import ai.puppyone.mobile.model.Store
-import ai.puppyone.mobile.model.creationDestination
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -72,11 +71,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.saveable.rememberSaveable
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.CancellationException
-import uniffi.po_mobile.AccessDevice
+import ai.puppyone.mobile.model.AccessRow
 
 /** A rounded group of rows on the grouped background. */
 @Composable
@@ -109,13 +106,13 @@ fun SettingsScreen(store: Store) {
                 ListItem(colors = rowColors, leadingContent = { Avatar(store.userName, 40.dp) },
                     headlineContent = { Text(store.userName) }, supportingContent = { Text(store.userEmail) })
             }
-            if (store.hasPlan) {
+            store.plan?.let { plan ->
                 GroupTitle("Plan")
                 Group {
                     Column(Modifier.padding(16.dp)) {
-                        Row { Text(store.planName, Modifier.weight(1f)); Text("Resets ${store.planResets}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        LinearProgressIndicator({ store.planUsed.toFloat() }, Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp))
-                        Text("${(store.planUsed * 100).toInt()}% of this month’s credits used", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row { Text(plan.name, Modifier.weight(1f)); Text("Resets ${plan.resets}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        LinearProgressIndicator({ plan.used.toFloat() }, Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp))
+                        Text("${(plan.used * 100).toInt()}% of this month’s credits used", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -132,7 +129,7 @@ fun SettingsScreen(store: Store) {
             Group {
                 Toggle("An Agent finishes", store.notifyFinish) { store.notifyFinish = it; store.syncPush() }
                 Toggle("An Agent needs me", store.notifyNeedsMe) { store.notifyNeedsMe = it; store.syncPush() }
-                if (store.isSample) Toggle("A computer sleeps or wakes", store.notifySleepWake) { store.notifySleepWake = it }
+                if (store.capabilities.computerAdmin) Toggle("A computer sleeps or wakes", store.notifySleepWake) { store.notifySleepWake = it }
             }
             Spacer(Modifier.height(16.dp))
             Group {
@@ -148,7 +145,7 @@ fun SettingsScreen(store: Store) {
                     trailingContent = { Text("${store.computers.size}", style = MaterialTheme.typography.bodyMedium) },
                     modifier = Modifier.clickable { store.push(Route.Computers) })
             }
-            if (store.core != null) AccessDevices(store)
+            if (store.capabilities.deviceAccess) AccessDevices(store)
             Spacer(Modifier.height(16.dp))
             Group {
                 ListItem(colors = rowColors, leadingContent = { Sym(R.drawable.ms_logout, tint = MaterialTheme.colorScheme.error) },
@@ -161,55 +158,34 @@ fun SettingsScreen(store: Store) {
 
 @Composable
 private fun AccessDevices(store: Store) {
-    val core = store.core ?: return
-    var visible by remember { mutableStateOf(false) }
-    var devices by remember { mutableStateOf<List<AccessDevice>>(emptyList()) }
-    var selected by remember { mutableStateOf<AccessDevice?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    fun load(remove: AccessDevice? = null) {
-        if (busy) return
-        busy = true
-        failed = false
-        scope.launch {
-            try {
-                remove?.revoke()
-                devices = core.accessDevices()
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                devices = emptyList()
-                failed = true
-            } finally {
-                busy = false
-            }
-        }
-    }
+    val access = store.deviceAccess
+    var selected by remember { mutableStateOf<AccessRow?>(null) }
+    DisposableEffect(access) { onDispose { access.hide() } }
     GroupTitle("Device Access")
     Group {
         ListItem(colors = rowColors, headlineContent = { Text("Devices with computer access") },
-            trailingContent = { TextButton({ visible = true; load() }, enabled = !busy) {
-                Text(if (visible) "Refresh" else "Show")
+            trailingContent = { TextButton(access::show, enabled = !access.busy) {
+                Text(if (access.visible) "Refresh" else "Show")
             } })
-        if (visible) when {
-            busy -> Text("Checking access…", Modifier.padding(16.dp))
-            failed -> Text("Couldn’t verify device access. Check your sign-in and refresh.", Modifier.padding(16.dp))
-            devices.isEmpty() -> Text("No devices have requested computer access yet.", Modifier.padding(16.dp))
-            else -> devices.forEach { device ->
-                ListItem(colors = rowColors, headlineContent = { Text(device.displayName()) },
-                    supportingContent = { Text("${device.platform()} · ${device.registration().takeLast(6)}") },
+        val problem = access.problem
+        if (access.visible) when {
+            access.busy -> Text("Checking access…", Modifier.padding(16.dp))
+            problem != null -> Text(problem.text(), Modifier.padding(16.dp))
+            access.rows.isEmpty() -> Text("No devices have requested computer access yet.", Modifier.padding(16.dp))
+            else -> access.rows.forEach { device ->
+                ListItem(colors = rowColors, headlineContent = { Text(device.name) },
+                    supportingContent = { Text("${device.platform} · ${device.suffix}") },
                     trailingContent = {
-                        if (device.isCurrent()) Text("This device")
+                        if (device.current) Text("This device")
                         else TextButton({ selected = device }) { Text("Revoke", color = MaterialTheme.colorScheme.error) }
                     })
             }
         }
     }
     selected?.let { device ->
-        ConfirmDialog("Revoke computer access?", "${device.displayName()} (${device.registration().takeLast(6)}) will lose access. No computers or files are deleted.", "Revoke", { selected = null }) {
+        ConfirmDialog("Revoke computer access?", "${device.name} (${device.suffix}) will lose access. No computers or files are deleted.", "Revoke", { selected = null }) {
             selected = null
-            load(device)
+            access.confirm(device)
         }
     }
 }
@@ -235,8 +211,8 @@ fun ComputersScreen(store: Store) {
             item { GroupHeader("Add") }
             item {
                 if (store.capabilities.provisioning) ListItem(leadingContent = { Sym(R.drawable.ms_cloud) }, headlineContent = { Text("New cloud computer") },
-                    supportingContent = { Text("Keeps working when your phone is locked") }, modifier = Modifier.clickable { store.push(Route.NewComputer) })
-                if (store.isSample) ListItem(leadingContent = { Sym(R.drawable.ms_laptop_mac) }, headlineContent = { Text("Your own computer") },
+                    supportingContent = { Text("Keeps working when your phone is locked") }, modifier = Modifier.clickable { store.push(Route.NewComputer()) })
+                if (store.capabilities.ownComputerSetup) ListItem(leadingContent = { Sym(R.drawable.ms_laptop_mac) }, headlineContent = { Text("Your own computer") },
                     supportingContent = { Text("Open PuppyOne on your Mac or PC") }, modifier = Modifier.clickable { store.push(Route.UseOwnComputer) })
             }
         }
@@ -248,48 +224,39 @@ private val REGIONS = listOf("Singapore", "Tokyo", "Frankfurt", "US West", "US E
 
 /** A new cloud computer: how it looks, what it's called, how big, where. */
 @Composable
-fun NewComputerScreen(store: Store) {
-    val usedS = store.computers.map { it.shape }.toSet()
-    val usedC = store.computers.map { it.color }.toSet()
-    var shape by remember { mutableStateOf(store.shapeOrder.firstOrNull { it !in usedS } ?: store.shapeOrder.first()) }
-    var color by remember { mutableStateOf(store.quietColors.firstOrNull { it !in usedC } ?: store.quietColors.first()) }
-    var name by remember { mutableStateOf("") }
-    var size by remember { mutableStateOf(SIZES[0]) }
-    var region by remember { mutableStateOf(REGIONS[0]) }
-    val scope = rememberCoroutineScope()
-    val destinations = store.spaces.filter { it.canCreateProjects }
-    var selectedOrg by rememberSaveable { mutableStateOf<String?>(null) }
-    val destination = destinations.creationDestination(selectedOrg)
+fun NewComputerScreen(store: Store, route: Route.NewComputer) {
+    val suggested = route.form.suggestions(store.catalog, store.computers)
+    var shape by rememberSaveable { mutableStateOf(suggested.shapes.first()) }
+    var color by rememberSaveable { mutableStateOf(suggested.color) }
+    val suggestedName = suggested.names[shape] ?: "Cloud computer"
+    var name by rememberSaveable { mutableStateOf("") }
+    var size by rememberSaveable { mutableStateOf(SIZES[0]) }
+    var region by rememberSaveable { mutableStateOf(REGIONS[0]) }
+    val form = route.form
+    val options = remember(store.spaces.toList(), form.selected) { store.destinations(form.selected) }
+    val destinations = options.choices
+    val destination = options.selected
+    val needsDestination = store.capabilities.requiresOrganization
+    val available = !needsDestination || destination != null
+    val organizationComputers = store.computers.filter { it.isCloud && it.organizationId == form.selected }.map { it.id }.toSet()
+    LaunchedEffect(available, organizationComputers) {
+        form.directoryChanged(available, organizationComputers)
+    }
     var choosingOrg by remember { mutableStateOf(false) }
-    val operation = rememberSaveable(name, shape, color, destination?.id) { java.util.UUID.randomUUID().toString() }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val busy = form.busy
     Scaffold(topBar = {
         BackBar(store, { Text("New cloud computer") }) {
             Button({
-                if (busy) return@Button
-                busy = true
-                error = null
-                val label = name.ifBlank { store.shapes[shape]?.nick ?: "Cloud computer" }
-                val intentShape = shape
-                val intentColor = color
-                selectedOrg = destination?.id
-                scope.launch {
-                    try {
-                        val id = store.provision(label, intentShape, intentColor, size, region, operation, destination?.id)
-                        if (store.signedIn && store.computer(id) != null) {
-                            store.stack.removeAll { it == Route.NewComputer || it == Route.Computers }
-                            store.push(Route.ComputerR(id))
-                        }
-                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (e: Exception) { error = e.message ?: "Could not create computer. Try again." }
-                    finally { busy = false }
-                }
-            }, Modifier.padding(end = 8.dp), enabled = !busy && store.capabilities.provisioning && (store.isSample || destination != null)) { Text(if (busy) "Creating…" else "Create") }
+                val label = name.ifBlank { suggestedName }
+                store.provision(route, label, shape, color, size, region)
+            }, Modifier.padding(end = 8.dp),
+                enabled = !busy && !form.full && store.capabilities.provisioning && available) {
+                Text(if (busy) "Creating…" else "Create")
+            }
         }
     }) { pad ->
         Column(Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().imePadding()) {
-            if (!store.isSample) {
+            if (needsDestination) {
                 Box {
                     OutlinedButton(onClick = { choosingOrg = true }, enabled = !busy && destinations.isNotEmpty()) {
                         Text(destination?.name ?: "Select an organization")
@@ -297,34 +264,31 @@ fun NewComputerScreen(store: Store) {
                     DropdownMenu(expanded = choosingOrg, onDismissRequest = { choosingOrg = false }) {
                         destinations.forEach { org ->
                             DropdownMenuItem(text = { Text(org.name) }, onClick = {
-                                selectedOrg = org.id
+                                form.select(org.id)
                                 choosingOrg = false
-                                error = null
                             })
                         }
                     }
                 }
             }
-            LookPicker(store, shape, color, { shape = it }, { color = it })
-            OutlinedTextField(name, { name = it }, label = { Text("Name") }, placeholder = { Text(store.shapes[shape]?.nick ?: "") }, singleLine = true,
+            LookPicker(store, shape, color, { shape = it }, { color = it }, enabled = !busy, choices = store.catalog.pickerOrder)
+            OutlinedTextField(name, { name = it }, enabled = !busy, label = { Text("Name") }, placeholder = { Text(suggestedName) }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(top = 24.dp))
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            form.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (store.capabilities.sizeAndRegion) {
-                Pick("Size", size, SIZES) { size = it }
-                Pick("Region", region, REGIONS) { region = it }
+                Pick("Size", size, SIZES, !busy) { size = it }
+                Pick("Region", region, REGIONS, !busy) { region = it }
             }
-            Text("Uses your plan’s credits while it’s awake; asleep it costs nothing.", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 16.dp))
         }
     }
 }
 
 @Composable
-private fun Pick(label: String, value: String, options: List<String>, set: (String) -> Unit) {
+private fun Pick(label: String, value: String, options: List<String>, enabled: Boolean, set: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box(Modifier.padding(top = 12.dp)) {
         ListItem(headlineContent = { Text(label) }, supportingContent = { Text(value) }, trailingContent = { Sym(R.drawable.ms_arrow_drop_down) },
-            colors = rowColors, modifier = Modifier.clickable { open = true })
+            colors = rowColors, modifier = Modifier.clickable(enabled = enabled) { open = true })
         DropdownMenu(open, { open = false }) { options.forEach { o -> DropdownMenuItem({ Text(o) }, { set(o); open = false }) } }
     }
 }

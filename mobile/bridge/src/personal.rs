@@ -1,8 +1,13 @@
 //! A catalog read never opens a tunnel. Only an explicit folder action uses the
 //! owner's Server, with the same device/folder binding and grants as desktop.
+mod history;
+pub use history::{
+    PersonalHistoryChange, PersonalHistoryUpdate, ServerHistoryFeed, follow_personal_history,
+};
+
 use std::sync::{Arc, Weak};
 
-use po_client::application::computers::directory::DirectoryFailure;
+use po_client::application::computers::directory::{DirectoryFailure, FolderAdmission};
 use po_client::server_access::agent::AgentClient;
 use po_client::server_access::agent::remote::LazyRemoteAgentSessionPort;
 use po_client::cloud_access::account::model::Binding;
@@ -10,13 +15,13 @@ use po_client::application::workspace::Workspace;
 use po_client::server_access::{files as device, protocol::Capability, connections::ServerConnections};
 
 use crate::{
-    ChatEvents, FileContent, FileEntry, LiveChat, MobileError, SessionInfo, Shared, blocking, chat,
+    ChatEvents, FileContent, FileEntry, LiveChat, MachineTarget, MobileError, SessionInfo, Shared, blocking, chat,
     files, places,
 };
 
 #[derive(uniffi::Record)]
 pub struct PersonalComputerInfo {
-    pub id: String,
+    pub target: MachineTarget,
     pub registration: String,
     pub entry_folder: Option<String>,
     pub name: String,
@@ -47,7 +52,9 @@ pub struct PersonalHistoryPage {
 pub struct SharedFolderInfo {
     pub id: String,
     pub label: String,
-    pub agent: bool,
+    pub read_admission: String,
+    pub write_admission: Option<String>,
+    pub agent_admission: Option<String>,
     pub handle: Arc<SharedFolder>,
 }
 
@@ -59,12 +66,11 @@ pub struct SharedFolder {
     device: String,
     registration: String,
     folder: String,
+    admission: FolderAdmission,
     revision: i64,
     pub(crate) is_home: bool,
     name: String,
     computer_name: String,
-    agent: bool,
-    writable: bool,
 }
 
 fn unavailable() -> MobileError {
@@ -202,7 +208,7 @@ fn project(
     state
         .peers
         .peers()
-        .map(|view| computer(shared, account, servers, view))
+        .filter_map(|view| computer(shared, account, servers, &state.peers, view))
         .collect()
 }
 
@@ -210,16 +216,22 @@ fn computer(
     shared: &Arc<Shared>,
     account: &Binding,
     servers: &Arc<ServerConnections>,
+    peers: &po_client::application::computers::directory::ComputerDirectory,
     view: po_client::application::computers::PeerView<'_>,
-) -> PersonalComputerInfo {
+) -> Option<PersonalComputerInfo> {
     let device = view.device;
+    let target = MachineTarget::personal(&device.id, peers.admission(&device.id)?);
     let online = view.reachable();
     let mut folders = Vec::new();
     for f in view.paths {
+        let Some(admission) = peers.folder_admission(&device.id, &f.id) else { continue };
+        let Some(read) = admission.key(Capability::Read) else { continue };
         folders.push(SharedFolderInfo {
             id: f.id.clone(),
             label: device.path_label(f),
-            agent: f.agent(),
+            read_admission: read.to_owned(),
+            write_admission: admission.key(Capability::Write).map(str::to_owned),
+            agent_admission: admission.key(Capability::Agent).map(str::to_owned),
             handle: Arc::new(SharedFolder {
                 owner: Arc::downgrade(shared),
                 account: account.clone(),
@@ -227,17 +239,16 @@ fn computer(
                 device: device.id.clone(),
                 registration: device.registration().to_owned(),
                 folder: f.id.clone(),
+                admission: admission.clone(),
                 revision: f.revision,
                 is_home: f.is_home,
                 name: f.name.clone(),
                 computer_name: device.name.clone(),
-                agent: f.agent(),
-                writable: f.writable(),
             }),
         });
     }
-    PersonalComputerInfo {
-        id: format!("device:{}", device.id),
+    Some(PersonalComputerInfo {
+        target,
         registration: device.registration().to_owned(),
         entry_folder: device
             .entry_project(None)
@@ -249,7 +260,7 @@ fn computer(
         platform: device.platform.clone(),
         last_seen_at: device.last_seen_at.clone(),
         folders,
-    }
+    })
 }
 
 impl SharedFolder {
@@ -259,22 +270,24 @@ impl SharedFolder {
             .upgrade()
             .filter(|s| s.directories().personal() && s.broker.signed_in_binding().as_ref() == Some(&self.account))
             .ok_or_else(unavailable)?;
-        shared
-            .places()
-            .peers
-            .peer(&self.device)
-            .filter(|v| v.device.registration() == self.registration)
-            .and_then(|v| v.path(&self.folder, need))
-            .filter(|f| f.revision == self.revision && f.is_home == self.is_home)
-            .ok_or_else(unavailable)?;
+        {
+            let state = shared.places();
+            if !state.peers.folder_admission(&self.device, &self.folder)
+                .is_some_and(|now| now.retains(&self.admission, need))
+            {
+                return Err(unavailable());
+            }
+            state.peers.peer(&self.device)
+                .filter(|v| v.device.registration() == self.registration)
+                .and_then(|v| v.path(&self.folder, need))
+                .filter(|f| f.revision == self.revision && f.is_home == self.is_home)
+                .ok_or_else(unavailable)?;
+        }
         Ok(shared)
     }
 
     fn check_agent(&self) -> Result<(), MobileError> {
         self.current(Capability::Agent)?;
-        if !self.agent {
-            return Err(unavailable());
-        }
         self.servers
             .bind_folder(&self.device, &self.folder)
             .map_err(|_| unavailable())
@@ -296,10 +309,6 @@ impl SharedFolder {
             self.folder.clone(),
             self.computer_name.clone(),
         ))
-    }
-
-    pub(crate) fn write_granted(&self) -> bool {
-        self.writable
     }
 
     fn workspace(&self) -> Result<Arc<Workspace>, MobileError> {
@@ -344,10 +353,10 @@ impl SharedFolder {
             port.restore_saved_session(id.clone(), Some(choice.provider.clone()))
                 .map_err(|e| MobileError::Failed { reason: e.message })?;
             if choice.model.is_some() {
-                port = port.with_saved_model(choice.into());
+                port = port.with_saved_model(choice);
             }
         } else {
-            port = port.with_selection(choice.into());
+            port = port.with_selection(choice);
         }
         chat::open_personal(
             self.account.user.clone(),
@@ -356,28 +365,6 @@ impl SharedFolder {
             session_id,
             events,
         )
-    }
-
-    pub async fn sessions(self: Arc<Self>) -> Result<PersonalHistoryPage, MobileError> {
-        blocking(move || {
-            let client = self.agent_client()?;
-            let grant = po_client::application::chat::directory::DirectoryGrant::for_share(
-                self.is_home, self.name.clone(),
-            );
-            let result = grant.subscribe(&client, Vec::new());
-            self.current(Capability::Agent)?;
-            let (snapshot, _) = result.map_err(|e| {
-                use po_contracts::agent::contract::session_port::SessionPortErrorCode::*;
-                match e.code {
-                    Unauthorized | PermissionDenied => {
-                        MobileError::DirectoryDenied { reason: e.message }
-                    }
-                    _ => MobileError::Failed { reason: e.message },
-                }
-            })?;
-            Ok(project_page(&format!("device:{}", self.device), snapshot))
-        })
-        .await
     }
 
     pub async fn list_files(self: Arc<Self>, path: String) -> Result<Vec<FileEntry>, MobileError> {

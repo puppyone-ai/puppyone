@@ -27,8 +27,13 @@ extension AppStore {
             guard route == .file(cid, path) else { return }
         }
         guard signedIn, !signingOut, filesReady(cid),
-              let current = directory.computer(cid), current.registration == source.registration,
-              let file = current.chatFile(path, folder: folder) else { return }
+              let current = directory.computer(cid), current.target == source.target,
+              current.registration == source.registration, let file = current.chatFile(path, folder: folder)
+        else { return }
+        if let folder = file.folder, current.isPersonalComputer {
+            guard source.agentAdmissions[folder] == current.agentAdmissions[folder],
+                  source.readAdmissions[folder] == current.readAdmissions[folder] else { return }
+        }
         let draft = workspace(cid).chats.draft
         draft.selectFolder(file.folder, on: current)
         if let relativePath = file.relativePath {

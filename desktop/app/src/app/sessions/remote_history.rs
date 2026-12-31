@@ -4,9 +4,9 @@ use super::*;
 use crate::agent::contract::session_port::{SessionPortError, SessionPortErrorCode};
 use crate::app::cloud_authority::account_key;
 use crate::features::session_ports::AgentClient;
+use po_client::application::chat::directory::DirectoryRefresh;
 use po_client::server_access::connections::ServerConnections;
 use std::sync::Arc;
-use std::time::Duration;
 
 pub(super) struct RemoteHistory {
     target: Arc<Target>,
@@ -214,7 +214,7 @@ impl Sessions {
         });
         let target = reader.clone();
         let task = cx.spawn(async move |this, cx| {
-            let mut delay = 1;
+            let mut refresh = DirectoryRefresh::default();
             loop {
                 let Ok(Some(edits)) = this.update(cx, |s, cx| {
                     if !target.current(s, cx) {
@@ -299,12 +299,11 @@ impl Sessions {
                 match keep {
                     None => break,
                     Some(Ok((mut changes, single))) => {
-                        delay = 1;
                         // Exact grants never subscribe to another workspace's clock.
                         // Recheck only the selected folder; disconnects wake both modes.
-                        if single {
+                        if let Some(interval) = refresh.loaded(single) {
                             let _ = futures_util::future::select(
-                                Box::pin(cx.background_executor().timer(Duration::from_secs(30))),
+                                Box::pin(cx.background_executor().timer(interval)),
                                 Box::pin(changes.changed()),
                             )
                             .await;
@@ -318,11 +317,10 @@ impl Sessions {
                     }
                     Some(Err(())) => {
                         let _ = futures_util::future::select(
-                            Box::pin(cx.background_executor().timer(Duration::from_secs(delay))),
+                            Box::pin(cx.background_executor().timer(refresh.retry())),
                             Box::pin(rx.recv()),
                         )
                         .await;
-                        delay = (delay * 2).min(30);
                     }
                 }
             }

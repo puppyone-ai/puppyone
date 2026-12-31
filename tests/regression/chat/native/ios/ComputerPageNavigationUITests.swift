@@ -12,10 +12,11 @@ final class ComputerPageNavigationUITests: XCTestCase {
         launch()
     }
 
-    private func launch(failingCreateWith reason: String? = nil) {
+    private func launch(failingCreateWith reason: String? = nil, projectLimit: Bool = false) {
         app.terminate()
         app.launchArguments = ["-PuppyOneSampleData"]
         app.launchEnvironment["PuppyOneCreateFails"] = reason ?? ""
+        app.launchEnvironment["PuppyOneCreateProblem"] = projectLimit ? "project-limit" : ""
         app.launchEnvironment["PUPPYONE_HOLD_SAMPLE_WORK"] = "1"
         if name.contains("testPullRefresh") { app.launchEnvironment["PUPPYONE_SAMPLE_FILE_UPDATES"] = "1" }
         if name.contains("testCachedFolder") {
@@ -561,7 +562,8 @@ final class ComputerPageNavigationUITests: XCTestCase {
     /// When the cloud says no, the page says why under the button; Try Again tries the same computer.
     /// With no room left on the plan, the button rests.
     func testANewComputerTheCloudWontMakeSaysWhy() {
-        let unreachable = "Can't reach PuppyOne Cloud. Check your connection and try again."
+        // The former English trigger must not turn a generic failure into a limit.
+        let unreachable = "Your plan has no room for another cloud computer."
         launch(failingCreateWith: unreachable)
         var get = openNewComputerPage()
         get.tap()
@@ -569,8 +571,8 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Try Again"].waitForExistence(timeout: 3), "No Try Again")
         attach("new computer, failed")
 
-        let noRoom = "Your plan has no room for another cloud computer."
-        launch(failingCreateWith: noRoom)
+        let noRoom = "已达到云电脑数量上限。"
+        launch(failingCreateWith: noRoom, projectLimit: true)
         get = openNewComputerPage()
         get.tap()
         XCTAssertTrue(app.staticTexts[noRoom].waitForExistence(timeout: 5), "The reason did not show")

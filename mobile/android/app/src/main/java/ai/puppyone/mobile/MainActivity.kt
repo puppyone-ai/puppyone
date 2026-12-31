@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         store.sync()
-        if (store.core != null) MobilePush.register(store)
+        if (store.capabilities.push) MobilePush.register(store)
     }
 
     override fun onStart() {
@@ -88,9 +88,9 @@ class MainActivity : ComponentActivity() {
         store.foreground = true
         store.sync()
         store.reload()
-        if (store.core != null) MobilePush.register(store)
+        if (store.capabilities.push) MobilePush.register(store)
     }
-    override fun onStop() { super.onStop(); store.stopInput(); store.foreground = false }
+    override fun onStop() { super.onStop(); store.screens.releaseInput(); store.foreground = false }
 
     private fun openFrom(intent: Intent?) {
         if (isDebuggable && intent?.getBooleanExtra("new_chat", false) == true) {

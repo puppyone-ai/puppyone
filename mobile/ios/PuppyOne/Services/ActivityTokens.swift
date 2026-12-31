@@ -76,7 +76,7 @@ final class ActivityTokens {
     static func watch(_ live: Live, store: AppStore) {
         guard store.pushReady, observers[live.id] == nil, let service = store.backend as? any PushRegistration,
               let chat = store.directory.chat(live.attributes.chatId), chat.st == .working || chat.st == .approval,
-              let session = chat.sessionId ?? (chat.id.hasPrefix("new-") ? nil : chat.id) else { return }
+              let session = chat.sessionId else { return }
         observers[live.id] = ActivityTokens(live, service: service, computer: chat.c, session: session)
     }
 }

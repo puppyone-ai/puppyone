@@ -17,8 +17,8 @@ struct Capabilities: Equatable {
     var remoteFiles: Bool
     /// Live cloud screens (`ScreenService`).
     var liveScreen: Bool
-    /// The user's own CLIs and their device-code sign-in (`PersonalAgents`).
-    var personalAgents: Bool
+    /// The user's own CLIs on cloud computers (`CloudAgentService`).
+    var cloudAgents: Bool
     /// Offline files, commits and diffs (`LocalContent`).
     var localFiles: Bool
 
@@ -31,7 +31,7 @@ struct Capabilities: Equatable {
         attachments = backend.chats.acceptsAttachments
         remoteFiles = backend.files != nil
         liveScreen = backend.screen != nil
-        personalAgents = backend.agents != nil
+        cloudAgents = backend.agents != nil
         localFiles = backend.localContent != nil
     }
 }
@@ -49,7 +49,6 @@ struct BackendInitialState {
     var foldedComputers: Set<String>
     var shapes: [String: ShapeInfo]
     var shapeOrder: [String]
-    var pickerOrder: [String]
     var quietColors: [String]
 }
 
@@ -61,12 +60,13 @@ struct ChatSnapshot: Sendable {
     var title: String?
     var timeLabel: String?
     var approvalId: String?
-    var canAllowAlways: Bool
-    var teammate: Bool
+    var readOnly: Bool
     var error: String?
     /// The saved conversation is still being read.
     var loading = false
     var reaching: Reaching? = nil
+    var needsAnswer = false
+    var activityRowId: String?
 }
 
 /// Tracks monotonic refresh generations per chat so out-of-order async snapshots never overwrite newer state.
@@ -116,16 +116,22 @@ protocol ChatHandle: AnyObject {
     func leave()
 }
 
+/// The handle owning the refused request also owns its original typed parts.
+@MainActor
+protocol ChatSubmissionRetry: ChatHandle {
+    func retryRefused(requestId: String) throws
+}
+
 /// Events delivered from a `Backend` to `AppStore` on the main actor.
 @MainActor
 protocol BackendSink: AnyObject {
-    func backendDidUpdateAccount(_ account: AccountInfo, signedIn: Bool)
+    func backendDidUpdateAccount(_ account: AccountInfo)
     func backendDidOpenSignInURL(_ url: URL?)
     func backendDidUpdateComputers(_ computers: [Computer], spaces: [SpaceInfo], loadState: LoadState)
-    func backendDidUpdateSessions(computerId: String, sessions: [SessionInfo])
+    func backendDidUpdateSessions(computerId: String, sessions: [SessionInfo], status: DirectoryStatus)
     func backendDidUpdateFilesState(computerId: String, state: FilesState)
     func backendDidChangeChat(_ chatId: String, immediate: Bool)
-    func backendDidUpdateAgents(computerId: String, info: ComputerAgentsInfo, copiedCode: String?)
+    func backendDidUpdateAgents(_ info: ComputerAgentsInfo)
 }
 
 // MARK: - Focused Service Protocols
@@ -169,33 +175,31 @@ protocol FileWatch: Sendable {
 @MainActor
 protocol FileBrowser: AnyObject {
     var fileAccount: String? { get }
-    func fileGrants() -> (read: Set<String>, write: Set<String>)
-    func preview(computerId: String, path: [String]) async throws -> MobileFilePreview
-    func watchFile(computerId: String, path: [String]) async throws -> any FileWatch
-    func edit(computerId: String, path: [String]) async throws -> FileWriter
-    func openFiles(computerId: String, again: Bool) -> FilesState
-    func listFiles(computerId: String, path: String) async throws -> [FileEntry]
-    func readFile(computerId: String, path: String) async throws -> FileContent
-    func versions(computerId: String, more: Bool) async throws -> VersionList
-    func version(computerId: String, versionId: String) async throws -> VersionInfo
+    func preview(_ file: FileLocation) async throws -> MobileFilePreview
+    func watchFile(_ file: FileLocation) async throws -> any FileWatch
+    func edit(_ file: FileLocation) async throws -> FileWriter
+    func openFiles(target: MachineTarget, again: Bool) -> FilesState
+    func listFiles(_ file: FileLocation) async throws -> [FileEntry]
+    func readFile(_ file: FileLocation) async throws -> FileContent
+    func versions(target: MachineTarget, more: Bool) async throws -> VersionList
+    func version(target: MachineTarget, versionId: String) async throws -> VersionInfo
 }
 
-/// Live RFB screen streams (implemented by `CoreBackend`).
+/// Live WebRTC or RFB screen streams (implemented by `CoreBackend`).
 @MainActor
 protocol ScreenService: AnyObject {
-    func openScreen(computerId: String, rgba: Bool, events: any ScreenEvents) throws -> LiveScreen?
+    func openScreen(target: MachineTarget, rgba: Bool, events: any ScreenEvents) throws -> LiveScreen?
 }
 
-/// Personal BYO CLI discovery, model selection, and device-code sign-in (implemented by `CoreBackend`).
+/// Cloud CLI discovery, model selection, and readiness checks (implemented by `CoreBackend`).
 @MainActor
-protocol PersonalAgents: AnyObject {
-    func agentsInfo(computerId: String, computerName: String) -> ComputerAgentsInfo?
-    func probeAgents(computerId: String)
-    func selectPersonalAgent(computerId: String, cliId: String?, model: String?, effort: String?)
-    func requestCliSignIn(computerId: String, cliId: String)
-    func reopenCliSignIn(computerId: String)
-    func retryCli(computerId: String, cliId: String)
-    func cancelCliSignIn(computerId: String)
+protocol CloudAgentService: AnyObject {
+    func disconnectAgents()
+    func agentsInfo(target: MachineTarget, computerName: String) -> ComputerAgentsInfo?
+    func probeAgents(target: MachineTarget)
+    @discardableResult
+    func selectCloudAgent(target: MachineTarget, cliId: String?, model: String?, effort: String?) -> Bool
+    func retryCli(target: MachineTarget, cliId: String)
 }
 
 /// Changes to an existing computer, not yet exported by the bridge (only `SampleBackend`).
@@ -215,11 +219,8 @@ protocol ComputerAdmin: AnyObject {
 protocol ComputerProvisioning: AnyObject {
     /// Whether a new computer's size and region can be chosen (the cloud picks them for now).
     var choosesSizeAndRegion: Bool { get }
-    /// Makes the computer and returns its id. `operation` is one id per intent: a retried tap reuses it,
-    /// so it never makes two.
-    func createComputer(name: String, shape: String, color: String, size: String, region: String,
-                        organizationId: String?,
-                        operation: String) async throws -> String
+    var requiresOrganization: Bool { get }
+    func createComputer(_ intent: CreationIntent) async throws -> String
     func createProgress(computerId: String) -> Double?
 }
 
@@ -262,7 +263,7 @@ protocol Backend: AnyObject {
 
     var files: (any FileBrowser)? { get }
     var screen: (any ScreenService)? { get }
-    var agents: (any PersonalAgents)? { get }
+    var agents: (any CloudAgentService)? { get }
     var admin: (any ComputerAdmin)? { get }
     var provisioning: (any ComputerProvisioning)? { get }
     var chatEditing: (any ChatEditing)? { get }

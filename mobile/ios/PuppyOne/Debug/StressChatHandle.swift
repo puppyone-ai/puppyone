@@ -101,7 +101,7 @@ actor StressChatReader {
             return turns
         }
         let merged = ChatSignpost.measureTurnMerge {
-            turnCache.merge(turns: rawTurns, pendingPrompt: nil, approval: nil)
+            turnCache.merge(turns: rawTurns, outgoing: nil, approval: nil)
         }
         let snapshot = ChatSnapshot(
             turns: merged,
@@ -110,9 +110,9 @@ actor StressChatReader {
             title: title,
             timeLabel: "Now",
             approvalId: nil,
-            canAllowAlways: true,
-            teammate: false,
-            error: nil
+            readOnly: false,
+            error: nil,
+            activityRowId: merged.last?.id
         )
         return (snapshot, raw.seq)
     }
@@ -139,6 +139,7 @@ actor StressChatReader {
                 answer: answer,
                 answerBlocks: parseMarkdown(text: answer),
                 running: false,
+                queued: false,
                 status: "completed",
                 startedAtMs: 1_700_000_000_000 + Double(i * 10_000),
                 durationMs: 2_400
@@ -157,6 +158,7 @@ actor StressChatReader {
             answer: raw.streamingAnswer,
             answerBlocks: parseMarkdown(text: raw.streamingAnswer),
             running: true,
+            queued: false,
             status: "running",
             startedAtMs: streamingStartedAtMs,
             durationMs: nil

@@ -158,6 +158,16 @@ struct ComputerChatList: View {
     var pickFolder: (String) -> Void
     var suggest: (String) -> Void
 
+    private func chatAccessibilityID(_ chat: ChatModel) -> String {
+        #if DEBUG
+        // Stable selectors for the bundled sample's UI tests, independent of navigation identity.
+        if c.target == nil, c.isPersonalComputer, let folder = chat.f, let session = chat.sessionId {
+            return "chat-\(c.id):\(folder):\(session)"
+        }
+        #endif
+        return "chat-\(chat.id)"
+    }
+
     var body: some View {
         let groups = store.directory.groups(on: c, history: false)
         let empty = groups.allSatisfy { $0.chats.isEmpty }
@@ -191,7 +201,7 @@ struct ComputerChatList: View {
                                 ComputerChatRow(chat: ch, dim: c.status == .offline)
                             }
                             .buttonStyle(FlatRowStyle())
-                            .accessibilityIdentifier("chat-\(ch.id)")
+                            .accessibilityIdentifier(chatAccessibilityID(ch))
                             .contextMenu {
                                 if store.capabilities.chatEdits {
                                     Button(role: .destructive) { store.deleteChat(ch.id) } label: { Label("Delete", systemImage: "trash") }

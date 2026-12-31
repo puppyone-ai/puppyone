@@ -76,7 +76,8 @@ impl UnifiedChatConversation {
                 }
                 self.drop_notice = None;
                 self.set_draft(text.clone(), mentions.clone());
-                self.computer.query_at(text, mentions, self.composer.read(cx).caret(cx));
+                self.computer
+                    .query_at(text, mentions, self.composer.read(cx).caret(cx));
                 self.schedule_typing_wake(text, window, cx);
             }
             ComposerEvent::RemoveReference(id) => {
@@ -155,21 +156,9 @@ impl UnifiedChatConversation {
 
     pub(super) fn dock_event(&mut self, event: &DockEvent, cx: &mut Context<Self>) {
         match event {
-            DockEvent::Approve {
-                request_id,
-                decision,
-            } => self.session.resolve_approval(
-                request_id.clone(),
-                uuid::Uuid::new_v4().to_string(),
-                matches!(*decision, "accept" | "acceptForSession"),
-                Some(decision.to_string()),
-            ),
-            DockEvent::Answer {
-                request_id,
-                resolution,
-            } => {
-                self.session
-                    .resolve_question_with(request_id.clone(), resolution);
+            DockEvent::Approve { seen, decision } => self.session.resolve_approval(seen, decision),
+            DockEvent::Answer { seen, resolution } => {
+                self.session.resolve_question_with(seen, resolution);
             }
         }
         cx.notify();
@@ -238,7 +227,10 @@ impl UnifiedChatConversation {
 
     /// The composer and the launcher's one-shot handoff share this boundary.
     pub(super) fn send_user_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let selection = match self.computer.selection(&self.session.snapshot(), window, cx) {
+        let selection = match self
+            .computer
+            .selection(&self.session.snapshot(), window, cx)
+        {
             Ok(selection) => selection,
             Err(notice) => {
                 self.drop_notice = Some(notice.into());

@@ -6,6 +6,8 @@
 "mobile/tools/check_ios_structure.py" = ["ios"]
 "mobile/tools/verify_ios.sh" = ["ios"]
 "mobile/tools/build_bridge_android.sh" = ["android"]
+"mobile/tools/check_android_structure.py" = ["android"]
+"mobile/tools/bridge_boundaries.py" = ["ios", "android"]
 "tools/check_mobile_results.py" = ["ios", "android"]
 "mobile/" = ["ios", "android", "bridge"]
 ".github/workflows/mobile-ios.yml" = ["ios"]

@@ -50,12 +50,11 @@ struct ServerReplyPicker: View {
     @Environment(\.scenePhase) private var phase
     @State private var local = ServerAgentPicker()
     let chat: ChatModel
-    let registration: String?
 
     var body: some View {
         let place = Place(cid: chat.c, folder: chat.f)
         let draft = store.workspace(chat.c).chats.draft.picker
-        let picker = draft.matches(place, registration: registration) ? draft : local
+        let picker = draft.matches(store.agentLocation(at: place)) ? draft : local
         ServerModelSheet(place: place, picker: picker, chat: chat)
             .onAppear { store.followAgents(picker, at: place) }
             .onChange(of: phase) { _, phase in
@@ -81,7 +80,7 @@ struct ServerModelSheet: View {
 
     private var locked: Bool {
         guard let chat else { return false }
-        return chat.teammate || chat.st != .done
+        return chat.readOnly || chat.st != .done
     }
 
     var body: some View {
@@ -99,7 +98,7 @@ struct ServerModelSheet: View {
                         }
                         .padding(.horizontal, 16).frame(minHeight: 48)
                         if locked {
-                            note(chat.teammate ? "This chat is read-only." : "Switch models when this turn finishes.")
+                            note(chat.readOnly ? "This chat is read-only." : "Switch models when this turn finishes.")
                         }
                     } else {
                         note("\(chat.agent.name) is unavailable for this chat.")

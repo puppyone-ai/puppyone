@@ -18,6 +18,7 @@ final class WorkspaceChats {
     var openIDs: Set<String> { Set(open.keys) }
     @ObservationIgnored var open: [String: any ChatHandle] = [:]
     @ObservationIgnored private var retiring = Set<String>()
+    let history = ServerHistory()
     @ObservationIgnored private var snapshotGate = SnapshotGate()
     @ObservationIgnored private var reads = SingleFlight<String>()
     @ObservationIgnored private var readWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
@@ -40,37 +41,6 @@ final class WorkspaceChats {
         if directory.computer(cid)?.isCloud == true {
             backend.directory.loadSessions(computerId: cid)
         }
-    }
-
-    func mergeHistory(_ page: PersonalHistoryPage, on computer: Computer, folder: String) {
-        guard !stopped, computer.id == cid else { return }
-        let existing = directory.allChats
-        let scoped = existing.filter { $0.c == computer.id && $0.f == folder }
-        var seen = Set<String>()
-        var merged: [ChatModel] = []
-        var membership: [String: (id: String, name: String, rank: Int, position: Int)] = [:]
-        for (rank, project) in page.projects.enumerated() {
-            for (position, session) in project.sessions.enumerated() {
-                membership[session] = (project.id, project.name, rank, position)
-            }
-        }
-        let primary = Set(page.rows.map(\.id))
-        for row in page.rows + page.historyOnly where row.computerId == computer.id && seen.insert(row.id).inserted {
-            let key = "\(computer.id):\(folder):\(row.id)"
-            let chat = scoped.first { $0.sessionId == row.id } ?? ChatModel(
-                id: key, c: computer.id, f: folder, a: row.agentId, t: row.title, tm: "",
-                st: row.summaryState, sessionId: row.id
-            )
-            chat.serverProject = membership[row.id]
-            chat.historyOnly = !primary.contains(row.id)
-            chat.update(fromSession: row, isOpen: open[chat.id] != nil, computerName: computer.name)
-            merged.append(chat)
-        }
-        let keep = existing.filter { chat in
-            guard chat.c == computer.id, chat.f == folder, let sid = chat.sessionId else { return true }
-            return !seen.contains(sid) && (open[chat.id] != nil || !page.complete)
-        }
-        directory.setChats((keep + merged).sorted { ($0.updated ?? .distantFuture) > ($1.updated ?? .distantFuture) })
     }
 
     func openChat(_ id: String) {
@@ -97,7 +67,7 @@ final class WorkspaceChats {
     func closeChat(_ id: String) {
         guard open[id] != nil else { return }
         let st = directory.chat(id)?.st
-        guard st != .working && st != .approval else {
+        guard st != .working && st != .approval && st != .queued else {
             retiring.insert(id)
             return
         }
@@ -112,8 +82,12 @@ final class WorkspaceChats {
         open.removeValue(forKey: id)?.leave()
     }
 
-    func shutdown() {
+    /// Only workspaces retained through a suspended login can resume.
+    func resume() { stopped = false }
+
+    func stopReaders() {
         stopped = true
+        history.stop()
         chatCoalescer.cancelAll()
         reads.dropAllPending()
         snapshotGate.invalidateAll()
@@ -202,8 +176,8 @@ final class WorkspaceChats {
         // Only a settled live feed may be replaced; never replay a send.
         if backend.chats.syncsRemoteHistory {
             for id in Array(open.keys) {
-                guard let chat = directory.chat(id), chat.st == .done || chat.st == .working || chat.st == .approval,
-                      chat.sessionId != nil || !id.hasPrefix("new-") else { continue }
+                guard let chat = directory.chat(id), chat.st != .draft,
+                      chat.sessionId != nil else { continue }
                 if (open[id] as? any ChatSelection)?.refreshHistory() != true, chat.st == .done, chat.error == nil {
                     reopenChat(id)
                 }
@@ -214,7 +188,7 @@ final class WorkspaceChats {
     /// True means accepted locally, not delivered to the Host.
     @discardableResult
     func send(_ ch: ChatModel, text: String, attachments: [String]) -> Bool {
-        guard !stopped, ch.c == cid else { return false }
+        guard !stopped, ch.c == cid, directory.chat(ch.id) === ch else { return false }
         let chatId = ch.id
         openChat(chatId)
         guard let live = open[chatId] ?? backend.chats.existingChatHandle(chatId) else { return false }
@@ -231,6 +205,18 @@ final class WorkspaceChats {
         return true
     }
 
+    func retryRefused(_ chat: ChatModel, requestId: String) {
+        guard !stopped, chat.c == cid, directory.chat(chat.id) === chat, !chat.readOnly,
+              directory.computer(cid)?.canSend(in: chat.f) == true,
+              let handle = open[chat.id] as? ChatSubmissionRetry else { return }
+        do {
+            try handle.retryRefused(requestId: requestId)
+            refreshChat(chat.id)
+        } catch {
+            chat.error = (error as? MobileError)?.text ?? error.localizedDescription
+        }
+    }
+
     func stop(_ chatId: String) {
         (open[chatId] ?? backend.chats.existingChatHandle(chatId))?.stop()
         refreshChat(chatId)
@@ -238,7 +224,8 @@ final class WorkspaceChats {
 
     func decide(_ chatId: String, _ d: Decision, requestId: String? = nil) {
         guard let live = open[chatId] ?? backend.chats.existingChatHandle(chatId),
-              let req = directory.chat(chatId)?.approvalId,
+              let chat = directory.chat(chatId), chat.approvalActions?.permits(d) == true,
+              let req = chat.approvalId,
               requestId == req || (requestId == nil && !backend.chats.syncsRemoteHistory) else {
             return
         }
@@ -256,8 +243,10 @@ final class WorkspaceChats {
         ch.model = model
         ch.effort = effort
         ch.recomputePreview(computerName: directory.computer(ch.c)?.name)
-        backend.agents?.selectPersonalAgent(
-            computerId: ch.c,
+        guard let target = directory.computer(ch.c)?.target, target.kind == .cloud,
+              ch.admission == target.admission else { return }
+        backend.agents?.selectCloudAgent(
+            target: target,
             cliId: agent == .puppy ? nil : agent.rawValue,
             model: model,
             effort: effort

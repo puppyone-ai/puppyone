@@ -22,13 +22,29 @@ use crate::cloud_access::{
 };
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
+/// One lifetime of a project in this account. The public identifier lets
+/// native clients discard stale views even when they coalesce list changes.
+struct ProjectAdmission {
+    id: String,
+    cancellation: crate::cloud_access::account::Cancellation,
+}
+
+impl Default for ProjectAdmission {
+    fn default() -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            cancellation: Default::default(),
+        }
+    }
+}
+
 pub struct CloudDirectory {
     owner: Arc<()>,
     memberships: OrganizationStore,
     login: Option<Binding>,
     entries: Vec<CloudEntry>,
     listed: bool,
-    leases: std::collections::HashMap<String, crate::cloud_access::account::Cancellation>,
+    leases: std::collections::HashMap<String, ProjectAdmission>,
     ticket: u64,
     access_epoch: u64,
     pending: bool,
@@ -140,7 +156,7 @@ impl CloudDirectory {
             .ensure_for_binding(true, false, false, true, None);
         self.entries.clear();
         for (_, lease) in self.leases.drain() {
-            lease.cancel();
+            lease.cancellation.cancel();
         }
         self.listed = false;
         self.login = None;
@@ -176,10 +192,29 @@ impl CloudDirectory {
     /// Cancellation only narrows a provider grant; it supplies no authority.
     /// Readmission creates a distinct lifetime so old input cannot resume.
     pub fn lease(&mut self, id: &str) -> Option<crate::cloud_access::account::Cancellation> {
+        Some(self.lifetime(id)?.cancellation.child())
+    }
+
+    fn lifetime(&mut self, id: &str) -> Option<&ProjectAdmission> {
         if id.trim().is_empty() || self.excludes(id) {
             return None;
         }
-        Some(self.leases.entry(id.to_string()).or_default().child())
+        Some(self.leases.entry(id.to_string()).or_default())
+    }
+
+    pub fn admission(&mut self, project: &str) -> Option<&str> {
+        Some(&self.lifetime(project)?.id)
+    }
+
+    /// Native rows can only narrow an existing admission. A stale tap
+    /// cannot mint a fresh lease after removal and readmission.
+    pub fn admitted_lease(
+        &self,
+        project: &str,
+        admission: &str,
+    ) -> Option<crate::cloud_access::account::Cancellation> {
+        let current = self.leases.get(project)?;
+        (current.id == admission && !self.excludes(project)).then(|| current.cancellation.child())
     }
 
     pub fn rows(&self) -> Vec<Row> {
@@ -260,7 +295,7 @@ impl CloudDirectory {
             self.leases.retain(|id, lease| {
                 let keep = self.entries.iter().any(|row| row.id == *id);
                 if !keep {
-                    lease.cancel();
+                    lease.cancellation.cancel();
                 }
                 keep
             });
@@ -371,9 +406,14 @@ pub struct Created {
 
 impl Creation {
     pub fn run(self) -> services::Result<Created> {
-        let created = self.project.run()?;
+        let response = self.project.run();
+        // The same membership must own both successes and failures. A late
+        // quota response cannot disable the next organization's create UI.
+        let scope = self.project.scope();
+        scope.check()?;
+        let created = response?;
         Ok(Created {
-            scope: self.project.scope(),
+            scope,
             owner: self.owner,
             login: self.login,
             access_epoch: self.access_epoch,

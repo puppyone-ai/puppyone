@@ -12,69 +12,51 @@ struct NewComputerPage: View {
     var useOwn: (() -> Void)? = nil
 
     @State private var turn = 0
-    /// The computer the button stopped on (it stays through a failure, so Try Again makes the same one).
-    @State private var held: String?
+    @State private var form = ComputerCreation()
     /// How far its colour has risen, 0…1; nil until the button is pressed.
     @State private var rise: CGFloat?
-    @State private var failure: String?
-    /// One intent, however many times Try Again is pressed: the cloud makes one computer.
-    @State private var operation = UUID().uuidString
     @State private var done = 0
-    @State private var selectedOrganization: String?
-    private var destinations: [SpaceInfo] { store.directory.spaces.filter { $0.canCreateProjects } }
-    private var destination: SpaceInfo? {
-        destinations.creationDestination(selectedOrganization)
+    private var inOrganization: Set<String> {
+        Set(store.directory.computers.filter { $0.isCloud && $0.organizationId == form.selected }.map(\.id))
     }
 
     static let hero: CGFloat = 220
     static let stageHeight: CGFloat = 330
     /// Where the computer's feet stand, from the top of the stage.
     static let floor: CGFloat = 262
-    /// places.rs `create_error` for ProjectLimitReached: the button rests until a computer is removed.
-    static let noRoom = "Your plan has no room for another cloud computer."
 
-    /// The Hall of Fame without the shapes you already have (all of it once you have every one).
-    private var turns: [String] {
-        let have = Set(store.directory.computers.map(\.shape))
-        let left = store.pickerOrder.filter { !have.contains($0) }
-        return left.isEmpty ? store.pickerOrder : left
-    }
+    // The Client suggests names and available shapes. Only the rotation is local.
     private var shape: String {
-        let t = turns
-        return held ?? (t.isEmpty ? "imacg3" : t[turn % t.count])
+        if let held = form.held { return held.shape }
+        let choices = store.directory.suggestions.shapes
+        return choices[turn % choices.count]
     }
-    /// It comes in the first colour you don't have yet.
-    private var color: String {
-        let used = Set(store.directory.computers.map(\.color))
-        return store.quietColors.first { !used.contains($0) } ?? store.quietColors.first ?? "#5F6670"
+    private var color: String { form.held?.color ?? store.directory.suggestions.color }
+    private var nick: String {
+        form.held?.name ?? store.directory.suggestions.names[shape] ?? String(localized: "Cloud computer")
     }
-    private var nick: String { store.shape(shape)?.nick ?? "Cloud computer" }
-    private var full: Bool { failure == Self.noRoom }
+    private var failure: String? { form.failure?.message }
+    private var full: Bool { form.full }
 
     var body: some View {
+        let options = form.destinations(in: store)
+        let available = !store.requiresCreationOrganization || options.selected != nil
         // The computer, its name and the button are one group, a little above the middle.
         VStack(spacing: 0) {
             Spacer(minLength: 8)
             stage
             if store.requiresCreationOrganization {
                 Menu {
-                    ForEach(destinations, id: \.id) { org in
-                        Button(org.name) {
-                            if selectedOrganization != org.id {
-                                operation = UUID().uuidString
-                                failure = nil
-                                selectedOrganization = org.id
-                            }
-                        }
+                    ForEach(options.choices, id: \.id) { org in
+                        Button(org.name) { form.select(org.id) }
                     }
                 } label: {
-                    Label(destination?.name ?? "Select an organization", systemImage: "building.2")
+                    Label(options.selected?.name ?? "Select an organization", systemImage: "building.2")
                 }
-                .disabled(rise != nil || destinations.isEmpty)
+                .disabled(rise != nil || options.choices.isEmpty)
                 .accessibilityIdentifier("new-computer-organization")
             }
-            button.padding(.top, 26)
-            // What went wrong, under the button (places.rs create_error).
+            button(available: available).padding(.top, 26)
             Text(failure ?? " ")
                 .font(PO.text).foregroundStyle(PO.danger)
                 .multilineTextAlignment(.center)
@@ -101,11 +83,16 @@ struct NewComputerPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: rise == nil && failure == nil && !still) { await takeTurns() }
-        .onChange(of: store.directory.computers.count) {
-            // A computer came or went: what's left of the Hall of Fame, and whether there's room, changed.
-            guard rise == nil else { return }
-            failure = nil
-            held = nil
+        .task(id: form.submitting?.operation) {
+            if let submission = form.submitting { await animate(submission) }
+        }
+        .onChange(of: inOrganization) { old, next in
+            form.directoryChanged(removedComputer: !old.isSubset(of: next),
+                                  selectionAvailable: available)
+        }
+        .onChange(of: options.selected?.id) {
+            form.directoryChanged(removedComputer: false,
+                                  selectionAvailable: available)
         }
         .sensoryFeedback(.success, trigger: done)
     }
@@ -167,8 +154,8 @@ struct NewComputerPage: View {
 
     // MARK: the button
 
-    private var button: some View {
-        Button(action: get) {
+    private func button(available: Bool) -> some View {
+        Button { form.begin(in: store, name: nick, shape: shape, color: color) } label: {
             HStack(spacing: 10) {
                 if rise != nil {
                     Ring(size: 14, color: PO.canvas)
@@ -180,7 +167,7 @@ struct NewComputerPage: View {
         }
         .buttonStyle(InkButtonStyle())
         .frame(maxWidth: 280)
-        .disabled(full || !store.capabilities.createComputer || (store.requiresCreationOrganization && destination == nil))
+        .disabled(form.submitting != nil || full || !store.capabilities.createComputer || !available)
         .allowsHitTesting(rise == nil)
         .accessibilityIdentifier("new-cloud-computer")
     }
@@ -196,43 +183,30 @@ struct NewComputerPage: View {
         }
     }
 
-    private func get() {
-        let organizationId = destination?.id
-        selectedOrganization = organizationId
-        let shape = self.shape, color = self.color, nick = self.nick
-        held = shape
-        failure = nil
+    private func animate(_ submission: ComputerCreation.Submission) async {
+        var created: String?
+        defer {
+            rise = nil
+            form.finish(submission, computerId: created, in: store)
+        }
         rise = 0
         let started = ContinuousClock.now
-        let operation = self.operation
-        let revision = store.navigator.beginCreation(operation)
-        Task {
-            // One frame with nothing risen yet, so the colour is seen rising from the floor.
-            try? await Task.sleep(for: .milliseconds(30))
-            withAnimation(still ? nil : .easeOut(duration: 1.5)) { rise = 0.85 }
-            do {
-                let id = try await store.createComputer(name: nick, shape: shape, color: color, size: "Small · 2 vCPU · 4 GB",
-                                                        region: "Singapore", organizationId: organizationId, operation: operation)
-                // Let the colour finish rising, then its screen comes on.
-                let left = Duration.seconds(1.5) - (ContinuousClock.now - started)
-                if left > .zero && !still { try? await Task.sleep(for: left) }
-                withAnimation(still ? nil : .easeOut(duration: 0.3)) { rise = 1 }
-                done += 1
-                try? await Task.sleep(for: .milliseconds(still ? 200 : 700))
-                if store.signedIn && !store.signingOut && store.directory.computer(id) != nil {
-                    store.navigator.finishCreation(id, operation: operation, revision: revision)
-                }
-                // Back here later: the next one, from the start.
-                rise = nil
-                held = nil
-                self.operation = UUID().uuidString
-            } catch {
-                failure = (error as? MobileError).map(\.text) ?? error.localizedDescription
-                withAnimation(still ? nil : .easeIn(duration: 0.45)) { rise = 0 }
-                try? await Task.sleep(for: .milliseconds(still ? 0 : 450))
-                rise = nil
-            }
+        // Show the empty drawing for one frame before the fill starts.
+        try? await Task.sleep(for: .milliseconds(30))
+        guard !Task.isCancelled else { return }
+        withAnimation(still ? nil : .easeOut(duration: 1.5)) { rise = 0.85 }
+        created = await form.submit(submission, in: store)
+        guard created != nil else {
+            withAnimation(still ? nil : .easeIn(duration: 0.45)) { rise = 0 }
+            try? await Task.sleep(for: .milliseconds(still ? 0 : 450))
+            return
         }
+        let left = Duration.seconds(1.5) - (ContinuousClock.now - started)
+        if left > .zero && !still { try? await Task.sleep(for: left) }
+        guard !Task.isCancelled else { return }
+        withAnimation(still ? nil : .easeOut(duration: 0.3)) { rise = 1 }
+        done += 1
+        try? await Task.sleep(for: .milliseconds(still ? 200 : 700))
     }
 }
 

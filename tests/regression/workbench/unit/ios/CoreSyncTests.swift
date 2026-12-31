@@ -63,6 +63,7 @@ final class CoreSyncTests: XCTestCase {
             answer: answer,
             answerBlocks: [],
             running: running,
+            queued: queued,
             status: queued ? "queued" : (running ? "running" : "completed"),
             startedAtMs: 1_700_000_000_000,
             durationMs: running ? nil : 1_200
@@ -74,11 +75,11 @@ final class CoreSyncTests: XCTestCase {
         var convertedIds: [String] = []
         let t0 = makeTurnInfo(id: "t0", prompt: "First", answer: "Done")
 
-        let first = cache.merge(turns: [t0], pendingPrompt: nil, approval: nil, convert: { info in
+        let first = cache.merge(turns: [t0], outgoing: nil, approval: nil, convert: { info in
             convertedIds.append(info.id)
             return Turn(core: info)
         })
-        let second = cache.merge(turns: [t0], pendingPrompt: nil, approval: nil, convert: { info in
+        let second = cache.merge(turns: [t0], outgoing: nil, approval: nil, convert: { info in
             convertedIds.append(info.id)
             return Turn(core: info)
         })
@@ -94,13 +95,13 @@ final class CoreSyncTests: XCTestCase {
         let t1a = makeTurnInfo(id: "t1", prompt: "Second", answer: "Hel", running: true)
         let t1b = makeTurnInfo(id: "t1", prompt: "Second", answer: "Hello", running: true)
 
-        let first = cache.merge(turns: [t0, t1a], pendingPrompt: nil, approval: nil, convert: { info in
+        let first = cache.merge(turns: [t0, t1a], outgoing: nil, approval: nil, convert: { info in
             convertedIds.append(info.id)
             return Turn(core: info)
         })
         convertedIds.removeAll()
 
-        let second = cache.merge(turns: [t0, t1b], pendingPrompt: nil, approval: nil, convert: { info in
+        let second = cache.merge(turns: [t0, t1b], outgoing: nil, approval: nil, convert: { info in
             convertedIds.append(info.id)
             return Turn(core: info)
         })
@@ -113,11 +114,12 @@ final class CoreSyncTests: XCTestCase {
     func testTurnCacheKeepsPendingPromptIdStableAcrossRefreshes() {
         var cache = TurnCache()
         let fixedNow = Date(timeIntervalSince1970: 1_700_000_000)
+        let pending = OutgoingInfo(id: "pending:first", prompt: "Run tests", delivery: .sending, retryId: nil)
 
-        let first = cache.merge(turns: [], pendingPrompt: "Run tests", approval: nil, now: { fixedNow })
+        let first = cache.merge(turns: [], outgoing: pending, approval: nil, now: { fixedNow })
         let second = cache.merge(
             turns: [],
-            pendingPrompt: "Run tests",
+            outgoing: pending,
             approval: nil,
             now: { fixedNow.addingTimeInterval(5) }
         )
@@ -133,38 +135,116 @@ final class CoreSyncTests: XCTestCase {
         var cache = TurnCache()
         let t0 = makeTurnInfo(id: "t0", prompt: "Push branch", answer: "", running: true)
         let approval = ApprovalInfo(
-            requestId: "req-1",
+            turnId: "t0",
+            actionId: "req-1",
             title: "Run command",
             command: "git push",
             cwd: nil,
             reason: "Publish branch",
+            canAllowOnce: true,
+            canDeny: true,
             canAllowAlways: true,
             resolving: false
         )
 
-        let withApproval = cache.merge(turns: [t0], pendingPrompt: nil, approval: approval)
+        let withApproval = cache.merge(turns: [t0], outgoing: nil, approval: approval)
         XCTAssertEqual(withApproval.last?.ask?.cmd, "git push")
 
         let waiting = makeTurnInfo(id: "t1", prompt: "Next", answer: "", queued: true)
-        let queued = cache.merge(turns: [t0, waiting], pendingPrompt: "Next", approval: approval)
+        let queued = cache.merge(turns: [t0, waiting], outgoing: nil, approval: approval)
         XCTAssertEqual(queued.count, 2)
         XCTAssertEqual(queued.first?.ask?.cmd, "git push")
         XCTAssertNil(queued.last?.ask)
         XCTAssertEqual(queued.last?.queued, true)
         XCTAssertNil(queued.last?.live)
-        let model = ChatModel(id: "c", c: "pc", a: "codex", t: "Test", tm: "", st: .approval, turns: queued)
+        let model = ChatModel(id: "c", c: "pc", a: "codex", t: "Test", tm: "", st: .approval, turns: queued,
+                              approvalId: approval.actionId, activityRowId: approval.turnId)
         XCTAssertTrue(model.previewText.contains("git push"))
         XCTAssertEqual(model.activityDigest.approvalCmd, "git push")
         model.st = .queued
+        model.activityRowId = waiting.id
         model.recomputePreview(computerName: "Host")
         XCTAssertEqual(model.previewText, String(localized: "Waiting"))
         XCTAssertNil(model.activityDigest.approvalCmd)
 
-        let cleared = cache.merge(turns: [t0], pendingPrompt: nil, approval: nil)
+        let cleared = cache.merge(turns: [t0], outgoing: nil, approval: nil)
         XCTAssertNil(cleared.last?.ask)
     }
 
+    func testSharedChatFixtureKeepsAnIdenticalPromptAndScopesActionsToTheirTurn() throws {
+        struct Fixture: Decodable {
+            struct Row: Decodable {
+                var id, prompt: String
+                var running, queued: Bool
+            }
+            struct Approval: Decodable {
+                var turnId, actionId, title: String
+                var canAllowOnce, canAllowAlways, canDeny, resolving: Bool
+            }
+            struct Outgoing: Decodable { var id, prompt: String }
+            var turns: [Row]
+            var approval: Approval
+            var outgoing: Outgoing
+            var activityRowId: String
+            var expectedRowIds: [String]
+        }
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "mobile-chat", withExtension: "json"))
+        let f = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
+        let rows = f.turns.map { makeTurnInfo(id: $0.id, prompt: $0.prompt, answer: "", running: $0.running, queued: $0.queued) }
+        let a = f.approval
+        var approval = ApprovalInfo(turnId: a.turnId, actionId: a.actionId, title: a.title,
+                                    command: nil, cwd: nil, reason: nil, canAllowOnce: a.canAllowOnce,
+                                    canDeny: a.canDeny, canAllowAlways: a.canAllowAlways, resolving: a.resolving)
+        let out = OutgoingInfo(id: f.outgoing.id, prompt: f.outgoing.prompt, delivery: .sending, retryId: nil)
+        var cache = TurnCache()
+        let initial = cache.merge(turns: rows, outgoing: out, approval: approval)
+        XCTAssertEqual(initial.map(\.id), f.expectedRowIds)
+        let chat = ChatModel(id: "c", c: "pc", a: "codex", t: "Test", tm: "", st: .approval, turns: initial,
+                             approvalId: a.actionId, activityRowId: f.activityRowId)
+        XCTAssertEqual(chat.activityDigest.approvalCmd, a.title)
+        XCTAssertTrue(chat.approvalActions?.permits(.once) == true)
+        chat.readOnly = true
+        XCTAssertNil(chat.approvalActions)
+        chat.readOnly = false
+        chat.directoryOnly = true
+        XCTAssertNil(chat.activityTurn)
+        XCTAssertNil(chat.approvalActions)
+        XCTAssertEqual(initial.first?.ask?.cmd, a.title)
+        XCTAssertTrue(initial[1].queued)
+        XCTAssertNil(initial[1].ask)
+        XCTAssertNil(initial[2].ask)
+        XCTAssertEqual(initial.first?.ask?.actions.permits(.always), false)
+        XCTAssertEqual(initial.first?.ask?.actions.permits(.deny), true)
+        approval.resolving = true
+        let patch = cache.merge(turns: rows.reversed(), outgoing: nil, approval: approval)
+        XCTAssertEqual(patch.last?.ask?.actions.permits(.once), false)
+        XCTAssertNil(patch.first?.ask)
+        let deleted = cache.merge(turns: [rows[1]], outgoing: nil, approval: approval)
+        XCTAssertNil(deleted.first?.ask)
+    }
+
     // MARK: - Presence Cache
+
+    func testPresenceAndChatUseTheProjectedRowEvenWhenAQueuedRowFollows() {
+        let computer = Computer(id: "pc", name: "Studio", shape: "monitor", color: "#000000",
+                                kind: "cloud", status: .running, folders: [])
+        var running = Turn(u: "Build", steps: [Step(k: .run, v: "Running", o: "checks")])
+        running.ask = Ask(cmd: "Deploy", d: "Review")
+        var queued = Turn(u: "Later", steps: [Step(k: .run, v: "Wrong", o: "row")])
+        queued.queued = true
+        let chat = ChatModel(id: "c", c: computer.id, a: "codex", t: "Test", tm: "", st: .approval,
+                             turns: [running, queued], approvalId: "act", activityRowId: running.id)
+        let directory = ChatDirectory(computers: [computer], chats: [chat], folded: [])
+        directory.recomputePresence { _ in true }
+        XCTAssertEqual(directory.presence[computer.id]?.approvalCommand, "Deploy")
+        chat.st = .working
+        directory.recomputePresence { _ in false }
+        XCTAssertEqual(directory.presence[computer.id]?.workingStep, "Running checks")
+        chat.activityRowId = nil
+        directory.recomputePresence { _ in false }
+        XCTAssertNil(chat.activityTurn)
+        XCTAssertEqual(directory.presence[computer.id]?.workingStep, "Test")
+    }
 
     func testPresenceCacheReflectsWorkingApprovalAndSleepTransitions() async {
         let store = AppStore.sample()

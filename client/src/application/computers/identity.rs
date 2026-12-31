@@ -259,6 +259,83 @@ pub const COMPUTER_COLORS: [u32; 8] = [
     0x5C8A8A, // Muted Teal
 ];
 
+/// Ordered candidates for a new Cloud computer. The picker shows the
+/// retro machines. The first color is reserved for local computers until
+/// every other color has been used.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CloudAppearancePool {
+    pub shapes: Vec<ComputerShape>,
+    pub colors: Vec<u32>,
+}
+
+impl CloudAppearancePool {
+    pub fn new(
+        shapes: &HashSet<ComputerShape>,
+        colors: &HashSet<u32>,
+        previous: Option<(ComputerShape, u32)>,
+    ) -> Self {
+        let order = &ComputerShape::CLOUD_PICKER_ORDER;
+        Self {
+            shapes: candidates(order, order, shapes, previous.map(|(shape, _)| shape)),
+            colors: candidates(
+                &COMPUTER_COLORS[1..],
+                &COMPUTER_COLORS,
+                colors,
+                previous.map(|(_, color)| color),
+            ),
+        }
+    }
+}
+
+fn candidates<T: Copy + Eq + std::hash::Hash>(
+    preferred: &[T],
+    all: &[T],
+    used: &HashSet<T>,
+    previous: Option<T>,
+) -> Vec<T> {
+    let mut pool: Vec<_> = preferred
+        .iter()
+        .copied()
+        .filter(|v| !used.contains(v))
+        .collect();
+    if pool.is_empty() {
+        pool.extend_from_slice(all);
+    }
+    // A single unclaimed value beats repeating an already assigned one.
+    if pool.len() > 1 {
+        pool.retain(|v| Some(*v) != previous);
+    }
+    pool
+}
+
+/// Suggest a name against the visible catalog. The Cloud still decides
+/// whether the name is available when it handles the creation request.
+pub struct CloudNames(HashSet<String>);
+
+impl CloudNames {
+    pub fn from_visible<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
+        Self(
+            names
+                .into_iter()
+                .map(|name| name.trim().to_lowercase())
+                .collect(),
+        )
+    }
+
+    pub fn suggest(&self, base: &str) -> String {
+        if !self.0.contains(&base.to_lowercase()) {
+            return base.to_owned();
+        }
+        for n in 2..=self.0.len() + 1 {
+            let candidate = format!("{base} {n}");
+            if !self.0.contains(&candidate.to_lowercase()) {
+                return candidate;
+            }
+        }
+        base.to_owned()
+    }
+}
+
 /// Localization key for one of [`COMPUTER_COLORS`].
 pub const fn computer_color_label_key(color: u32) -> &'static str {
     match color {

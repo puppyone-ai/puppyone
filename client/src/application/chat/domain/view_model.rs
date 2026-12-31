@@ -1,10 +1,12 @@
 //! `ui/agentChatViewModel.ts`: all admission and display policy derived
 //! from one controller snapshot.
 use super::history_presentation::agent_history_notice;
+use super::interactions::Interactions;
+pub use super::interactions::reply_in_flight;
 use super::panel_presentation::{readiness_status_code, session_status_code};
 use crate::agent::contract::dto::{
-    Approval, Capability, Model, Question, ReferenceInputCapabilities, RuntimeCatalogEntry,
-    RuntimeReadiness, SlashCommand,
+    Capability, Model, ReferenceInputCapabilities, RuntimeCatalogEntry, RuntimeReadiness,
+    SlashCommand,
 };
 use crate::agent::contract::session_port::ErrorDescriptor;
 use crate::agent::contract::session_port::{
@@ -89,10 +91,7 @@ pub struct AgentChatViewModel {
     pub commands: Vec<SlashCommand>,
     pub steer_available: bool,
     pub queue_available: bool,
-    pub approval: Option<Approval>,
-    pub approval_resolving: bool,
-    pub question: Option<Question>,
-    pub question_resolving: bool,
+    pub interactions: Interactions,
 }
 
 fn non_empty(value: Option<&str>) -> Option<String> {
@@ -186,6 +185,16 @@ pub fn derive_agent_chat_view_model(
     runtime: AgentChatRuntime,
     options: &AgentChatViewOptions,
 ) -> AgentChatViewModel {
+    let interactions = Interactions::from_display(&state.projection, None);
+    derive_with_interactions(state, runtime, options, interactions)
+}
+
+pub(super) fn derive_with_interactions(
+    state: &AgentControllerState,
+    runtime: AgentChatRuntime,
+    options: &AgentChatViewOptions,
+    interactions: Interactions,
+) -> AgentChatViewModel {
     let activity = derive_activity(state, options.presented);
     let readiness = state.inspection.as_ref().and_then(|i| i.readiness.clone());
     let unavailable = readiness.as_ref().is_some_and(|r| !r.is_ready());
@@ -208,19 +217,13 @@ pub fn derive_agent_chat_view_model(
         can_request_compute_access,
         has_status,
     };
-    let approval = state.projection.approvals.first().map(|a| (**a).clone());
-    let question = state.projection.questions.first().map(|q| (**q).clone());
-    let approval_resolving =
-        reply_in_flight(approval.as_ref().and_then(|a| a.reply_status.as_deref()));
-    let question_resolving =
-        reply_in_flight(question.as_ref().and_then(|q| q.reply_status.as_deref()));
     let (session_controls, commands, steer_available, queue_available) =
         derive_composer_configuration(state);
     AgentChatViewModel {
         presentation: derive_presentation(state, &runtime, degraded_recovery.is_some()),
         composer_placeholder: composer_placeholder(state, &runtime, &activity, &policy),
-        composer_disabled: composer_disabled(state, &activity, &policy),
-        show_ready_empty_state: show_ready_empty_state(state, &activity, &policy),
+        composer_disabled: composer_disabled(state, &activity, &policy, &interactions),
+        show_ready_empty_state: show_ready_empty_state(state, &activity, &policy, &interactions),
         // Legacy in-panel "Start with an Agent" runtime launcher is permanently
         // retired; runtime selection lives exclusively in the L1 launcher stage.
         show_runtime_launcher: false,
@@ -229,10 +232,7 @@ pub fn derive_agent_chat_view_model(
         model_connections: state.capability(Capability::ModelConnections),
         read_only: state.capability(Capability::ReadOnly),
         reference_capabilities: derive_reference_capabilities(state),
-        approval_resolving,
-        question_resolving,
-        approval,
-        question,
+        interactions,
         session_controls,
         commands,
         steer_available,
@@ -386,7 +386,12 @@ fn has_panel_status(
     (unavailable && !onboarding) || failed || non_recovery_error || recovery_visible
 }
 
-fn composer_disabled(state: &AgentControllerState, activity: &Activity, policy: &Policy) -> bool {
+fn composer_disabled(
+    state: &AgentControllerState,
+    activity: &Activity,
+    policy: &Policy,
+    interactions: &Interactions,
+) -> bool {
     state.capability(Capability::ReadOnly)
         || matches!(
             state.replica_status,
@@ -396,14 +401,14 @@ fn composer_disabled(state: &AgentControllerState, activity: &Activity, policy: 
         || (policy.unavailable && !policy.can_request_compute_access)
         || activity.failed
         || (!policy.routing_ready && !policy.can_request_compute_access)
-        || !state.projection.approvals.is_empty()
-        || !state.projection.questions.is_empty()
+        || !interactions.is_empty()
 }
 
 fn show_ready_empty_state(
     state: &AgentControllerState,
     activity: &Activity,
     policy: &Policy,
+    interactions: &Interactions,
 ) -> bool {
     let has_submitted_conversation = activity.has_committed_transcript
         || state
@@ -411,8 +416,7 @@ fn show_ready_empty_state(
             .as_deref()
             .is_some_and(|p| !p.is_empty())
         || state.pending_intent.is_some()
-        || !state.projection.approvals.is_empty()
-        || !state.projection.questions.is_empty();
+        || !interactions.is_empty();
     (policy.routing_ready || policy.compute_onboarding)
         && state.initialized
         && !activity.loading
@@ -548,9 +552,4 @@ fn derive_composer_configuration(
         state.capability(Capability::Steer),
         state.capability(Capability::Queue),
     )
-}
-
-/// `replyInFlight(status)`.
-pub fn reply_in_flight(status: Option<&str>) -> bool {
-    status.is_some_and(|status| ["dispatching", "accepted", "outcome-unknown"].contains(&status))
 }

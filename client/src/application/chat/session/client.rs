@@ -36,7 +36,7 @@ pub(super) struct ControllerCore {
     pub(super) state: Mutex<UnifiedSessionState>,
     /// The draft's references, for machines that take them inline.
     pub(super) references: Mutex<InlineReferences>,
-    pub(super) controls: Mutex<super::turn::ControlFeedback>,
+    pub(super) controls: Mutex<super::controls::ControlFeedback>,
     pub(super) saved_computer: Mutex<super::computer::SavedComputer>,
     pub(super) computer: Mutex<Option<super::computer::ComputerTurn>>,
     /// The session's display as last read.
@@ -253,6 +253,7 @@ impl UnifiedSessionController {
             s.error = None;
             s.diagnostic = None;
             s.submitting = false;
+            s.failed_submission = None;
             s.last_progress_at = None;
             s.clear_submission();
         });
@@ -307,6 +308,17 @@ impl UnifiedSessionController {
         // Reconcile on the snapshot. An early push must not clear the
         // private request id that the in-flight receipt still needs.
         let shown = state.reconcile_submission(&display);
+        // A push can prove delivery after a lost receipt. Remove only the
+        // matching failure, including from the private copy for future frames.
+        if let Some(failed) = state.failed_submission.as_ref()
+            && crate::application::chat::domain::transcript_rows::shows_submission(
+                &display, &failed.id, None,
+            )
+        {
+            let id = failed.id.clone();
+            state.clear_failure(&id);
+            self.core.state.lock().unwrap().clear_failure(&id);
+        }
         self.core
             .controls
             .lock()
@@ -423,7 +435,12 @@ impl UnifiedSessionController {
         self.core.patch(|s| s.selected_mode_id = Some(mode));
     }
 
-    pub fn set_controls(&self, model: Option<String>, effort: Option<String>, mode: Option<String>) {
+    pub fn set_controls(
+        &self,
+        model: Option<String>,
+        effort: Option<String>,
+        mode: Option<String>,
+    ) {
         self.core.patch(|s| {
             if model.is_some() {
                 s.selected_model_id = model.clone();
@@ -439,7 +456,14 @@ impl UnifiedSessionController {
         let target = self.snapshot().session_id.unwrap_or_default();
         let core = self.core.clone();
         self.dispatch(move || {
-            let _ = port.control(&target, SessionControlAction::SetControls { model, effort, mode });
+            let _ = port.control(
+                &target,
+                SessionControlAction::SetControls {
+                    model,
+                    effort,
+                    mode,
+                },
+            );
             core.wake.notify();
         });
     }
@@ -465,8 +489,10 @@ impl UnifiedSessionController {
         }
         let core = self.core.clone();
         self.dispatch(move || {
-            if let Err(err) = port.control(&session_id, SessionControlAction::SetVisibility { visibility })
-            {
+            if let Err(err) = port.control(
+                &session_id,
+                SessionControlAction::SetVisibility { visibility },
+            ) {
                 core.patch(|s| s.error = Some(err));
             }
         });

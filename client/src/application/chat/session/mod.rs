@@ -7,17 +7,21 @@
 //! machine protocols live in `server_access/agent`.
 mod client;
 mod computer;
+mod controls;
 mod display;
 mod history;
 #[cfg(test)]
 #[path = "../../../../../tests/regression/chat/integration/po_client/application/chat/session/tests.rs"]
 mod integration_tests;
+mod presentation;
 mod references;
 mod state;
 mod turn;
 
 pub use client::UnifiedSessionController;
 pub use computer::ComputerSelection;
+pub use controls::{ReplyReceipts, ReplyTarget};
 pub use history::{HISTORY_LIMIT, HistoryLoad, PortHistory, history_row, history_state};
+pub use presentation::{ActivityRow, Delivery, Outgoing, SessionPresentation, SessionProgress};
 pub use references::{Adding, ReferencesAdded, WorkspaceEntry};
-pub use state::UnifiedSessionState;
+pub use state::{FailedSubmission, UnifiedSessionState};

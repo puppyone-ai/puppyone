@@ -4,6 +4,30 @@ import XCTest
 final class ScreenPointerTests: XCTestCase {
     private let display = CGSize(width: 1600, height: 900)
 
+    @MainActor
+    func testRemoteInputCannotBeEnabledByPresentationStateAlone() {
+        let feed = ScreenFeed(cid: "computer")
+        feed.state = .live(width: 800, height: 600)
+        feed.enableInput(remote: true)
+        XCTAssertFalse(feed.canControl)
+        XCTAssertFalse(feed.inputEnabled)
+    }
+
+    @MainActor
+    func testRevocationEndsTheDragAndClearsUnsentKeyboardText() {
+        let feed = ScreenFeed(cid: "computer")
+        feed.enableInput(remote: false)
+        feed.perform(.beginDrag)
+        feed.keyboardDraft = "keep private"
+        XCTAssertTrue(feed.inputEnabled)
+        XCTAssertTrue(feed.pointer.dragging)
+        feed.revoke()
+        feed.enableInput(remote: false)
+        XCTAssertFalse(feed.inputEnabled)
+        XCTAssertFalse(feed.pointer.dragging)
+        XCTAssertTrue(feed.keyboardDraft.isEmpty)
+    }
+
     func testArrowTipMatchesTheClickPixelAtAllFourCorners() {
         let view = CGSize(width: 357, height: 200.8125)
         for dx: CGFloat in [-500, 500] {
