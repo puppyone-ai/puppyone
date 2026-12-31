@@ -124,7 +124,7 @@ protocol ChatSubmissionRetry: ChatHandle {
 /// Events delivered from a `Backend` to `AppStore` on the main actor.
 @MainActor
 protocol BackendSink: AnyObject {
-    func backendDidUpdateAccount(_ account: AccountInfo, signedIn: Bool)
+    func backendDidUpdateAccount(_ account: AccountInfo)
     func backendDidOpenSignInURL(_ url: URL?)
     func backendDidUpdateComputers(_ computers: [Computer], spaces: [SpaceInfo], loadState: LoadState)
     func backendDidUpdateSessions(computerId: String, sessions: [SessionInfo], status: DirectoryStatus)
@@ -193,6 +193,7 @@ protocol ScreenService: AnyObject {
 /// Cloud CLI discovery, model selection, and readiness checks (implemented by `CoreBackend`).
 @MainActor
 protocol CloudAgentService: AnyObject {
+    func disconnectAgents()
     func agentsInfo(computerId: String, computerName: String) -> ComputerAgentsInfo?
     func probeAgents(computerId: String)
     func selectCloudAgent(computerId: String, cliId: String?, model: String?, effort: String?)

@@ -36,7 +36,7 @@ use std::sync::{Arc, Mutex};
 use po_client::application::computers::cloud::Pace;
 use po_client::cloud_access::{account as auth, account::Broker};
 
-pub use account::{AccountState, AccountInfo};
+pub use account::{AccountInfo, AccountState, AccountTransition, account_transition};
 pub use appearance::{
     AppearanceInUse, AppearanceSuggestions, ComputerMarkInfo, ComputerMarks, computer_marks,
     suggest_appearance,
@@ -78,8 +78,8 @@ uniffi::setup_scaffolding!();
 /// What changed; the app reads the new state with the matching getter.
 #[derive(uniffi::Enum, Clone, Debug)]
 pub enum Change {
-    /// Clear native handles even if a following sign-in has already completed.
-    AccountReset,
+    /// Read the latest snapshot and reconcile it against the previous login.
+    /// Repeated or coalesced notifications have the same effect.
     Account,
     /// Open this sign-in page (in-app browser); the core answers its loopback.
     OpenUrl { url: String },

@@ -60,6 +60,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
 
     let core: Mobile?
     let personal = PersonalDirectory()
+    private var attachedLogin: String?
     private var cloudAgentsClient: MobileAgents?
     private var computerNames: [String: String] = [:]
     private weak var sink: (any BackendSink)?
@@ -94,13 +95,6 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
         )
         events.bind { [weak self] change in
             self?.handle(change)
-        }
-        if let mobile {
-            cloudAgentsClient = mobile.agents(
-                events: CoreAgentsListener { [weak self] cid in
-                    self?.notifyAgentsChanged(cid)
-                }
-            )
         }
     }
 
@@ -160,7 +154,6 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
         }
         // Restore may have completed before CoreEvents.bind or sink attachment.
         handle(.account)
-        handle(.computers)
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-PuppyOneSignIn") {
             Task {
@@ -178,31 +171,40 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     // MARK: Core events
 
     func handle(_ change: Change) {
-        guard let core else { return }
+        guard let core, sink != nil else { return }
         switch change {
-        case .accountReset:
-            personal.reset()
-            targets.removeAll()
-            computerNames.removeAll()
-            sink?.backendDidUpdateAccount(AccountInfo(state: .signedOut, email: nil, error: nil), signedIn: false)
         case .account:
             let account = core.account()
-            let signedIn = account.state == .signedIn || account.state == .offline
-            if !signedIn && account.state != .restoring {
+            let changed = attachedLogin != account.login
+            if changed {
+                disconnectAgents()
                 personal.reset()
                 targets.removeAll()
                 computerNames.removeAll()
+                attachedLogin = account.login
+                if let login = attachedLogin {
+                    cloudAgentsClient = core.agents(events: CoreAgentsListener { [weak self] cid in
+                        guard let self, self.attachedLogin == login else { return }
+                        self.notifyAgentsChanged(cid)
+                    })
+                }
             }
-            sink?.backendDidUpdateAccount(account, signedIn: signedIn)
+            sink?.backendDidUpdateAccount(account)
+            // The directory notification may have arrived before account restoration.
+            if changed, attachedLogin != nil { handle(.computers) }
 
         case .openUrl(let url):
+            guard core.account().state == .signingIn else { return }
             sink?.backendDidOpenSignInURL(URL(string: url))
         case .closeBrowser:
+            guard core.account().state != .signingIn else { return }
             sink?.backendDidOpenSignInURL(nil)
         case .computers:
+            guard let login = attachedLogin else { return }
             let loadState = core.loadState()
             let spaces = core.spaces()
             let snapshot = core.machineSnapshot()
+            guard login == core.account().login else { return }
             personal.apply(snapshot)
             (sink as? MachineDirectorySink)?.didReadMachines(loaded: snapshot.personalLoaded, issue: snapshot.personalIssue)
             let next = snapshot.cloud.map(Computer.init)
@@ -213,6 +215,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
             sink?.backendDidUpdateComputers(next + personal.computers, spaces: spaces, loadState: loadState)
             for target in newlyAdded { core.loadSessions(target: target) }
         case .sessionLoading(let cid):
+            guard targets[cid] != nil else { return }
             (sink as? MachineDirectorySink)?.didChangeSessionLoading(cid, loading: core.sessionsLoading(computerId: cid))
         case .sessions(let cid):
             guard let target = targets[cid], let page = core.sessionPage(target: target) else { return }
@@ -345,6 +348,11 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     }
 
     // MARK: CloudAgentService
+
+    func disconnectAgents() {
+        cloudAgentsClient?.leave()
+        cloudAgentsClient = nil
+    }
 
     func agentsInfo(computerId: String, computerName: String) -> ComputerAgentsInfo? {
         guard targets[computerId]?.kind == .cloud else { return nil }

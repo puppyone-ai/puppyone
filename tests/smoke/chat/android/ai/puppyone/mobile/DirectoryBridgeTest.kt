@@ -5,14 +5,36 @@ import ai.puppyone.mobile.model.ShapeCatalog
 import ai.puppyone.mobile.model.Status
 import org.junit.Assert.*
 import org.junit.Test
+import uniffi.po_mobile.AccountInfo
+import uniffi.po_mobile.AccountState
 import uniffi.po_mobile.DirectoryStatus
 import uniffi.po_mobile.ListedSession
 import uniffi.po_mobile.SessionAnchor
+import uniffi.po_mobile.accountTransition
 import uniffi.po_mobile.prepareCloudCreation
 import uniffi.po_mobile.reconcileChatDirectory
 
 /** Runs against the packaged Rust library on the device. No network or account required. */
 class DirectoryBridgeTest {
+    @Test fun aLoginSurvivesOfflineAndSuspendsButDoesNotSurviveReplacement() {
+        fun snapshot(state: AccountState, login: String?) =
+            AccountInfo(state, login, "same@example.org", null)
+        val first = accountTransition(null, snapshot(AccountState.SIGNED_IN, "first"))
+        assertTrue(first.signedIn)
+        assertFalse(first.reset)
+        val offline = accountTransition(first.login, snapshot(AccountState.OFFLINE, "first"))
+        assertTrue(offline.signedIn)
+        assertFalse(offline.reset)
+        val restoring = accountTransition(offline.login, snapshot(AccountState.RESTORING, null))
+        assertFalse(restoring.signedIn)
+        assertFalse(restoring.reset)
+        assertTrue(accountTransition(restoring.login, snapshot(AccountState.BLOCKED, null)).reset)
+        val second = accountTransition(restoring.login, snapshot(AccountState.SIGNED_IN, "second"))
+        assertTrue(second.reset)
+        assertTrue(second.signedIn)
+        assertFalse(accountTransition(second.login, snapshot(AccountState.SIGNED_IN, "second")).reset)
+    }
+
     @Test fun markGeometryAndDefaultSuggestionsComeFromTheClient() {
         val marks = ShapeCatalog.live()
         val first = marks.suggestions(emptyList())

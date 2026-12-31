@@ -9,6 +9,7 @@ import uniffi.po_mobile.LoadState
 import uniffi.po_mobile.Mobile
 import uniffi.po_mobile.PersonalIssue
 import uniffi.po_mobile.SpaceInfo
+import uniffi.po_mobile.accountTransition
 import uniffi.po_mobile.debugDemoAgents
 import uniffi.po_mobile.followPersonalHistory
 import android.annotation.SuppressLint
@@ -81,7 +82,9 @@ class Store private constructor(private val ctx: Context, private val data: Samp
     private val signingOut get() = delivery.signingOut
     internal val history = ServerHistory()
     fun replyDraft(id: String): ReplyDraft = directory.draft(id)
+    private var login: String? = null
     var account by mutableStateOf<AccountInfo?>(null)
+        private set
     /** The sign-in page to show while the core waits for its callback. */
     var signInUrl by mutableStateOf<String?>(null)
     private val personal = PersonalDirectory()
@@ -99,6 +102,7 @@ class Store private constructor(private val ctx: Context, private val data: Samp
     internal val cloudAgents = CloudAgents { id -> computer(id)?.takeIf { signedIn && !signingOut } }
 
     var signedIn by mutableStateOf(data != null)
+        private set
     var userName by mutableStateOf(data?.userName.orEmpty())
     var userEmail by mutableStateOf(data?.userEmail.orEmpty())
     val plan = data?.plan
@@ -137,7 +141,6 @@ class Store private constructor(private val ctx: Context, private val data: Samp
         if (core == null) startError = "This build has no account service."
         // The broker may have finished restoring before CoreEvents was attached.
         apply(Change.Account)
-        apply(Change.Computers)
     }
 
     private fun startByoDemo(mode: String) {
@@ -171,31 +174,19 @@ class Store private constructor(private val ctx: Context, private val data: Samp
     private fun apply(change: Change) {
         val core = core ?: return
         when (change) {
-            is Change.AccountReset -> {
-                signedIn = false
-                clearAccount()
-            }
-            is Change.Account -> {
-                val a = core.account()
-                account = a
-                val wasIn = signedIn
-                signedIn = a.state == AccountState.SIGNED_IN || a.state == AccountState.OFFLINE
-                a.email?.let { email -> userEmail = email; userName = email.substringBefore('@').replaceFirstChar { it.uppercase() } }
-                if (signedIn && !wasIn) {
-                    cloudAgents.connect { refresh -> core.agents(AgentsListener(refresh)) }
-                    syncPush()
-                }
-                if (!signedIn && wasIn && a.state != AccountState.RESTORING) {
-                    clearAccount()
-                }
-            }
-            is Change.OpenUrl -> signInUrl = change.url
-            is Change.CloseBrowser -> signInUrl = null
+            is Change.Account -> applyAccount(core)
+            is Change.OpenUrl -> if (core.account().state == AccountState.SIGNING_IN) signInUrl = change.url
+            is Change.CloseBrowser -> if (core.account().state != AccountState.SIGNING_IN) signInUrl = null
             is Change.Computers -> {
-                loadState = core.loadState()
-                spaces.clear(); spaces.addAll(core.spaces())
-                val known = computers.associate { it.id to it.target }
+                if (activeClient() == null) return
+                val state = core.loadState()
+                val organizations = core.spaces()
                 val snapshot = core.machineSnapshot()
+                if (login != core.account().login) return
+                loadState = state
+                spaces.clear()
+                spaces.addAll(organizations)
+                val known = computers.associate { it.id to it.target }
                 personalIssue = snapshot.personalIssue
                 val next = snapshot.cloud.map { Computer.of(it) } + personal.apply(snapshot.personal)
                 val incoming = next.associateBy { it.id }
@@ -207,11 +198,11 @@ class Store private constructor(private val ctx: Context, private val data: Samp
             }
             is Change.SessionLoading -> {
                 val id = change.computerId
-                if (computer(id) != null && core.sessionsLoading(id)) loadingSessions[id] = true
+                if (activeClient() != null && computer(id) != null && core.sessionsLoading(id)) loadingSessions[id] = true
                 else loadingSessions.remove(id)
             }
             is Change.Sessions -> applySessions(core, change.computerId)
-            is Change.Files -> files.changed(change.computerId)
+            is Change.Files -> if (activeClient() != null) files.changed(change.computerId)
         }
     }
 
@@ -257,19 +248,57 @@ class Store private constructor(private val ctx: Context, private val data: Samp
         stack.removeAll { it is Route.ChatR && it.id in ids }
     }
 
-    private fun clearAccount() {
-        deviceAccess.reset()
-        delivery.reset()
-        live?.clear()
-        directory.clear()
+    private fun applyAccount(core: Mobile) {
+        val current = core.account()
+        val next = accountTransition(login, current)
+        val wasIn = signedIn
+        login = next.login
+        account = current
+        if (next.reset) {
+            signedIn = false
+            clearAccount()
+        } else if (wasIn && !next.signedIn && !signingOut) {
+            pauseAccount()
+            delivery.reset()
+        }
+        signedIn = next.signedIn
+        if (!signedIn || signingOut) return
+        current.email?.let { email ->
+            userEmail = email
+            userName = email.substringBefore('@').replaceFirstChar { it.uppercase() }
+        }
+        if (!wasIn || next.reset) {
+            cloudAgents.connect { refresh -> core.agents(AgentsListener(refresh)) }
+            // The directories may have finished loading before the login callback.
+            apply(Change.Computers)
+            syncPush()
+        }
+    }
+
+    private fun pauseAccount() {
         history.stop()
-        userName = ""; userEmail = ""
-        screenExpanded = false; computerTab.clear()
-        personal.apply(emptyList()); personalIssue = null
-        loadingSessions.clear()
-        stack.clear(); folded.clear(); spaces.clear(); files.clear()
-        screens.clear()
         cloudAgents.clear()
+        live?.clear()
+        deviceAccess.reset()
+        screens.clear()
+    }
+
+    private fun clearAccount() {
+        pauseAccount()
+        delivery.reset()
+        directory.clear()
+        signInUrl = null
+        userName = ""
+        userEmail = ""
+        screenExpanded = false
+        computerTab.clear()
+        personal.apply(emptyList())
+        personalIssue = null
+        loadingSessions.clear()
+        stack.clear()
+        folded.clear()
+        spaces.clear()
+        files.clear()
         loadState = LoadState.Idle
         Notifications.clear(ctx)
     }
@@ -311,7 +340,7 @@ class Store private constructor(private val ctx: Context, private val data: Samp
     }
 
     /** Signed in with the computers loaded (sample: always). */
-    val askForNotifications get() = preview != null || (account?.state == AccountState.SIGNED_IN && loadState == LoadState.Ready)
+    val askForNotifications get() = preview != null || (signedIn && !signingOut && account?.state == AccountState.SIGNED_IN && loadState == LoadState.Ready)
 
     /** Pull to refresh: the computers, then each one's sessions. */
     fun reload() {
@@ -462,11 +491,7 @@ class Store private constructor(private val ctx: Context, private val data: Samp
 
     fun signOut() {
         if (signingOut) return
-        history.stop()
-        cloudAgents.clear()
-        live?.clear()
-        deviceAccess.reset()
-        screens.clear()
+        pauseAccount()
         val service = core
         if (service == null) {
             signedIn = false

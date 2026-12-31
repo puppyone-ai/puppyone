@@ -107,6 +107,7 @@ fn view_maps_signed_out_signing_in_error_and_signed_in_states() {
     let shared = shared_with(broker.clone());
     let initial = view(&shared);
     assert_eq!(initial.state, AccountState::SignedOut);
+    assert_eq!(initial.login, None);
     assert_eq!(initial.email, None);
     assert_eq!(initial.error, None);
 
@@ -131,9 +132,53 @@ fn view_maps_signed_out_signing_in_error_and_signed_in_states() {
     control.complete("alice");
     let signed = view(&shared);
     assert_eq!(signed.state, AccountState::SignedIn);
+    assert!(signed.login.is_some());
+    assert_eq!(signed.login, view(&shared).login);
+    broker.sign_out();
+    assert!(wait_for(Duration::from_secs(5), || view(&shared).login.is_none()));
+    control.complete("alice");
+    let replacement = view(&shared);
+    assert_eq!(replacement.email, signed.email);
+    assert_ne!(replacement.login, signed.login);
+    let next = account_transition(signed.login, replacement);
+    assert!(next.reset && next.signed_in);
     assert!(signed.email.as_deref().is_some_and(|e| e.contains("alice")));
 
     let (signed_broker, _browser2) = account_fixture();
     let signed_shared = shared_with(signed_broker);
     assert_eq!(view(&signed_shared).state, AccountState::SignedIn);
+}
+
+#[test]
+fn restoration_suspends_access_until_its_login_resumes_or_is_discarded() {
+    let snapshot = |state, login: Option<&str>| AccountInfo {
+        state,
+        login: login.map(str::to_owned),
+        email: Some("same@example.org".into()),
+        error: None,
+    };
+    let signed = snapshot(AccountState::SignedIn, Some("one"));
+    let first = account_transition(None, signed.clone());
+    assert!(first.signed_in && !first.reset);
+    let offline = account_transition(first.login, snapshot(AccountState::Offline, Some("one")));
+    assert!(offline.signed_in && !offline.reset);
+    let suspended = account_transition(offline.login, snapshot(AccountState::Restoring, None));
+    assert_eq!(suspended.login.as_deref(), Some("one"));
+    assert!(!suspended.signed_in && !suspended.reset);
+
+    let resumed = account_transition(suspended.login.clone(), signed);
+    assert!(resumed.signed_in && !resumed.reset);
+    for state in [AccountState::Blocked, AccountState::SignedOut, AccountState::SigningIn] {
+        let terminal = snapshot(state, Some("one"));
+        let end = account_transition(suspended.login.clone(), terminal.clone());
+        assert!(end.reset && !end.signed_in && end.login.is_none());
+        assert!(!account_transition(end.login, terminal).reset);
+    }
+    let missing = account_transition(suspended.login.clone(), snapshot(AccountState::Offline, None));
+    assert!(missing.reset && !missing.signed_in);
+    let successor = snapshot(AccountState::SignedIn, Some("two"));
+    let replaced = account_transition(suspended.login, successor.clone());
+    assert!(replaced.signed_in && replaced.reset);
+    let duplicate = account_transition(replaced.login, successor);
+    assert!(duplicate.signed_in && !duplicate.reset);
 }

@@ -122,7 +122,6 @@ final class ChatModelPickerTests: XCTestCase {
 
     func testReplyUsesOriginalProviderWithoutChangingStarterOrSending() async throws {
         let store = AppStore.sample()
-        store.signedIn = true
         store.directory.computers = [computer]
         let picker = store.workspace(computer.id).chats.draft.picker
         await load(picker, ModelFeed())

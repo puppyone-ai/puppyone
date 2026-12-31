@@ -82,7 +82,10 @@ final class WorkspaceChats {
         open.removeValue(forKey: id)?.leave()
     }
 
-    func shutdown() {
+    /// Only workspaces retained through a suspended login can resume.
+    func resume() { stopped = false }
+
+    func stopReaders() {
         stopped = true
         history.stop()
         chatCoalescer.cancelAll()

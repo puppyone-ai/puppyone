@@ -68,20 +68,22 @@ extension AppStore {
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
     }
 
+    /// Stop network readers and input before the push withdrawal can suspend.
+    /// Keep drafts and navigation while restoring the same login.
+    func pauseAccount() {
+        backend.agents?.disconnectAgents()
+        workspaces.values.forEach { $0.stopReaders() }
+        deviceAccess?.reset()
+        pushRevision += 1
+        pushReady = false
+        ActivityTokens.reset()
+    }
+
     func signOut() {
         guard !signingOut else { return }
         signingOut = true
-        // Stop live readers and input immediately, before push unregistration awaits.
-        for workspace in workspaces.values {
-            workspace.chats.history.stop()
-            workspace.chats.draft.picker.stop(clear: true)
-            workspace.closeScreen()
-        }
-        deviceAccess?.reset()
-        pushRevision += 1
+        pauseAccount()
         let revision = pushRevision
-        pushReady = false
-        ActivityTokens.reset()
         guard let token = pushToken, let service = backend as? any PushRegistration else {
             backend.account.signOut()
             return

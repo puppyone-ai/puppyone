@@ -224,7 +224,7 @@ final class RefreshPipelineTests: XCTestCase {
 
         let task = Task { await store.chats(for: "c1")?.refreshChatAsync("c1") }
         await handle.waitUntilPending(1)
-        store.backendDidUpdateAccount(AccountInfo(state: .signedOut, email: nil, error: nil), signedIn: false)
+        store.backendDidUpdateAccount(AccountInfo(state: .signedOut, login: nil, email: nil, error: nil))
 
         XCTAssertFalse(store.signedIn)
         XCTAssertTrue(handle.left)

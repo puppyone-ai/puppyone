@@ -76,7 +76,7 @@ final class SignInTests: XCTestCase {
                 startError: nil,
                 loadState: .idle,
                 signedIn: signedIn,
-                account: AccountInfo(state: accountState, email: email, error: nil),
+                account: AccountInfo(state: accountState, login: signedIn ? "first" : nil, email: email, error: nil),
                 user: UserInfo(name: "", email: email ?? ""),
                 plan: nil,
                 computers: [],
@@ -186,7 +186,7 @@ final class SignInTests: XCTestCase {
         XCTAssertEqual(backend.signInCalls, 1)
 
         let url = try XCTUnwrap(URL(string: "https://puppyone.ai/login?code_challenge=abc"))
-        store.backendDidUpdateAccount(AccountInfo(state: .signingIn, email: nil, error: nil), signedIn: false)
+        store.backendDidUpdateAccount(AccountInfo(state: .signingIn, login: nil, email: nil, error: nil))
         store.backendDidOpenSignInURL(url)
         XCTAssertEqual(store.account?.state, .signingIn)
         XCTAssertEqual(store.signInURL, url)
@@ -196,8 +196,7 @@ final class SignInTests: XCTestCase {
         // Callback succeeds: browser closes, user profile derives display name from email.
         store.backendDidOpenSignInURL(nil)
         store.backendDidUpdateAccount(
-            AccountInfo(state: .signedIn, email: "alice@puppyone.ai", error: nil),
-            signedIn: true
+            AccountInfo(state: .signedIn, login: "first", email: "alice@puppyone.ai", error: nil)
         )
         XCTAssertNil(store.signInURL)
         XCTAssertTrue(store.signedIn)
@@ -218,7 +217,7 @@ final class SignInTests: XCTestCase {
         let store = AppStore(backend: backend, preferences: Preferences.ephemeral())
         let url = try XCTUnwrap(URL(string: "https://puppyone.ai/login"))
 
-        store.backendDidUpdateAccount(AccountInfo(state: .signingIn, email: nil, error: nil), signedIn: false)
+        store.backendDidUpdateAccount(AccountInfo(state: .signingIn, login: nil, email: nil, error: nil))
         store.backendDidOpenSignInURL(url)
         XCTAssertEqual(store.signInURL, url)
 
@@ -257,8 +256,10 @@ final class SignInTests: XCTestCase {
 
         store.signOut()
         XCTAssertEqual(backend.signOutCalls, 1)
+        XCTAssertEqual(handle.leaveCount, 1)
+        XCTAssertTrue(space.chats.open.isEmpty)
 
-        store.backendDidUpdateAccount(AccountInfo(state: .signedOut, email: nil, error: nil), signedIn: false)
+        store.backendDidUpdateAccount(AccountInfo(state: .signedOut, login: nil, email: nil, error: nil))
 
         XCTAssertFalse(store.signedIn)
         XCTAssertEqual(handle.leaveCount, 1)
@@ -304,8 +305,7 @@ final class SignInTests: XCTestCase {
 
         let expiryMessage = "Sign-in credentials expired or were revoked. Sign in again."
         store.backendDidUpdateAccount(
-            AccountInfo(state: .signedOut, email: nil, error: expiryMessage),
-            signedIn: false
+            AccountInfo(state: .signedOut, login: nil, email: nil, error: expiryMessage)
         )
 
         XCTAssertFalse(store.signedIn)
@@ -333,29 +333,74 @@ final class SignInTests: XCTestCase {
         store.navigator.path = [.computer("comp-1")]
 
         // Offline keeps the user signed in and retains computers, but pauses notification prompting.
-        store.backendDidUpdateAccount(AccountInfo(state: .offline, email: "alice@puppyone.ai", error: nil), signedIn: true)
+        store.backendDidUpdateAccount(AccountInfo(state: .offline, login: "first", email: "alice@puppyone.ai", error: nil))
         XCTAssertTrue(store.signedIn)
         XCTAssertEqual(store.directory.computers.count, 1)
         XCTAssertEqual(store.navigator.path, [.computer("comp-1")])
         XCTAssertFalse(store.askForNotifications)
 
         // Restoring must not wipe loaded state while checking a saved session.
-        store.backendDidUpdateAccount(AccountInfo(state: .restoring, email: nil, error: nil), signedIn: false)
+        store.backendDidUpdateAccount(AccountInfo(state: .restoring, login: nil, email: nil, error: nil))
         XCTAssertFalse(store.signedIn)
         XCTAssertEqual(store.directory.computers.count, 1)
         XCTAssertEqual(store.navigator.path, [.computer("comp-1")])
 
         // Transitioning from signed-in to blocked (Keychain unavailable) wipes state and keeps error.
-        store.backendDidUpdateAccount(AccountInfo(state: .signedIn, email: "alice@puppyone.ai", error: nil), signedIn: true)
+        store.backendDidUpdateAccount(AccountInfo(state: .signedIn, login: "first", email: "alice@puppyone.ai", error: nil))
         store.backendDidUpdateAccount(
-            AccountInfo(state: .blocked, email: nil, error: "Secure storage unavailable"),
-            signedIn: false
+            AccountInfo(state: .blocked, login: nil, email: nil, error: "Secure storage unavailable")
         )
         XCTAssertFalse(store.signedIn)
         XCTAssertEqual(store.account?.state, .blocked)
         XCTAssertEqual(store.account?.error, "Secure storage unavailable")
         XCTAssertTrue(store.directory.computers.isEmpty)
         XCTAssertTrue(store.navigator.path.isEmpty)
+    }
+
+    func testFailedRestoreCannotLeavePriorWorkspacesOrPlacesAttached() {
+        let backend = FakeAccountBackend(signedIn: true, accountState: .signedIn, email: "alice@example.org")
+        let store = AppStore(backend: backend, preferences: Preferences.ephemeral())
+        store.backendDidUpdateComputers([makeComputer("pc")], spaces: [], loadState: .ready)
+        store.navigator.path = [.computer("pc")]
+        let handle = TrackingChatHandle()
+        store.workspace("pc").chats.open["old"] = handle
+        store.backendDidUpdateAccount(AccountInfo(state: .restoring, login: nil, email: nil, error: nil))
+        XCTAssertEqual(handle.leaveCount, 1)
+        XCTAssertEqual(store.directory.computers.count, 1)
+        XCTAssertFalse(store.signedIn)
+        store.backendDidUpdateAccount(AccountInfo(state: .blocked, login: nil, email: nil, error: "Unavailable"))
+        XCTAssertEqual(store.account?.error, "Unavailable")
+        XCTAssertTrue(store.directory.computers.isEmpty)
+        XCTAssertTrue(store.workspaces.isEmpty)
+        XCTAssertTrue(store.navigator.path.isEmpty)
+        XCTAssertEqual(handle.leaveCount, 1)
+    }
+
+    func testDirectReplacementWithSameEmailResetsExactlyOnce() {
+        let email = "alice@example.org"
+        let backend = FakeAccountBackend(signedIn: true, accountState: .signedIn, email: email)
+        let store = AppStore(backend: backend, preferences: Preferences.ephemeral())
+        store.backendDidUpdateComputers([makeComputer("pc")], spaces: [], loadState: .ready)
+        store.navigator.path = [.computer("pc")]
+        store.directory.folded.insert("pc")
+        store.computerAgents["pc"] = makeAgentsInfo("pc")
+        let handle = TrackingChatHandle()
+        store.workspace("pc").chats.open["old"] = handle
+        let second = AccountInfo(state: .signedIn, login: "second", email: email, error: nil)
+        store.backendDidUpdateAccount(second)
+        XCTAssertTrue(store.signedIn)
+        XCTAssertEqual(store.user.email, email)
+        XCTAssertEqual(handle.leaveCount, 1)
+        XCTAssertTrue(store.directory.computers.isEmpty)
+        XCTAssertTrue(store.directory.folded.isEmpty)
+        XCTAssertTrue(store.computerAgents.isEmpty)
+        XCTAssertTrue(store.navigator.path.isEmpty)
+        XCTAssertFalse(store.askForNotifications)
+
+        store.backendDidUpdateComputers([makeComputer("new")], spaces: [], loadState: .ready)
+        store.backendDidUpdateAccount(second)
+        XCTAssertEqual(store.directory.computers.map(\.id), ["new"])
+        XCTAssertTrue(store.askForNotifications)
     }
 
     // MARK: - SampleBackend round-trip

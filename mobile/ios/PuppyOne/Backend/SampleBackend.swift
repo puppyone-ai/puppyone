@@ -141,15 +141,13 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
 
     func signIn() {
         sink?.backendDidUpdateAccount(
-            AccountInfo(state: .signedIn, email: sampleUser.email, error: nil),
-            signedIn: true
+            AccountInfo(state: .signedIn, login: "preview", email: sampleUser.email, error: nil)
         )
     }
 
     func signOut() {
         sink?.backendDidUpdateAccount(
-            AccountInfo(state: .signedOut, email: sampleUser.email, error: nil),
-            signedIn: false
+            AccountInfo(state: .signedOut, login: nil, email: sampleUser.email, error: nil)
         )
     }
 

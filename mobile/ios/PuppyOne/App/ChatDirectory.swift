@@ -131,6 +131,7 @@ final class ChatDirectory {
         computers = []
         spaces = []
         chatsById = [:]
+        folded.removeAll()
         chatOrder = []
         presence = [:]
         syncedAt = nil

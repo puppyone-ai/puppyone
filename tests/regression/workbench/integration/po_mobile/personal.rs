@@ -462,7 +462,7 @@ fn a_snapshot_between_login_and_the_async_reset_never_reuses_the_previous_direct
     let rt = runtime::get();
     assert_eq!(rt.block_on(mobile.personal_computers()).unwrap().len(), 1);
     assert_eq!(mobile.machine_snapshot().personal.len(), 1);
-    // No listener in this fixture. Exercise precisely the gap before AccountReset.
+    // No listener in this fixture. Exercise precisely the gap before the account notification.
     auth::sign_in_again(&mobile.shared.broker, ACCOUNT);
     let current = mobile.machine_snapshot();
     assert!(current.personal.is_empty());

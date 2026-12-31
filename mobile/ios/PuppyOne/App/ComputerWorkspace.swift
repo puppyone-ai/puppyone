@@ -55,8 +55,8 @@ final class ComputerWorkspace {
         if let current, agents.contains(current) { draft.folder = current }
     }
 
-    func shutdown() {
-        chats.shutdown()
+    func stopReaders() {
+        chats.stopReaders()
         files.endVisit()
         closeScreen()
     }
