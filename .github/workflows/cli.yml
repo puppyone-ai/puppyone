@@ -65,6 +65,14 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends pkg-config libssl-dev libdbus-1-dev
       - run: cargo build --locked --release -p po-client --features headless-cli --bin puppyone-headless-cli
+      - name: Build standalone Apps Server
+        run: cargo build --locked --release -p puppyone-server --bin puppyone-server --no-default-features --features files,apps
+      - name: Verify local Apps over production IPC
+        run: node cli/tools/accept-apps.mjs target/release/puppyone-headless-cli${{ matrix.suffix }} target/release/puppyone-server${{ matrix.suffix }}
+      # Debian builds run as root. Test both privileged refusal and real user access.
+      - name: Verify Apps grants as an unprivileged Linux user
+        if: runner.os == 'Linux'
+        run: runuser -u nobody -- "$(command -v node)" cli/tools/accept-apps.mjs target/release/puppyone-headless-cli target/release/puppyone-server
       - run: node cli/tools/runtime.mjs stage target/release/puppyone-headless-cli${{ matrix.suffix }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
