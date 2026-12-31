@@ -15,7 +15,10 @@ pub(super) struct Personal {
 
 impl Personal {
     pub(super) fn new(shared: &Shared, target: &crate::MachineTarget) -> Result<Self, MobileError> {
-        let device = target.device_id().ok_or(MobileError::Configuration)?.to_owned();
+        let device = target
+            .device_id()
+            .ok_or(MobileError::Configuration)?
+            .to_owned();
         let account = shared
             .broker
             .signed_in_binding()
@@ -58,7 +61,9 @@ impl Personal {
         let state = shared.places();
         state.belongs_to(&self.account)
             && state.peers.admission(&self.device) == Some(&self.admission)
-            && state.peers.peer(&self.device)
+            && state
+                .peers
+                .peer(&self.device)
                 .is_some_and(|p| ScreenClient::for_device(p.device).as_ref() == Some(&self.client))
     }
 }

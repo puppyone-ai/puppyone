@@ -16,12 +16,21 @@ pub struct CreationOptions {
 #[uniffi::export]
 pub fn creation_options(spaces: Vec<SpaceInfo>, selected_id: Option<String>) -> CreationOptions {
     let allowed = CreationDestinations::from_permissions(
-        spaces.iter().map(|space| (space.id.as_str(), space.can_create_projects)),
+        spaces
+            .iter()
+            .map(|space| (space.id.as_str(), space.can_create_projects)),
     );
     let selected = allowed.selection(selected_id.as_deref());
     CreationOptions {
-        choices: spaces.iter().filter(|s| allowed.contains(&s.id)).cloned().collect(),
-        selected: spaces.iter().find(|s| Some(s.id.as_str()) == selected).cloned(),
+        choices: spaces
+            .iter()
+            .filter(|s| allowed.contains(&s.id))
+            .cloned()
+            .collect(),
+        selected: spaces
+            .iter()
+            .find(|s| Some(s.id.as_str()) == selected)
+            .cloned(),
     }
 }
 

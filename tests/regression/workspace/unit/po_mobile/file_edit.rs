@@ -9,7 +9,11 @@ fn registry_does_not_grant_writes_for_unknown_or_office_files() {
     for file in [
         "a.mdx", "a.docx", "a.xlsx", "a.nope", "a.html", "a.pdf", "a.png",
     ] {
-        assert_eq!(ws.mobile_editor(file).kind(), FileEditorKind::Preview, "{file}");
+        assert_eq!(
+            ws.mobile_editor(file).kind(),
+            FileEditorKind::Preview,
+            "{file}"
+        );
     }
     for (file, kind) in [
         ("a.md", FileEditorKind::Markdown),

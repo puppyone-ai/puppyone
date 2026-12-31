@@ -158,7 +158,10 @@ fn picker_only_suggests_an_unambiguous_writable_destination_for_a_new_selection(
     assert_eq!(allowed.selection(None), None);
     assert_eq!(allowed.selection(Some("b")), None);
     assert_eq!(allowed.selection(Some("c")), Some("c"));
-    assert_eq!(creatable_organizations(&spaces), [("a".into(), "a".into()), ("c".into(), "c".into())]);
+    assert_eq!(
+        creatable_organizations(&spaces),
+        [("a".into(), "a".into()), ("c".into(), "c".into())]
+    );
     spaces[4].can_create_projects = false;
     let allowed = CreationDestinations::from_memberships(&spaces);
     assert_eq!(allowed.selection(None), Some("a"));
