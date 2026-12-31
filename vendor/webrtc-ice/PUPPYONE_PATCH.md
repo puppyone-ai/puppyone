@@ -9,3 +9,17 @@ The regression in `src/agent/agent_stun_send_test.rs` checks that a relay write 
 ```sh
 cargo test --manifest-path vendor/webrtc-ice/Cargo.toml --lib agent_stun_send_test
 ```
+
+# Direct connections behind a TUN proxy
+
+In `src/agent/agent_gather.rs`, server reflexive candidates are gathered from every local interface as well as the unspecified address. The unspecified address follows the default route, which a TUN proxy or VPN owns; many of them drop UDP, so upstream finds no public address although the physical interface has one.
+
+In `src/agent/agent_config.rs`, a candidate pair is checked for 10 s instead of 1.4 s before it fails. The two sides start checking a signaling round trip apart, and a stateful firewall drops the first side's checks until the second side sends its own.
+
+The regression in `src/agent/agent_gather_test.rs` checks that every interface gathers.
+
+# Windows reports unreachable peers on receive
+
+In `src/agent/agent_internal.rs`, the receive loop of a candidate continues after `ConnectionReset`. On Windows a UDP socket returns it (WSAECONNRESET, 10054) when an earlier datagram met a closed port, which checking a peer's private addresses does routinely. Upstream ends the loop, and the candidate never hears another packet.
+
+`puppyone-cloud/backend/agent-worker/screen/stream/vendor/webrtc-ice` is a copy of this directory.

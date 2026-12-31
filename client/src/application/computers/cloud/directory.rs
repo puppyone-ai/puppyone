@@ -378,6 +378,8 @@ impl Creation {
             login: self.login,
             access_epoch: self.access_epoch,
             entry: CloudEntry {
+                // This path never asks for Windows; the next listing says what it is.
+                windows: false,
                 capabilities_known: !created.capabilities.is_empty(),
                 can_rename: created.can("project.settings.manage"),
                 can_delete: created.can("project.delete"),

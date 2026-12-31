@@ -163,6 +163,17 @@ fn disabled_screens_contribute_nothing_and_refusals_are_told_apart() {
 }
 
 #[test]
+fn settings_body_sends_the_operating_system_chosen_at_creation() {
+    assert_eq!(
+        settings_body(&SandboxSettings {
+            platform: Some("windows"),
+            ..Default::default()
+        }),
+        Some(serde_json::json!({"platform": "windows"}))
+    );
+}
+
+#[test]
 fn settings_body_sends_only_the_settings_given() {
     assert_eq!(settings_body(&SandboxSettings::default()), None);
     assert_eq!(

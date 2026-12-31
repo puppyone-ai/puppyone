@@ -125,6 +125,18 @@ fn conflicting_canonical_or_registration_addresses_never_depend_on_wire_order() 
 }
 
 #[test]
+fn a_projects_cloud_computers_share_its_address_and_all_stay_listed() {
+    let mut files = computer();
+    files["device_id"] = json!(format!("vm:{DEVICE}"));
+    let mut agents = files.clone();
+    agents["id"] = json!(OTHER);
+    let listed = parse_catalog(&json!({"devices": [files, agents]})).unwrap();
+    let ids: Vec<_> = listed.iter().map(|d| d.registration()).collect();
+    assert_eq!(ids, [REGISTRATION, OTHER]);
+    assert!(listed.iter().all(|d| d.matches_address(&format!("vm:{DEVICE}"))));
+}
+
+#[test]
 fn rollout_and_malformed_grants_never_hide_the_machine_or_add_permissions() {
     let mut dir = ComputerDirectory::default();
     let mut row = computer();

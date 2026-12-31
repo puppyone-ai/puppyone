@@ -513,3 +513,33 @@ async fn test_vnet_gather_muxed_udp() -> Result<()> {
 
     Ok(())
 }
+
+/// The default route may belong to a TUN proxy without UDP, so the STUN server
+/// has to be asked from each interface as well as the unspecified address.
+#[tokio::test]
+async fn srflx_gathering_asks_from_every_interface() -> Result<()> {
+    let net = Arc::new(net::Net::new(None));
+    let ips = local_interfaces(&net, &None, &None, &[NetworkType::Udp4], false).await;
+    let Some(ip) = ips.iter().next() else {
+        return Ok(()); // no network here
+    };
+    let server = UdpSocket::bind((*ip, 0)).await?;
+    let agent = Agent::new(AgentConfig {
+        network_types: vec![NetworkType::Udp4],
+        candidate_types: vec![CandidateType::ServerReflexive],
+        urls: vec![Url::parse_url(&format!("stun:{}", server.local_addr()?))?],
+        ..Default::default()
+    })
+    .await?;
+    agent.on_candidate(Box::new(|_| Box::pin(async {})));
+    agent.gather_candidates()?;
+
+    let mut sources = std::collections::HashSet::new();
+    let mut packet = [0u8; 1500];
+    while sources.len() < 2 {
+        let received = tokio::time::timeout(Duration::from_secs(3), server.recv_from(&mut packet));
+        let (_, from) = received.await.expect("a second source asks")?;
+        sources.insert(from.port());
+    }
+    agent.close().await
+}

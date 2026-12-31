@@ -368,6 +368,14 @@ impl ServerService {
     pub fn has_state(dir: &Path) -> bool {
         dir.join("host-sharing.json").exists()
     }
+    /// Only a cloud computer's owner signs an Agent in without a sandbox.
+    fn owner_sign_in(&self) -> Option<Arc<dyn super::process_channel::Execution>> {
+        (self.authority == super::access::AgentAuthority::CloudOwner).then(|| {
+            Arc::new(super::process_channel::OwnerSignIn {
+                search_dirs: crate::platform::environment::search_dirs(),
+            }) as _
+        })
+    }
     fn sharing(&self) -> Sharing {
         let mut sharing = self.sharing.lock().unwrap();
         sharing
@@ -618,7 +626,8 @@ impl ServerService {
             self.modules
                 .terminal
                 .zip(self.sandbox.clone())
-                .map(|(create, sandbox)| create(sandbox)),
+                .map(|(create, sandbox)| create(sandbox))
+                .or_else(|| self.owner_sign_in()),
             self.modules.files,
         );
         if self.authority == super::access::AgentAuthority::PersonalOwner {

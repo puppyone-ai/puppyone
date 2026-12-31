@@ -9,7 +9,7 @@ use std::{
 use tokio::sync::{mpsc, watch};
 
 pub use po_platform::platform::sandbox::{
-    Execution, FolderSandbox, Mechanism, Prepared, Pty, Run, agent_state_paths, bubblewrap_args,
+    Execution, FolderSandbox, Mechanism, OwnerSignIn, Prepared, Pty, Run, agent_state_paths, bubblewrap_args,
     seatbelt_profile,
 };
 

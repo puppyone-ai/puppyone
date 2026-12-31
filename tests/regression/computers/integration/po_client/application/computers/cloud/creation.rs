@@ -33,7 +33,8 @@ impl services::Transport for Cloud {
                 Ok(project("org"))
             }
             "/projects/computer/workbench/sandbox" => {
-                assert_eq!(req.body, Some(json!({"desktop":true})));
+                let body = req.body.unwrap();
+                assert!(body == json!({"desktop":true}) || body == json!({"platform":"windows"}));
                 Ok(json!({"data":{"desktop":true}}))
             }
             "/projects/computer" => {
@@ -97,6 +98,24 @@ fn desktop_setting_precedes_launch_and_retries_keep_the_same_intent() {
             "POST /projects/",
             "PUT /projects/computer/workbench/sandbox",
             "POST /projects/"
+        ]
+    );
+}
+
+#[test]
+fn windows_is_chosen_on_the_private_computer_before_anyone_is_invited() {
+    let cloud = Arc::new(Cloud::default());
+    let owner = store();
+    let project = intent(&cloud, &owner).create_private().unwrap();
+    project.run_windows().unwrap();
+    assert!(!project.invite_selected(&["user".into()], &[]).unwrap());
+    assert_eq!(
+        *cloud.calls.lock().unwrap(),
+        [
+            "POST /projects/",
+            "PUT /projects/computer",
+            "PUT /projects/computer/workbench/sandbox",
+            "POST /projects/computer/members"
         ]
     );
 }

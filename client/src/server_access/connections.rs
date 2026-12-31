@@ -297,7 +297,8 @@ impl ServerConnections {
     /// Bind the exact target before passing a folder-only handle to a client.
     /// A new login uses a new pool. Reconnection must never change devices.
     pub fn bind_folder(&self, device: &str, folder: &str) -> Result<(), ServerError> {
-        if !valid_id(device) || !valid_id(folder) {
+        // A cloud computer's stable address is `vm:<project>`, not a UUID.
+        if !valid_id(device.strip_prefix("vm:").unwrap_or(device)) || !valid_id(folder) {
             return Err(ServerError::new("invalid_request"));
         }
         let mut bindings = self.devices_by_folder.lock().unwrap();

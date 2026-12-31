@@ -80,7 +80,9 @@ impl<'a> Summary<'a> {
         let is_command = command.is_some()
             || python
             || (approval.kind == "command" && body.is_some() && !show_title);
-        let title = if show_title {
+        let title = if show_title && title == "Operate this computer's desktop" {
+            t("agent.approval.operateDesktop")
+        } else if show_title {
             title
         } else if python {
             t("agent.approval.runPython")

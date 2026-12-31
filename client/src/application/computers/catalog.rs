@@ -337,7 +337,9 @@ pub(super) fn unique_devices(devices: Vec<Device>) -> Vec<Device> {
     let mut offline = HashSet::new();
     for (index, device) in devices.iter().enumerate() {
         let managed = device.managed_by.is_some();
-        for address in [device.id.as_str(), device.registration()] {
+        // The machines of one project share its `vm:` address.
+        let id = if managed { device.registration() } else { &device.id };
+        for address in [id, device.registration()] {
             let key = (managed, address.to_ascii_lowercase());
             let first = *addresses.entry(key).or_insert(index);
             if first != index {

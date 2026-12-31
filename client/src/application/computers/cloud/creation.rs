@@ -136,6 +136,18 @@ impl PrivateProject {
         &self.project
     }
 
+    /// Before the first start: it decides which computer is made.
+    pub fn run_windows(&self) -> services::Result<()> {
+        self.scope.check()?;
+        let settings = SandboxSettings {
+            platform: Some("windows"),
+            ..Default::default()
+        };
+        self.client
+            .update_project_sandbox(&self.project, &settings)
+            .map(drop)
+    }
+
     pub fn invite_selected(self, user_ids: &[String], emails: &[String]) -> services::Result<bool> {
         let mut needs_seat = false;
         for uid in user_ids {

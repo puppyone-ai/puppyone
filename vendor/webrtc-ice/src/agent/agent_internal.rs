@@ -1175,6 +1175,13 @@ impl AgentInternal {
                             n = num;
                             src_addr = src;
                        }
+                       // Windows reports an ICMP "port unreachable" for an earlier
+                       // send on the next receive. The socket is still good.
+                       Err(util::Error::Io(err))
+                           if err.0.kind() == std::io::ErrorKind::ConnectionReset =>
+                       {
+                           continue
+                       }
                        Err(err) => return Err(Error::Other(err.to_string())),
                    }
                },

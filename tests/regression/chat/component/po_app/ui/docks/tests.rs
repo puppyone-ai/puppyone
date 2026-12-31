@@ -203,6 +203,27 @@ fn the_approval_dock_offers_every_decision_once_and_states_its_scope(cx: &mut Te
 }
 
 #[gpui::test]
+fn a_desktop_action_says_what_it_will_do(cx: &mut TestAppContext) {
+    let (view, _decisions, cx) = setup(cx);
+    let action = r#"launch_app {"name":"notepad.exe"}"#;
+    show(
+        &view,
+        cx,
+        approval(json!({"kind": "tool", "title": "Operate this computer's desktop", "reason": action})),
+        1,
+        false,
+    );
+    assert!(
+        cx.debug_bounds("agent-approval-title:Operate this computer’s desktop?")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds(leak(format!("agent-approval-detail:{action}")))
+            .is_some()
+    );
+}
+
+#[gpui::test]
 fn title_only_script_stays_compact_and_copies_verbatim_at_narrow_width(cx: &mut TestAppContext) {
     let (view, decisions, cx) = setup(cx);
     view.update(cx, |v, cx| v.set_column(330., cx));

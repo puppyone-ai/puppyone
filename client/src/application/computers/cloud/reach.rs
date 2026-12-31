@@ -142,7 +142,7 @@ pub fn is_missing_server(error: &SessionPortError) -> bool {
 
 /// The device `id` once it is online with a folder to share.
 fn answering(devices: &[Device], id: &str) -> Option<CloudComputerEndpoint> {
-    let device = devices.iter().find(|d| d.id.eq_ignore_ascii_case(id))?;
+    let device = devices.iter().find(|d| d.matches_address(id))?;
     let folder = device.resolve_folder(None, Capability::Agent)?;
     Some(CloudComputerEndpoint {
         device_id: device.id.clone(),

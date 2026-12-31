@@ -64,6 +64,8 @@ pub struct CloudEntry {
     /// The space that holds it (`org_id`), when the catalog states it.
     pub org: Option<String>,
     pub updated: Option<i64>,
+    /// `computer_platform`: runs Windows; anything else is Linux.
+    pub windows: bool,
     /// False for a missing or malformed capability list. An explicit empty
     /// list is a verified denial, even though both cases grant no actions.
     pub capabilities_known: bool,
@@ -115,6 +117,7 @@ pub fn parse_projects(value: &Value) -> Vec<CloudEntry> {
                 name: p["name"].as_str().unwrap_or("Cloud computer").to_owned(),
                 org: identity.owner.map(|o| o.0.to_owned()),
                 updated: parse_time(&p["updated_at"]),
+                windows: p["computer_platform"] == "windows",
                 capabilities_known: capabilities.is_some(),
                 can_rename: allows("project.settings.manage"),
                 can_delete: allows("project.delete"),

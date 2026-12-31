@@ -101,7 +101,7 @@
       "method": "POST",
       "path": "/api/v1/auth/default-space",
       "sources": [
-        "client/src/cloud_access/organizations/mod.rs:202"
+        "client/src/cloud_access/organizations/mod.rs:206"
       ]
     },
     {
@@ -115,7 +115,7 @@
       "method": "POST",
       "path": "/api/v1/auth/personal-space",
       "sources": [
-        "client/src/cloud_access/organizations/mod.rs:206"
+        "client/src/cloud_access/organizations/mod.rs:210"
       ]
     },
     {
@@ -376,15 +376,15 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/folders",
       "sources": [
-        "server/runtime/src/service.rs:1054",
-        "server/runtime/src/service.rs:1163"
+        "server/runtime/src/service.rs:1063",
+        "server/runtime/src/service.rs:1172"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "server/runtime/src/service.rs:1245"
+        "server/runtime/src/service.rs:1254"
       ]
     },
     {
@@ -469,7 +469,7 @@
       "path": "/api/v1/organizations/",
       "sources": [
         "client/src/cloud_access/billing/mod.rs:689",
-        "client/src/cloud_access/organizations/mod.rs:192",
+        "client/src/cloud_access/organizations/mod.rs:196",
         "client/src/cloud_access/projects/publication/api.rs:323"
       ]
     },
@@ -477,15 +477,15 @@
       "method": "POST",
       "path": "/api/v1/organizations/",
       "sources": [
-        "client/src/cloud_access/organizations/mod.rs:88"
+        "client/src/cloud_access/organizations/mod.rs:92"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/organizations/{param}",
       "sources": [
-        "client/src/cloud_access/organizations/mod.rs:104",
-        "client/src/cloud_access/organizations/mod.rs:116"
+        "client/src/cloud_access/organizations/mod.rs:108",
+        "client/src/cloud_access/organizations/mod.rs:120"
       ]
     },
     {
@@ -499,42 +499,42 @@
       "method": "POST",
       "path": "/api/v1/organizations/{param}/invite",
       "sources": [
-        "client/src/cloud_access/organizations/mod.rs:151"
+        "client/src/cloud_access/organizations/mod.rs:155"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/organizations/{param}/members",
       "sources": [
-        "client/src/cloud_access/organizations/mod.rs:130"
+        "client/src/cloud_access/organizations/mod.rs:134"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/organizations/{param}/members/{param}",
       "sources": [
-        "client/src/cloud_access/organizations/mod.rs:176"
+        "client/src/cloud_access/organizations/mod.rs:180"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/organizations/{param}/members/{param}/role",
       "sources": [
-        "client/src/cloud_access/organizations/mod.rs:166"
+        "client/src/cloud_access/organizations/mod.rs:170"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/organizations/{param}/ownership/transfer",
       "sources": [
-        "client/src/cloud_access/organizations/mod.rs:181"
+        "client/src/cloud_access/organizations/mod.rs:185"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/",
       "sources": [
-        "client/src/cloud_access/catalog.rs:81"
+        "client/src/cloud_access/catalog.rs:83"
       ]
     },
     {
@@ -741,7 +741,7 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench",
       "sources": [
-        "client/src/cloud_access/computers/sandbox.rs:267",
+        "client/src/cloud_access/computers/sandbox.rs:270",
         "client/src/cloud_access/workbench/mod.rs:72",
         "client/src/cloud_access/workbench/opening.rs:508",
         "client/src/cloud_access/workbench/opening.rs:531",
@@ -811,7 +811,7 @@
       "method": "PUT",
       "path": "/api/v1/projects/{param}/workbench/sandbox",
       "sources": [
-        "client/src/cloud_access/computers/sandbox.rs:329",
+        "client/src/cloud_access/computers/sandbox.rs:335",
         "client/src/cloud_access/projects/mod.rs:262"
       ]
     },
@@ -819,7 +819,7 @@
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/screen/session",
       "sources": [
-        "client/src/cloud_access/computers/sandbox.rs:439"
+        "client/src/cloud_access/computers/sandbox.rs:445"
       ]
     }
   ],

@@ -339,3 +339,27 @@ async fn a_silent_subscription_rechecks_only_its_run_and_never_blocks_final_push
     .await;
     task.await.unwrap();
 }
+
+/// A chat reopened from the Cloud's history and then continued: the machine
+/// lists the same turns under its own ids, and in their real order.
+#[test]
+fn the_machines_list_replaces_the_clouds_copy_of_the_same_turns() {
+    let sessions = RunSessions::new(None);
+    let run = |id: &str| DurableRun {
+        id: id.into(),
+        session_id: "s".into(),
+        state: DurableRunState::Succeeded,
+        ..Default::default()
+    };
+    sessions.track_history("s", &[run("turn-1")]);
+    sessions.track(&run("host-run-2"));
+    sessions.install_listing("s", &[run("host-run-1"), run("host-run-2")]);
+    let ids = |sessions: &RunSessions| -> Vec<String> {
+        sessions.runs("s").into_iter().map(|r| r.id).collect()
+    };
+    assert_eq!(ids(&sessions), ["host-run-1", "host-run-2"]);
+    // A turn sent since the list was read stays, after what it follows.
+    sessions.track(&run("host-run-3"));
+    sessions.install_listing("s", &[run("host-run-1"), run("host-run-2")]);
+    assert_eq!(ids(&sessions), ["host-run-1", "host-run-2", "host-run-3"]);
+}
