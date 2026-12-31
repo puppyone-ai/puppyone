@@ -43,6 +43,10 @@ impl Resources {
     }
 }
 
+pub(in crate::app) fn local_phone_saved(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
+    Devices::saved_phone(preferences, cx).is_some()
+}
+
 pub(super) struct Devices {
     owner: Option<(AttachmentOwner, AttachmentId)>,
     #[cfg(any(test, feature = "dev-capture"))]

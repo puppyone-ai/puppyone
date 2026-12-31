@@ -1,6 +1,6 @@
 //! Hidden top-level message owner: receives TaskbarCreated even with zero
 //! project windows. All native calls run on the existing GPUI UI thread.
-use super::{Action, Menu, Row, icon};
+use super::{Action, Item, Menu, Row, Then, mark};
 use async_channel::Sender;
 use std::{cell::RefCell, rc::Rc};
 use windows::{
@@ -98,7 +98,7 @@ impl Owner {
 
     fn publish(&self, add: bool) -> bool {
         let menu = self.menu.borrow().clone();
-        let Some(png) = icon(menu.badge) else {
+        let Some(png) = mark::notification(menu.count > 0, menu.away) else {
             return false;
         };
         let mut data = self.data();
@@ -127,20 +127,12 @@ impl Owner {
     fn popup(&self) {
         let menu = self.menu.borrow().clone();
         // SAFETY: the menu is owned here until tracking returns. Every string
-        // is NUL terminated and copied by AppendMenuW. IDs index this snapshot.
+        // is NUL terminated and copied by AppendMenuW. IDs index `actions`.
         unsafe {
-            let Ok(popup) = CreatePopupMenu() else { return };
-            for (i, row) in menu.rows.iter().enumerate() {
-                let (label, flags) = match row {
-                    Row::Separator => ("", MF_SEPARATOR),
-                    Row::Label(s) => (s.as_str(), MF_STRING | MF_GRAYED),
-                    Row::Item(s, _, checked) => {
-                        (s.as_str(), if *checked { MF_CHECKED } else { MF_STRING })
-                    }
-                };
-                let text: Vec<u16> = label.replace('&', "&&").encode_utf16().chain([0]).collect();
-                let _ = AppendMenuW(popup, flags, i + 1, PCWSTR(text.as_ptr()));
-            }
+            let mut actions = vec![];
+            let Some(popup) = build(&menu.rows, &mut actions) else {
+                return;
+            };
             let mut p = POINT::default();
             let _ = GetCursorPos(&mut p);
             let _ = SetForegroundWindow(self.hwnd);
@@ -157,12 +149,59 @@ impl Owner {
             let _ = PostMessageW(Some(self.hwnd), WM_NULL, WPARAM(0), LPARAM(0));
             let _ = DestroyMenu(popup);
             if id > 0
-                && let Some(Row::Item(_, action, _)) = menu.rows.get(id as usize - 1)
+                && let Some(action) = actions.into_iter().nth(id as usize - 1)
             {
-                let _ = self.tx.try_send(*action);
+                let _ = self.tx.try_send(action);
             }
         }
     }
+}
+
+/// `rows` as a native menu. Destroying it destroys the submenus it owns.
+///
+/// # Safety
+/// Call on the thread that shows the menu.
+unsafe fn build(rows: &[Row], actions: &mut Vec<Action>) -> Option<HMENU> {
+    // SAFETY: a fresh menu per level. Every label outlives its call.
+    unsafe {
+        let popup = CreatePopupMenu().ok()?;
+        for (i, row) in rows.iter().enumerate() {
+            if i > 0 && matches!(row, Row::Heading(_)) {
+                let _ = AppendMenuW(popup, MF_SEPARATOR, 0, PCWSTR::null());
+            }
+            let (label, flags, id) = match row {
+                Row::Separator => (String::new(), MF_SEPARATOR, 0),
+                Row::Heading(text) => (escape(text), MF_STRING | MF_GRAYED, 0),
+                Row::Item(item) => match &item.then {
+                    Then::Nothing => (label(item), MF_STRING | MF_GRAYED, 0),
+                    Then::Open(rows) => match build(rows, actions) {
+                        Some(submenu) => (label(item), MF_POPUP, submenu.0 as usize),
+                        None => continue,
+                    },
+                    Then::Do(action) => {
+                        actions.push(action.clone());
+                        (label(item), MF_STRING, actions.len())
+                    }
+                },
+            };
+            let text: Vec<u16> = label.encode_utf16().chain([0]).collect();
+            let _ = AppendMenuW(popup, flags, id, PCWSTR(text.as_ptr()));
+        }
+        Some(popup)
+    }
+}
+
+/// The second line stands at the right, where Windows writes shortcuts.
+fn label(item: &Item) -> String {
+    match &item.detail {
+        Some(detail) => format!("{}\t{}", escape(&item.title), escape(detail)),
+        None => escape(&item.title),
+    }
+}
+
+/// `&` underlines the next letter and a tab starts the second column.
+fn escape(text: &str) -> String {
+    text.replace('&', "&&").replace('\t', " ")
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {

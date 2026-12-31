@@ -689,6 +689,11 @@ impl Sessions {
 
     // ------------------------------------------------------------- reading
 
+    /// The saved chats have been read. Before that an empty list says nothing.
+    pub fn loaded(&self) -> bool {
+        self.loaded
+    }
+
     /// How the user arranged the sessions.
     pub fn library(&self) -> &Library {
         &self.library
@@ -2845,6 +2850,17 @@ impl Sessions {
         let id = card.id.clone();
         self.library.insert_first(card);
         id
+    }
+    /// Re-saves card `card_id`'s sessions as plain shells.
+    pub(in crate::app) fn make_terminal_for_test(&mut self, card_id: &str) {
+        if let Some(card) = self.library.card_mut(card_id) {
+            for session in &mut card.sessions {
+                session.saved = Some(RetainedItem::Terminal {
+                    title: session.title.clone(),
+                    runtime: None,
+                });
+            }
+        }
     }
     /// Re-saves card `card_id`'s sessions as chats of `runtime`.
     pub(in crate::app) fn set_runtime_for_test(

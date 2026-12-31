@@ -32,8 +32,6 @@ pub struct LocalServerConnection {
     /// The account the Server may borrow, as the App last saw it.
     account: Account,
     pub status: Option<LocalServerStatus>,
-    /// Direction (true = written here) and time, transient and local only.
-    pub(crate) recent_file: Option<(bool, std::time::Instant)>,
     /// Status events seen; a read answered after a newer event never
     /// overwrites it.
     status_events: u64,
@@ -73,7 +71,6 @@ pub fn global(cx: &mut App) -> Entity<LocalServerConnection> {
         automatic_presence: crate::platform::paths::automatic_server_presence(),
         account: Arc::default(),
         status: None,
-        recent_file: None,
         status_events: 0,
         marks: Vec::new(),
         last_user: None,
@@ -359,11 +356,10 @@ impl LocalServerConnection {
                     return;
                 }
             }
-            // The peer reader drops its event sink on disconnect. Invalidate
-            // stale indicators even with no window polling the connection.
+            // The peer reader drops its event sink on disconnect. Say so
+            // even with no window polling the connection.
             let _ = this.update(cx, |link, cx| {
                 if link.peer.as_ref().is_some_and(LocalServer::is_closed) {
-                    link.recent_file = None;
                     cx.notify();
                 }
             });
@@ -472,21 +468,6 @@ impl LocalServerConnection {
     }
     fn event(&mut self, event: &str, data: Value, cx: &mut Context<Self>) {
         match event {
-            "remoteFileActivity" => {
-                if let Some(write) = data.as_bool() {
-                    let at = std::time::Instant::now();
-                    self.recent_file = Some((write, at));
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(Duration::from_secs(3)).await;
-                        let _ = this.update(cx, |link, cx| {
-                            if link.recent_file == Some((write, at)) {
-                                link.recent_file = None;
-                                cx.notify();
-                            }
-                        });
-                    }).detach();
-                }
-            }
             "status" => {
                 self.status_events += 1;
                 // A status event carries no folder list; keep the last one.

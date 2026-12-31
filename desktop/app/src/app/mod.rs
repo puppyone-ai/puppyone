@@ -316,7 +316,6 @@ impl Shell {
         let bench = s.agent.bench.clone();
         views::install_agent_bench_top_chrome(&bench, &s.chrome, &s.agent.bench_top_state, is_agent, cx);
         cx.observe_in(&bench, window, |s, bench, w, cx| {
-            background::tasks_changed(cx);
             s.gate_editors(w, cx);
             if s.is_agent_view(cx) {
                 let has_header = bench.read(cx).has_top_header();
@@ -327,6 +326,8 @@ impl Shell {
             }
         })
         .detach();
+        // The system menu lists the same chats and computers as this sidebar.
+        cx.observe(&s.agent.sessions, |_, _, cx| background::changed(cx)).detach();
         // Value-gated DAG: Sessions -> RightSidebar (badge diff) -> WindowChrome (badge diff) -> AgentBench.
         cx.observe(&s.chrome, |s, _, cx| {
             // The app update notice stays in Row 1 even with both drawers

@@ -24,10 +24,10 @@ mod files_browser;
 mod files_shell;
 mod navigation;
 
-pub(in crate::app) use computers::{Look, Place};
+pub(in crate::app) use computers::{Look, Place, screen_offered};
 pub(in crate::app) use context_drawer::{
     ActiveComputerBadge, PanelHeader, collapse_button, inspector_header_height, panel_button,
-    panel_tab, phone_mark, PhonePreview,
+    local_phone_saved, panel_tab, phone_mark, PhonePreview,
 };
 pub(in crate::app) use files_browser::{FilesBrowser, file_control, grid_row};
 

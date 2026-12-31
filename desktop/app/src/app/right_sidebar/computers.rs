@@ -4,8 +4,11 @@
 //! a computer and folder this side keeps for itself.
 use super::{RightSidebar, SidebarEvent, Surface};
 use crate::app::{active_context::WorkspaceTarget, sessions::Machine};
-use crate::features::{flags, settings::ComputersPanel};
-use gpui::{AnyElement, App, Context};
+use crate::features::{
+    flags,
+    settings::{ComputersPanel, PreferencesStore},
+};
+use gpui::{AnyElement, App, Context, Entity};
 use std::collections::HashMap;
 
 /// A computer, and the folder open on it. A computer can share none.
@@ -72,6 +75,19 @@ impl Look {
     }
 }
 
+/// Whether PuppyOne can show the screen of `machine` here.
+pub(in crate::app) fn screen_offered(
+    machine: &Machine,
+    preferences: &Entity<PreferencesStore>,
+    cx: &App,
+) -> bool {
+    match machine {
+        Machine::Local => false,
+        Machine::Remote(_) => flags::personal_screen_offered(cx),
+        Machine::Cloud(_) => flags::cloud_screen_enabled(preferences, cx),
+    }
+}
+
 impl RightSidebar {
     /// The way the computers are shown here, while this side shows them.
     pub(in crate::app) fn computers_panel(&self) -> Option<ComputersPanel> {
@@ -87,11 +103,7 @@ impl RightSidebar {
 
     /// The display in front of the person is not a screen to look at.
     pub(in crate::app) fn has_screen_tab(&self, machine: &Machine, cx: &App) -> bool {
-        match machine {
-            Machine::Local => false,
-            Machine::Remote(_) => flags::personal_screen_offered(cx),
-            Machine::Cloud(_) => flags::cloud_screen_enabled(&self.preferences, cx),
-        }
+        screen_offered(machine, &self.preferences, cx)
     }
 
     pub(in crate::app) fn look(&self, cx: &App) -> Option<Look> {

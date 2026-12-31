@@ -1,8 +1,9 @@
 //! The window's commands: what each [`Command`] does to the window and
 //! the owners it routes to.
 use super::super::*;
-use crate::features::settings::ComputersPanel;
-use agent_sidebar::AgentSidebarEvent;
+use crate::{features::settings::ComputersPanel, platform::tray::DeviceAction};
+use agent_sidebar::{AgentSidebarEvent, InspectComputerSurface};
+use background::{overview::Thread, visit::Target};
 use right_sidebar::Look;
 use sessions::Machine;
 
@@ -130,6 +131,21 @@ impl Shell {
             .sessions
             .update(cx, |s, cx| s.set_chat_hidden(home && !chat, cx));
         self.sync_computers(cx);
+    }
+
+    /// Chats and computers live in the Agent view, and a screen that fills the
+    /// window would hide them.
+    pub(in crate::app) fn show_agent_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_agent_view(cx) {
+            let next = crate::features::settings::WorkspaceView::Agent;
+            self.prefs.store.update(cx, |store, cx| {
+                store.change(|p| p.workspace_view = next, cx)
+            });
+            self.apply_workspace_view(next, window, cx);
+        }
+        if !self.agent.overview.open() {
+            self.cloud.update(cx, |c, cx| c.close_screen(cx));
+        }
     }
 
     pub(in crate::app) fn open_overview_chat(&mut self, cx: &mut Context<Self>) {
@@ -991,16 +1007,7 @@ impl Shell {
                     );
                     return;
                 }
-                if !self.is_agent_view(cx) {
-                    let next = crate::features::settings::WorkspaceView::Agent;
-                    self.prefs.store.update(cx, |store, cx| {
-                        store.change(|p| p.workspace_view = next, cx)
-                    });
-                    self.apply_workspace_view(next, window, cx);
-                }
-                if !self.agent.overview.open() {
-                    self.cloud.update(cx, |c, cx| c.close_screen(cx));
-                }
+                self.show_agent_view(window, cx);
                 self.agent.sidebar.update(cx, |s, cx| {
                     if let Some((device, folder)) =
                         from_folder.as_ref().and_then(|t| t.remote_target())
@@ -1581,6 +1588,150 @@ impl Shell {
             self.agent
                 .sidebar
                 .update(cx, |side, cx| side.show_card(card, None, window, cx));
+        }
+    }
+}
+
+/// The chats and computers the system menu opens.
+impl Shell {
+    pub(in crate::app) fn knows(&self, target: &Target, cx: &App) -> bool {
+        match target {
+            Target::Chat { card, thread } => self.menu_chat(card, thread.as_ref(), cx).is_some(),
+            Target::Device(key, _) => self.menu_device(key, cx).is_some(),
+            Target::NewChat | Target::Settings | Target::Phone => true,
+        }
+    }
+
+    fn menu_chat(
+        &self,
+        card: &str,
+        thread: Option<&Thread>,
+        cx: &App,
+    ) -> Option<(Machine, String)> {
+        let sessions = self.agent.sessions.read(cx);
+        let card = match sessions.library().card(card) {
+            Some(card) => card,
+            None => {
+                let id = self.agent.sidebar.read(cx).card_of_thread(thread?, cx)?;
+                sessions.library().card(&id)?
+            }
+        };
+        self.agent
+            .sidebar
+            .read(cx)
+            .overview_available(&card.machine, cx)
+            .then(|| (card.machine.clone(), card.id.clone()))
+    }
+
+    fn menu_device(&self, key: &str, cx: &App) -> Option<Machine> {
+        let computers = self.agent.sidebar.read(cx).computers(cx);
+        let found = computers.into_iter().find(|c| c.key == key)?;
+        (!found.offline).then_some(found.machine)
+    }
+
+    /// False while this window does not know the target yet. A dialog that
+    /// waits for an answer keeps the window, and so does the opening scene.
+    pub(in crate::app) fn visit(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match self.intro {
+            ade_intro::Intro::Done => {}
+            // Preferences decide whether it plays.
+            ade_intro::Intro::Waiting => return false,
+            ade_intro::Intro::Playing { .. } => return true,
+        }
+        if *target == Target::Settings {
+            if self.dialogs.read(cx).task() != Some(dialogs::Task::Settings) {
+                self.command(Command::Settings, window, cx);
+            }
+            return true;
+        }
+        if !self.agent.sessions.read(cx).loaded() || !self.knows(target, cx) {
+            return false;
+        }
+        if self.dialogs.read(cx).task() == Some(dialogs::Task::Settings) {
+            self.close_tasks(cx);
+        }
+        if self.modal(cx) {
+            return true;
+        }
+        if *target == Target::NewChat {
+            // It asks which folder is open before it leaves the Files view.
+            self.command(Command::NewThread, window, cx);
+            return true;
+        }
+        self.show_agent_view(window, cx);
+        self.sync_computers(cx);
+        match target {
+            Target::Settings | Target::NewChat => {}
+            Target::Chat { card, thread } => {
+                if let Some((machine, card)) = self.menu_chat(card, thread.as_ref(), cx) {
+                    self.dismiss_overview(cx);
+                    self.open_computer_chat(&machine, &card, window, cx);
+                }
+            }
+            Target::Device(key, action) => {
+                if let Some(machine) = self.menu_device(key, cx) {
+                    self.dismiss_overview(cx);
+                    self.visit_device(machine, *action, window, cx);
+                }
+            }
+            Target::Phone => {
+                self.dismiss_overview(cx);
+                if self.computers_shown(cx) {
+                    self.look_at_phone(window, cx);
+                } else {
+                    self.switch_computer(Machine::Local, window, cx);
+                    self.sidebar.update(cx, |s, cx| s.open_phone(cx));
+                }
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    fn visit_device(
+        &mut self,
+        machine: Machine,
+        action: DeviceAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            DeviceAction::NewChat => self.agent.sidebar.update(cx, |side, cx| {
+                side.new_chat_on_machine(machine, window, cx);
+            }),
+            // Looking at a computer leaves the chat in the middle alone.
+            DeviceAction::Screen if self.computers_shown(cx) => {
+                self.look_at_computer(&machine, window, cx);
+            }
+            DeviceAction::Files if self.computers_shown(cx) => {
+                self.sidebar.update(cx, |s, cx| s.look_at_files(machine, cx));
+            }
+            DeviceAction::Screen => {
+                self.switch_computer(machine, window, cx);
+                self.sidebar.update(cx, |s, cx| s.open_screen(cx));
+            }
+            DeviceAction::Files => {
+                self.switch_computer(machine, window, cx);
+                self.sidebar.update(cx, |s, cx| s.open_files(cx));
+            }
+        }
+    }
+
+    fn switch_computer(
+        &mut self,
+        machine: Machine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.agent.sessions.read(cx).active_machine() != machine {
+            self.agent_sidebar_event(
+                &AgentSidebarEvent::InspectComputer {
+                    machine,
+                    surface: InspectComputerSurface::Switch,
+                },
+                window,
+                cx,
+            );
         }
     }
 }
