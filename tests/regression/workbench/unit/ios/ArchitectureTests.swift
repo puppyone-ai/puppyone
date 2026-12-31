@@ -32,6 +32,34 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertEqual(store.directory.folded, ["p44", "issues"])
     }
 
+    func testSampleRetryOnlyReplacesTheObservedRefusalOnce() throws {
+        let backend = SampleBackend(onlyRealServices: false)
+        let handle = try XCTUnwrap(backend.existingChatHandle("c1") as? SampleChatHandle)
+        var failed = Turn(u: "Review the attachment")
+        failed.attachments = ["workspace/README.md"]
+        failed.retryId = failed.id
+        failed.delivery = .unknown
+        handle.state = .done
+        handle.turns = [failed]
+        handle.error = "No Host"
+        try handle.retryRefused(requestId: failed.id)
+        XCTAssertEqual(handle.turns, [failed])
+        failed.delivery = .refused
+        handle.turns = [failed]
+        try handle.retryRefused(requestId: "stale")
+        XCTAssertEqual(handle.turns, [failed])
+
+        try handle.retryRefused(requestId: failed.id)
+        let replacement = try XCTUnwrap(handle.turns.last)
+        XCTAssertNotEqual(replacement.id, failed.id)
+        XCTAssertEqual(replacement.u, failed.u)
+        XCTAssertEqual(replacement.attachments, failed.attachments)
+        XCTAssertNil(replacement.retryId)
+        XCTAssertNil(handle.error)
+        try handle.retryRefused(requestId: failed.id)
+        XCTAssertEqual(handle.turns, [replacement])
+    }
+
     #if DEBUG
     func testCloudAgentRowsAndActionsAreScopedToTheDisplayedAdmission() throws {
         let store = AppStore.byoDemo(mode: "menu")

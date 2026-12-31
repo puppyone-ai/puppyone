@@ -123,6 +123,11 @@ final class ChatUITests: XCTestCase {
         XCTAssertTrue(why.frame.minY > mine.frame.maxY, "The failure is not under what you sent")
         XCTAssertFalse(app.buttons["Stop"].exists, "The composer still offers Stop after the send failed")
         attach("3 failed", after: 0.4)
+        app.buttons["Retry"].tap()
+        XCTAssertTrue(waking.waitForExistence(timeout: 5), "Retry did not start a new attempt")
+        XCTAssertTrue(mine.exists, "Retry lost the original message")
+        XCTAssertFalse(why.exists)
+        XCTAssertFalse(app.buttons["Retry"].exists)
     }
 
     func testTheTurnsLineOpensEveryStep() {
