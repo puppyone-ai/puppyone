@@ -52,7 +52,7 @@ final class ComputerDraft {
 extension AppStore {
     /// A screen stream does not identify a foreground Agent. The user addresses an actual chat.
     func recipients(on cid: String) -> [ChatModel] {
-        directory.chats(on: cid).filter { !$0.teammate && $0.st == .working && !$0.directoryOnly }
+        directory.chats(on: cid).filter { !$0.readOnly && $0.st == .working && !$0.directoryOnly }
     }
 
     func queueInstruction(_ draft: ComputerDraft, on cid: String) {

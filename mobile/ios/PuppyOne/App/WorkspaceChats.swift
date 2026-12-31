@@ -206,7 +206,7 @@ final class WorkspaceChats {
     }
 
     func retryRefused(_ chat: ChatModel, requestId: String) {
-        guard !stopped, chat.c == cid, directory.chat(chat.id) === chat, !chat.teammate,
+        guard !stopped, chat.c == cid, directory.chat(chat.id) === chat, !chat.readOnly,
               directory.computer(cid)?.canSend(in: chat.f) == true,
               let handle = open[chat.id] as? ChatSubmissionRetry else { return }
         do {

@@ -34,5 +34,6 @@
     "resolving": false
   },
   "outgoing": { "id": "pending:second", "prompt": "Continue" },
+  "activityRowId": "t0",
   "expectedRowIds": ["t0", "t1", "pending:second"]
 }

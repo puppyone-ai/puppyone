@@ -37,7 +37,7 @@ class LiveChatsTest {
         var closes = 0
         val revisions = mutableListOf<ULong>()
 
-        override fun info() = ChatInfo("s", title, emptyList(), null, progress, null,
+        override fun info() = ChatInfo("s", title, emptyList(), null, progress, null, null,
             false, false, false, false, null, null, false)
         override fun readUpdate(after: ULong): ChatUpdate {
             revisions += after

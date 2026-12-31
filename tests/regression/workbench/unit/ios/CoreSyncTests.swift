@@ -157,10 +157,12 @@ final class CoreSyncTests: XCTestCase {
         XCTAssertNil(queued.last?.ask)
         XCTAssertEqual(queued.last?.queued, true)
         XCTAssertNil(queued.last?.live)
-        let model = ChatModel(id: "c", c: "pc", a: "codex", t: "Test", tm: "", st: .approval, turns: queued)
+        let model = ChatModel(id: "c", c: "pc", a: "codex", t: "Test", tm: "", st: .approval, turns: queued,
+                              approvalId: approval.actionId, activityRowId: approval.turnId)
         XCTAssertTrue(model.previewText.contains("git push"))
         XCTAssertEqual(model.activityDigest.approvalCmd, "git push")
         model.st = .queued
+        model.activityRowId = waiting.id
         model.recomputePreview(computerName: "Host")
         XCTAssertEqual(model.previewText, String(localized: "Waiting"))
         XCTAssertNil(model.activityDigest.approvalCmd)
@@ -183,6 +185,7 @@ final class CoreSyncTests: XCTestCase {
             var turns: [Row]
             var approval: Approval
             var outgoing: Outgoing
+            var activityRowId: String
             var expectedRowIds: [String]
         }
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "mobile-chat", withExtension: "json"))
@@ -196,6 +199,16 @@ final class CoreSyncTests: XCTestCase {
         var cache = TurnCache()
         let initial = cache.merge(turns: rows, outgoing: out, approval: approval)
         XCTAssertEqual(initial.map(\.id), f.expectedRowIds)
+        let chat = ChatModel(id: "c", c: "pc", a: "codex", t: "Test", tm: "", st: .approval, turns: initial,
+                             approvalId: a.actionId, activityRowId: f.activityRowId)
+        XCTAssertEqual(chat.activityDigest.approvalCmd, a.title)
+        XCTAssertTrue(chat.approvalActions?.permits(.once) == true)
+        chat.readOnly = true
+        XCTAssertNil(chat.approvalActions)
+        chat.readOnly = false
+        chat.directoryOnly = true
+        XCTAssertNil(chat.activityTurn)
+        XCTAssertNil(chat.approvalActions)
         XCTAssertEqual(initial.first?.ask?.cmd, a.title)
         XCTAssertTrue(initial[1].queued)
         XCTAssertNil(initial[1].ask)
@@ -211,6 +224,27 @@ final class CoreSyncTests: XCTestCase {
     }
 
     // MARK: - Presence Cache
+
+    func testPresenceAndChatUseTheProjectedRowEvenWhenAQueuedRowFollows() {
+        let computer = Computer(id: "pc", name: "Studio", shape: "monitor", color: "#000000",
+                                kind: "cloud", status: .running, folders: [])
+        var running = Turn(u: "Build", steps: [Step(k: .run, v: "Running", o: "checks")])
+        running.ask = Ask(cmd: "Deploy", d: "Review")
+        var queued = Turn(u: "Later", steps: [Step(k: .run, v: "Wrong", o: "row")])
+        queued.queued = true
+        let chat = ChatModel(id: "c", c: computer.id, a: "codex", t: "Test", tm: "", st: .approval,
+                             turns: [running, queued], approvalId: "act", activityRowId: running.id)
+        let directory = ChatDirectory(computers: [computer], chats: [chat], folded: [])
+        directory.recomputePresence { _ in true }
+        XCTAssertEqual(directory.presence[computer.id]?.approvalCommand, "Deploy")
+        chat.st = .working
+        directory.recomputePresence { _ in false }
+        XCTAssertEqual(directory.presence[computer.id]?.workingStep, "Running checks")
+        chat.activityRowId = nil
+        directory.recomputePresence { _ in false }
+        XCTAssertNil(chat.activityTurn)
+        XCTAssertEqual(directory.presence[computer.id]?.workingStep, "Test")
+    }
 
     func testPresenceCacheReflectsWorkingApprovalAndSleepTransitions() async {
         let store = AppStore.sample()

@@ -125,8 +125,8 @@ struct Chat: Decodable, Identifiable, Hashable {
     var sessionId: String?
     /// The callback identity of the approval the Agent waits on.
     var approvalId: String?
-    /// Owned by a teammate: read-only here.
-    var teammate = false
+    /// The current session may be read-only due to ownership or capability.
+    var readOnly = false
     /// Why the last action failed, as the core says it.
     var error: String?
     var updated: Date?

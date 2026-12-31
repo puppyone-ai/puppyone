@@ -110,7 +110,8 @@ fun ChatScreen(store: Store, id: String) {
     var agentSheet by remember { mutableStateOf(false) }
     var attachSheet by remember { mutableStateOf(false) }
     var timeline by remember { mutableStateOf<Turn?>(null) }
-    var approvalDismissed by remember(ch.approvalId, ch.activityTurn?.ask?.cmd) { mutableStateOf(false) }
+    val activity = ch.activityTurn
+    var approvalDismissed by remember(ch.approvalId, activity?.ask?.cmd) { mutableStateOf(false) }
     val reply = remember(store, id) { store.replyDraft(id) }
     var draft by reply.text
     val attachments = reply.attachments
@@ -118,7 +119,7 @@ fun ChatScreen(store: Store, id: String) {
     val expanded = store.screenExpanded && store.screenChat?.id == id
     val panel = panelHeight(LocalConfiguration.current.screenWidthDp.dp)
 
-    LaunchedEffect(ch.turns.size, ch.turns.lastOrNull()?.steps?.size, ch.turns.lastOrNull()?.a?.size) {
+    LaunchedEffect(ch.turns.size, activity?.id, activity?.steps?.size, activity?.a?.size) {
         if (ch.turns.isNotEmpty()) list.animateScrollToItem(ch.turns.size)
     }
 
@@ -161,7 +162,7 @@ fun ChatScreen(store: Store, id: String) {
                     Box(Modifier.fillMaxWidth().padding(top = 160.dp), contentAlignment = Alignment.Center) { Spinner(28.dp) }
                 } else if (ch.turns.isEmpty()) item { EmptyChat(ch, c) }
                 items(ch.turns, key = { it.id }) { t ->
-                    TurnView(store, ch, c, t, active = t.id == ch.activityTurn?.id, openTimeline = { timeline = t })
+                    TurnView(store, ch, c, t, active = t.id == activity?.id, openTimeline = { timeline = t })
                 }
                 item { Spacer(Modifier.height(1.dp)) }
             }
@@ -180,7 +181,7 @@ fun ChatScreen(store: Store, id: String) {
                     }
                 }
             }
-            if (ch.st == ChatState.APPROVAL && approvalDismissed) {
+            if (ch.approvalActions != null && approvalDismissed) {
                 Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().clickable { approvalDismissed = false }) {
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -194,7 +195,7 @@ fun ChatScreen(store: Store, id: String) {
                 Text("Open this chat on your computer to answer the Agent’s question.",
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp))
             }
-            if (ch.teammate) {
+            if (ch.readOnly) {
                 Text("This chat is read-only.", modifier = Modifier.padding(16.dp))
             } else Composer(store, ch, draft, { draft = it }, attachments, pickAgent = { agentSheet = true }, attach = { attachSheet = true }) {
                 if (store.send(ch.id, draft.trim(), attachments.toList())) {
@@ -205,7 +206,7 @@ fun ChatScreen(store: Store, id: String) {
         }
     }
 
-    if (ch.st == ChatState.APPROVAL && !approvalDismissed) ch.activityTurn?.ask?.let { ask ->
+    if (ch.approvalActions != null && !approvalDismissed) activity?.ask?.let { ask ->
         val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet({ approvalDismissed = true }, sheetState = sheet) {
             Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp)) {

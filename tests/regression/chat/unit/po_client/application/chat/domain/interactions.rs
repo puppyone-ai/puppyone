@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent::contract::dto::Turn;
-use crate::application::chat::session::UnifiedSessionState;
+use crate::application::chat::session::{ActivityRow, SessionProgress, UnifiedSessionState};
 
 fn approval(id: &str, turn: &str) -> Arc<Approval> {
     Arc::new(Approval {
@@ -183,4 +183,55 @@ fn the_first_pending_reply_does_not_hide_a_second_actionable_request() {
     assert_eq!(negative_decision(b), Some("cancel"));
     assert!(current.approval_for("t0", "b", "decline").is_none());
     assert!(current.approval_for("t0", "b", "cancel").is_some());
+}
+
+#[test]
+fn compact_activity_uses_the_current_turn_or_submission_and_never_guesses_from_order() {
+    let mut display = display();
+    let mut state = UnifiedSessionState {
+        is_running: true,
+        ..Default::default()
+    };
+    state.capabilities.supports_approvals = true;
+    // A display can lead the session status. Until the flag arrives the
+    // activity belongs to t0 but the approval is not yet actionable.
+    assert_eq!(
+        state.presentation(&display).progress,
+        SessionProgress::Working
+    );
+    assert_eq!(
+        state.presentation(&display).activity,
+        Some(ActivityRow::Turn("t0"))
+    );
+    state.is_waiting_approval = true;
+    let presentation = state.presentation(&display);
+    assert_eq!(presentation.progress, SessionProgress::Approval);
+    assert_eq!(presentation.activity, Some(ActivityRow::Turn("t0")));
+    assert_eq!(presentation.running_turn_id, Some("t0"));
+
+    state.is_waiting_approval = false;
+    display.approvals.clear();
+    display.turns.reverse();
+    // Disconnected legacy streams may briefly list more than one running row.
+    display.running_turn_id = None;
+    Arc::make_mut(&mut display.turns[0]).status = "running".into();
+    assert_eq!(state.presentation(&display).activity, None);
+    assert_eq!(state.presentation(&display).running_turn_id, None);
+
+    state.active_run_id = Some("t1".into());
+    assert_eq!(
+        state.presentation(&display).activity,
+        Some(ActivityRow::Turn("t1"))
+    );
+    state.pending_request_id = Some("next".into());
+    state.pending_prompt = Some("Continue".into());
+    assert_eq!(
+        state.presentation(&display).activity,
+        Some(ActivityRow::Turn("t1"))
+    );
+    state.is_running = false;
+    assert_eq!(
+        state.presentation(&display).activity,
+        Some(ActivityRow::Outgoing)
+    );
 }

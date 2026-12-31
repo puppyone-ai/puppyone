@@ -17,16 +17,20 @@ internal data class ChatSnapshot(
     val readOnly: Boolean,
     val needsAnswer: Boolean,
     val error: String?,
+    val activityRowId: String? = null,
+    val loading: Boolean = false,
 ) {
     fun applyTo(chat: Chat): Chat {
         if (session != null && (session.isBlank() || chat.sessionId != null && session != chat.sessionId)) return chat
+        if (chat.directoryOnly && loading && approvalId == null && error == null && state == ChatState.DONE) return chat
         return chat.copy(
             turns = turns,
             st = state,
             approvalId = approvalId,
+            activityRowId = activityRowId,
             sessionId = chat.sessionId ?: session,
             t = title?.takeIf { it.isNotBlank() } ?: chat.t,
-            teammate = readOnly,
+            readOnly = readOnly,
             needsAnswer = needsAnswer,
             error = error,
             directoryOnly = false,
@@ -53,7 +57,7 @@ internal class ChatProjection {
             ChatProgress.QUEUED -> ChatState.QUEUED
         }
         return ChatSnapshot(rows, state, info.sessionId, info.title, info.approval?.actionId,
-            info.readOnly, info.progress == ChatProgress.QUESTION, info.error)
+            info.readOnly, info.progress == ChatProgress.QUESTION, info.error, info.activityRowId, info.loading)
     }
 
     internal fun merge(

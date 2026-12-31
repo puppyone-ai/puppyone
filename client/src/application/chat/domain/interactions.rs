@@ -42,6 +42,10 @@ impl<'a> InteractionTurn<'a> {
         if display.approvals.is_empty() && display.questions.is_empty() {
             return Self::None;
         }
+        Self::current(display, run)
+    }
+
+    fn current(display: &'a AgentProjection, run: Option<&'a str>) -> Self {
         let cursor = display.running_turn();
         let active = run.filter(|id| !id.is_empty());
         let mut visible = cursor;
@@ -86,6 +90,18 @@ impl<'a> InteractionTurn<'a> {
             Self::Session => true,
             Self::Turn { id, allow_unnamed } => turn == id || (turn.is_empty() && allow_unnamed),
         }
+    }
+}
+
+/// A compact surface must never attribute live work to the most recent
+/// row by position. Use the same cursor and ambiguity rules as controls.
+pub(crate) fn current_turn_id<'a>(
+    display: &'a AgentProjection,
+    run: Option<&'a str>,
+) -> Option<&'a str> {
+    match InteractionTurn::current(display, run) {
+        InteractionTurn::Turn { id, .. } => Some(id),
+        InteractionTurn::Session | InteractionTurn::None => None,
     }
 }
 

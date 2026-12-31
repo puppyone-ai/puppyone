@@ -60,12 +60,13 @@ struct ChatSnapshot: Sendable {
     var title: String?
     var timeLabel: String?
     var approvalId: String?
-    var teammate: Bool
+    var readOnly: Bool
     var error: String?
     /// The saved conversation is still being read.
     var loading = false
     var reaching: Reaching? = nil
     var needsAnswer = false
+    var activityRowId: String?
 }
 
 /// Tracks monotonic refresh generations per chat so out-of-order async snapshots never overwrite newer state.
@@ -184,7 +185,7 @@ protocol FileBrowser: AnyObject {
     func version(target: MachineTarget, versionId: String) async throws -> VersionInfo
 }
 
-/// Live RFB screen streams (implemented by `CoreBackend`).
+/// Live WebRTC or RFB screen streams (implemented by `CoreBackend`).
 @MainActor
 protocol ScreenService: AnyObject {
     func openScreen(target: MachineTarget, rgba: Bool, events: any ScreenEvents) throws -> LiveScreen?

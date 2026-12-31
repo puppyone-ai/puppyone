@@ -20,7 +20,10 @@ internal class SampleChats(
     private val nowLabel get() = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
     private fun computer(id: String) = directory.computer(id)
     private fun chat(id: String) = directory.chat(id)
-    private fun editChat(id: String, f: (Chat) -> Chat) = directory.edit(id, f)
+    private fun editChat(id: String, f: (Chat) -> Chat) = directory.edit(id) { current ->
+        val next = f(current)
+        next.copy(activityRowId = next.turns.lastOrNull()?.id)
+    }
     private fun editTurn(id: String, f: (Turn) -> Turn) = editChat(id) { ch ->
         if (ch.turns.isEmpty()) ch else ch.copy(turns = ch.turns.dropLast(1) + f(ch.turns.last()))
     }

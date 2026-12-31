@@ -125,7 +125,7 @@ struct ServerMenuRows {
 
 extension AppStore {
     func chooseServerModel(_ chat: ChatModel, from picker: ServerAgentPicker, model: AgentModelInfo, effort: String?) -> Bool {
-        guard signedIn, !signingOut, !chat.teammate, chat.st == .done,
+        guard signedIn, !signingOut, !chat.readOnly, chat.st == .done,
               let computer = directory.computer(chat.c), computer.isPersonalComputer, computer.canSend(in: chat.f),
               chat.admission == computer.chatAdmission(in: chat.f),
               picker.matches(AgentLocation(computer, folder: chat.f)),

@@ -110,8 +110,9 @@ actor StressChatReader {
             title: title,
             timeLabel: "Now",
             approvalId: nil,
-            teammate: false,
-            error: nil
+            readOnly: false,
+            error: nil,
+            activityRowId: merged.last?.id
         )
         return (snapshot, raw.seq)
     }

@@ -35,11 +35,12 @@ actor CoreChatReader {
             title: info.title,
             timeLabel: nil,
             approvalId: info.approval?.actionId,
-            teammate: info.readOnly,
+            readOnly: info.readOnly,
             error: info.error,
             loading: info.loading,
             reaching: info.reach.map { $0 == .connecting ? .connecting : .waking },
-            needsAnswer: info.progress == .question
+            needsAnswer: info.progress == .question,
+            activityRowId: info.activityRowId
         )
     }
 }

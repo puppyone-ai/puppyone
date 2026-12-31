@@ -259,8 +259,8 @@ final class SampleChatHandle: ChatHandle {
     func snapshot() async -> ChatSnapshot {
         ChatSnapshot(
             turns: turns, state: state, sessionId: nil, title: title, timeLabel: timeLabel,
-            approvalId: state == .approval ? "sample-approval-\(id)" : nil, teammate: false, error: error,
-            reaching: reaching
+            approvalId: state == .approval ? "sample-approval-\(id)" : nil, readOnly: false, error: error,
+            reaching: reaching, activityRowId: turns.last?.id
         )
     }
 

@@ -22,6 +22,6 @@ pub use client::UnifiedSessionController;
 pub use computer::ComputerSelection;
 pub use controls::ReplyReceipts;
 pub use history::{HISTORY_LIMIT, HistoryLoad, PortHistory, history_row, history_state};
-pub use presentation::{Delivery, Outgoing, SessionPresentation, SessionProgress};
+pub use presentation::{ActivityRow, Delivery, Outgoing, SessionPresentation, SessionProgress};
 pub use references::{Adding, ReferencesAdded, WorkspaceEntry};
 pub use state::{FailedSubmission, UnifiedSessionState};

@@ -29,8 +29,9 @@ final class ChatModel: Identifiable {
     var alwaysAllow: Bool
     var sessionId: String?
     var approvalId: String?
+    var activityRowId: String?
     var needsAnswer = false
-    var teammate: Bool
+    var readOnly: Bool
     var error: String?
     /// The message on its way out waits for the computer (waking, then its Host).
     var reaching: Reaching?
@@ -71,7 +72,8 @@ final class ChatModel: Identifiable {
         alwaysAllow: Bool = false,
         sessionId: String? = nil,
         approvalId: String? = nil,
-        teammate: Bool = false,
+        activityRowId: String? = nil,
+        readOnly: Bool = false,
         error: String? = nil,
         updated: Date? = nil,
         owner: String? = nil,
@@ -91,7 +93,8 @@ final class ChatModel: Identifiable {
         self.alwaysAllow = alwaysAllow
         self.sessionId = sessionId
         self.approvalId = approvalId
-        self.teammate = teammate
+        self.activityRowId = activityRowId
+        self.readOnly = readOnly
         self.error = error
         self.updated = updated
         self.owner = owner
@@ -101,7 +104,7 @@ final class ChatModel: Identifiable {
             state: st,
             agent: AgentKind(rawValue: a) ?? .puppy,
             owner: owner,
-            lastTurn: Self.activityTurn(in: turns, state: st),
+            lastTurn: activityRowId.flatMap { id in turns.last { $0.id == id } },
             computerName: computerName
         )
     }
@@ -121,7 +124,8 @@ final class ChatModel: Identifiable {
             alwaysAllow: chat.alwaysAllow,
             sessionId: chat.sessionId,
             approvalId: chat.approvalId,
-            teammate: chat.teammate,
+            activityRowId: chat.turns.last?.id,
+            readOnly: chat.readOnly,
             error: chat.error,
             updated: chat.updated,
             owner: chat.owner,
@@ -166,21 +170,15 @@ final class ChatModel: Identifiable {
         return Set(expandedSteps.filter { $0.hasPrefix(prefix) })
     }
 
-    /// Later queued messages cannot own a pending approval or live tools.
-    var activityTurn: Turn? { Self.activityTurn(in: turns, state: st) }
-
-    var approvalActions: ApprovalActions? {
-        guard st == .approval, approvalId != nil, !directoryOnly, !teammate else { return nil }
-        return activityTurn?.ask?.actions
+    /// A summary has no live cursor and cannot reactivate a cached request.
+    var activityTurn: Turn? {
+        guard !directoryOnly, let activityRowId else { return nil }
+        return turns.last { $0.id == activityRowId }
     }
 
-    private static func activityTurn(in turns: [Turn], state: ChatState) -> Turn? {
-        if state == .approval { return turns.last(where: { $0.ask != nil }) }
-        if state == .queued { return turns.last(where: { $0.queued }) ?? turns.last }
-        if state == .working {
-            return turns.last(where: { $0.live != nil && !$0.queued }) ?? turns.last(where: { !$0.queued })
-        }
-        return turns.last
+    var approvalActions: ApprovalActions? {
+        guard st == .approval, approvalId != nil, !directoryOnly, !readOnly else { return nil }
+        return activityTurn?.ask?.actions
     }
 
     func recomputePreview(computerName: String?) {
@@ -245,12 +243,13 @@ final class ChatModel: Identifiable {
         if directoryOnly && snap.loading && snap.approvalId == nil && snap.error == nil && snap.state == .done { return }
         directoryOnly = false
         if turns != snap.turns { turns = snap.turns }
+        if activityRowId != snap.activityRowId { activityRowId = snap.activityRowId }
         if approvalId != snap.approvalId { approvalId = snap.approvalId }
         if needsAnswer != snap.needsAnswer { needsAnswer = snap.needsAnswer }
         if st != snap.state { st = snap.state }
         if let title = snap.title, !title.isEmpty, t != title { t = title }
         if let timeLabel = snap.timeLabel, !timeLabel.isEmpty, tm != timeLabel { tm = timeLabel }
-        if teammate != snap.teammate { teammate = snap.teammate }
+        if readOnly != snap.readOnly { readOnly = snap.readOnly }
         if error != snap.error { error = snap.error }
         if reaching != snap.reaching { reaching = snap.reaching }
         if !snap.loading && !historyLoaded { historyLoaded = true }
@@ -278,6 +277,8 @@ final class ChatModel: Identifiable {
     private func applySummary(_ row: SessionInfo) {
         if st != row.summaryState { st = row.summaryState }
         if approvalId != nil { approvalId = nil }
+        if activityRowId != nil { activityRowId = nil }
+        if needsAnswer { needsAnswer = false }
         if !directoryOnly { directoryOnly = true }
     }
 

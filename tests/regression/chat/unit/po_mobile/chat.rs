@@ -85,16 +85,13 @@ fn turns_apply_core_visibility_tool_folding_and_markdown_parsing() {
     projection.rows = rows;
 
     let mut cache = TurnCache::default();
-    let (result, initial) = cache.project(&UnifiedSessionState::default(), &projection, true);
+    let (result, initial) = cache.project(None, &projection, true);
     assert_eq!(initial.len(), result.len());
-    let (same, diff) = cache.project(&UnifiedSessionState::default(), &projection, false);
+    let (same, diff) = cache.project(None, &projection, false);
     assert!(diff.is_empty());
     assert!(Arc::ptr_eq(&same[0], &result[0]));
     assert_eq!(
-        cache
-            .project(&UnifiedSessionState::default(), &projection, true)
-            .1
-            .len(),
+        cache.project(None, &projection, true).1.len(),
         initial.len()
     );
     assert_eq!(result.len(), 1);
@@ -381,6 +378,10 @@ mod live_chat_tests {
         assert!(events.wait_until(Duration::from_secs(5), || chat.info().approval.is_some()));
         let full = chat.read_update(0);
         assert_eq!(full.info.progress, ChatProgress::Approval);
+        assert_eq!(
+            full.info.activity_row_id.as_deref(),
+            fixture["activityRowId"].as_str()
+        );
         let a = full.info.approval.unwrap();
         assert_eq!(
             serde_json::json!({
@@ -432,6 +433,7 @@ mod live_chat_tests {
         port.notify();
         let reordered = chat.read_update(patch.revision);
         assert_eq!(reordered.order, ["t1", "t0"]);
+        assert_eq!(reordered.info.activity_row_id.as_deref(), Some("t1"));
         assert!(!reordered.reset && reordered.info.outgoing.is_none());
         let new = reordered.info.approval.unwrap();
         assert_ne!(new.action_id, a.action_id);
@@ -458,6 +460,7 @@ mod live_chat_tests {
         let deleted = chat.read_update(reordered.revision);
         assert_eq!(deleted.order, ["t1"]);
         assert_eq!(deleted.info.progress, ChatProgress::Queued);
+        assert_eq!(deleted.info.activity_row_id.as_deref(), Some("t1"));
         assert!(deleted.info.approval.is_none());
         let reset = chat.read_update(full.revision);
         assert!(reset.reset);
@@ -670,6 +673,9 @@ mod live_chat_tests {
         assert!(port.wake.lock().unwrap().is_some());
         chat.leave();
         assert!(chat.closed.load(Ordering::SeqCst));
+        let retired = chat.info();
+        assert!(retired.read_only);
+        assert!(retired.activity_row_id.is_none() && retired.approval.is_none());
         assert!(port.wake_unsubscribed.load(Ordering::SeqCst));
         assert!(port.session_closed.load(Ordering::SeqCst));
         let invocations_after_leave = port.wake_invocations.load(Ordering::SeqCst);

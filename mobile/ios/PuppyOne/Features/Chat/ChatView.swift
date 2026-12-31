@@ -57,7 +57,7 @@ struct ChatView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             turnView(ch, c, ti, turn, last: last)
                             if last, let error = ch.error {
-                                if let retry = turn.retryId, !ch.teammate {
+                                if let retry = turn.retryId, !ch.readOnly {
                                     StoppedLine(text: error, action: "Retry") {
                                         store.chats(for: ch.id)?.retryRefused(ch, requestId: retry)
                                     }
@@ -164,7 +164,7 @@ struct ChatView: View {
                         Text("Open this chat on your computer to answer the Agent’s question.")
                             .font(PO.text).foregroundStyle(PO.muted).padding(.horizontal, 16)
                     }
-                    if ch.teammate {
+                    if ch.readOnly {
                         Text("This chat is read-only.").font(PO.text).foregroundStyle(PO.muted).padding()
                     } else if asks {
                         ApprovalCard(chat: ch)
@@ -225,7 +225,7 @@ struct ChatView: View {
     }
 
     private func turnView(_ ch: ChatModel, _ c: Computer, _ ti: Int, _ turn: Turn, last: Bool) -> some View {
-        let live = ch.st == .working && !turn.queued && (turn.live != nil || last && ch.activityTurn?.id == turn.id)
+        let live = ch.st == .working && !ch.directoryOnly && ch.activityRowId == turn.id
         return TurnView(
             turn: turn,
             index: ti,
@@ -240,7 +240,7 @@ struct ChatView: View {
             expandedSteps: ch.expandedKeys(forTurn: ti),
             onToggleStep: { key in ch.toggleStep(key) },
             onOpenDiff: { cid, commit, path in store.navigator.path.append(.diff(cid, commit, path)) },
-            onRetry: ch.teammate || turn.delivery == .unknown ? nil : { @MainActor in store.send(ch.id, text: turn.u) }
+            onRetry: ch.readOnly || turn.delivery == .unknown ? nil : { @MainActor in store.send(ch.id, text: turn.u) }
         )
         .equatable()
     }

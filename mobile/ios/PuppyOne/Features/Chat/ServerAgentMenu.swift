@@ -80,7 +80,7 @@ struct ServerModelSheet: View {
 
     private var locked: Bool {
         guard let chat else { return false }
-        return chat.teammate || chat.st != .done
+        return chat.readOnly || chat.st != .done
     }
 
     var body: some View {
@@ -98,7 +98,7 @@ struct ServerModelSheet: View {
                         }
                         .padding(.horizontal, 16).frame(minHeight: 48)
                         if locked {
-                            note(chat.teammate ? "This chat is read-only." : "Switch models when this turn finishes.")
+                            note(chat.readOnly ? "This chat is read-only." : "Switch models when this turn finishes.")
                         }
                     } else {
                         note("\(chat.agent.name) is unavailable for this chat.")

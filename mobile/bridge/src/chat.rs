@@ -33,7 +33,7 @@ use po_client::application::chat::domain::stream_presentation::{
 use po_client::application::chat::domain::transcript_rows::{STANDARD_CONTROL_SIZE, build_agent_timeline};
 use po_client::application::chat::domain::turn_timeline::{TimelineLane, classify_part_lane};
 use po_client::application::chat::session::{
-    Delivery, SessionProgress, UnifiedSessionController, UnifiedSessionState,
+    ActivityRow, Delivery, SessionProgress, UnifiedSessionController, UnifiedSessionState,
 };
 use po_client::application::computers::cloud::{
     AgentChoice, CloudComputerSessionPort, SERVER_PHASE, built_in_agent, cloud_agent,
@@ -178,6 +178,9 @@ pub struct ChatInfo {
     /// with `error`, when sending it failed.
     pub outgoing: Option<OutgoingInfo>,
     pub progress: ChatProgress,
+    /// Stable identity of the row to present on compact surfaces. An
+    /// absent cursor must not be replaced with the last transcript row.
+    pub activity_row_id: Option<String>,
     /// While that message waits for the computer: waking it, then its Server.
     pub reach: Option<ChatReach>,
     pub loading: bool,
@@ -393,7 +396,7 @@ impl LiveChat {
             cache.revision = cache.revision.saturating_add(1);
             return ChatUpdate {
                 revision: cache.revision, reset: true, order: vec![],
-                info: ChatInfo { error: Some("Chat is no longer open.".into()), ..Default::default() },
+                info: ChatInfo { error: Some("Chat is no longer open.".into()), read_only: true, ..Default::default() },
             };
         }
         let (state, projection) = self.controller.snapshot_with_display();
@@ -423,7 +426,7 @@ impl LiveChat {
             },
         });
         let reset = after == 0 || after != cache.revision;
-        let (rows, turns) = cache.project(&state, &projection, reset);
+        let (rows, turns) = cache.project(presentation.running_turn_id, &projection, reset);
         let ending = (outgoing.is_none() && presentation.progress == SessionProgress::Idle)
             .then(|| turn_ending(&state))
             .flatten();
@@ -431,6 +434,11 @@ impl LiveChat {
             session_id: state.session_id.clone(),
             title: state.record_title.clone().filter(|t| !t.trim().is_empty()),
             turns,
+            activity_row_id: match presentation.activity {
+                Some(ActivityRow::Turn(id)) => Some(id.to_owned()),
+                Some(ActivityRow::Outgoing) => outgoing.as_ref().map(|o| o.id.clone()),
+                None => None,
+            },
             outgoing,
             progress: presentation.progress.into(),
             reach: if state.submitting { *self.reach.lock().unwrap() } else { None },
@@ -586,7 +594,7 @@ fn turn_ending(state: &UnifiedSessionState) -> Option<String> {
 impl TurnCache {
     fn project(
         &mut self,
-        state: &UnifiedSessionState,
+        running_turn_id: Option<&str>,
         projection: &AgentProjection,
         reset: bool,
     ) -> (Vec<Arc<TurnInfo>>, Vec<TurnInfo>) {
@@ -618,7 +626,7 @@ impl TurnCache {
                     .collect()
             };
 
-            let running = state.turn_running(turn);
+            let running = running_turn_id == Some(turn.id.as_str());
             if let Some(old) = previous.remove(&turn.id)
                 && old.source == *turn && old.parts == turn_parts && old.view.running == running
             {

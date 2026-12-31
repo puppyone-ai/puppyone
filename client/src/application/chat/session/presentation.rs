@@ -1,8 +1,8 @@
 //! Information for a compact session surface. All fields refer to one
 //! snapshot_with_display() frame, including replies and outgoing messages.
 use super::UnifiedSessionState;
-use crate::agent::contract::dto::{AgentProjection, Turn};
-use crate::application::chat::domain::interactions::Interactions;
+use crate::agent::contract::dto::AgentProjection;
+use crate::application::chat::domain::interactions::{Interactions, current_turn_id};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SessionProgress {
@@ -29,7 +29,17 @@ pub struct Outgoing<'a> {
     pub retry_id: Option<&'a str>,
 }
 
+/// A row for the progress surface. The outgoing row has a separate
+/// namespace until the Server acknowledges the submission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivityRow<'a> {
+    Turn(&'a str),
+    Outgoing,
+}
+
 pub struct SessionPresentation<'a> {
+    pub activity: Option<ActivityRow<'a>>,
+    pub running_turn_id: Option<&'a str>,
     pub interactions: Interactions,
     pub progress: SessionProgress,
     pub outgoing: Option<Outgoing<'a>>,
@@ -37,18 +47,14 @@ pub struct SessionPresentation<'a> {
 }
 
 impl UnifiedSessionState {
-    pub fn turn_running(&self, turn: &Turn) -> bool {
-        self.running()
-            && !turn.is_terminal()
-            && !turn.is_queued()
-            && self
-                .active_run_id
-                .as_deref()
-                .map_or(turn.status == "running", |id| id == turn.id)
-    }
-
-    pub fn presentation(&self, display: &AgentProjection) -> SessionPresentation<'_> {
+    pub fn presentation<'a>(&'a self, display: &'a AgentProjection) -> SessionPresentation<'a> {
         let interactions = self.interactions(display);
+        let current = if self.running() || !interactions.is_empty() {
+            current_turn_id(display, self.active_run_id.as_deref())
+        } else {
+            None
+        };
+        let running_turn_id = current.filter(|_| self.running());
         let outgoing = self.outgoing();
         let sending = outgoing.is_some_and(|item| item.delivery == Delivery::Sending);
         let progress = if !interactions.approvals.is_empty() {
@@ -59,14 +65,28 @@ impl UnifiedSessionState {
             SessionProgress::Working
         } else if !self.running() {
             SessionProgress::Idle
-        } else if display.turns.iter().any(|t| t.is_queued())
-            && !display.turns.iter().any(|t| self.turn_running(t))
-        {
+        } else if running_turn_id.is_none() && display.turns.iter().any(|t| t.is_queued()) {
             SessionProgress::Queued
         } else {
             SessionProgress::Working
         };
+        let activity = match progress {
+            SessionProgress::Approval | SessionProgress::Question => current.map(ActivityRow::Turn),
+            SessionProgress::Working => running_turn_id
+                .map(ActivityRow::Turn)
+                .or(sending.then_some(ActivityRow::Outgoing)),
+            SessionProgress::Queued => display
+                .turns
+                .iter()
+                .rev()
+                .find(|t| t.is_queued())
+                .map(|t| ActivityRow::Turn(&t.id)),
+            SessionProgress::Idle if outgoing.is_some() => Some(ActivityRow::Outgoing),
+            SessionProgress::Idle => display.turns.last().map(|t| ActivityRow::Turn(&t.id)),
+        };
         SessionPresentation {
+            activity,
+            running_turn_id,
             interactions,
             progress,
             outgoing,

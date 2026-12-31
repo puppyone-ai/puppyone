@@ -178,7 +178,7 @@ final class AppStore: BackendSink {
     /// True means accepted locally, not delivered to the Host.
     @discardableResult
     func send(_ chatId: String, text: String, attachments: [String] = []) -> Bool {
-        guard signedIn, !signingOut, let ch = directory.chat(chatId), !ch.teammate,
+        guard signedIn, !signingOut, let ch = directory.chat(chatId), !ch.readOnly,
               let computer = directory.computer(ch.c), computer.chatAdmission(in: ch.f) == ch.admission,
               computer.canSend(in: ch.f) else { return false }
         return workspace(ch.c).chats.send(ch, text: text, attachments: attachments)

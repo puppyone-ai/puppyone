@@ -67,7 +67,7 @@ internal data class ChatPage(
                 old == null -> summary
                 placement.open -> old.copy(t = old.t.ifEmpty { summary.t })
                 else -> old.copy(t = summary.t, a = summary.a, st = summary.st,
-                    approvalId = null, needsAnswer = false, directoryOnly = true)
+                    approvalId = null, activityRowId = null, needsAnswer = false, directoryOnly = true)
             }
             next.copy(updated = summary.updated, tm = summary.tm.ifEmpty { next.tm },
                 owner = summary.owner, shared = summary.shared,

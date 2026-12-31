@@ -147,8 +147,8 @@ data class Chat(
     val sessionId: String? = null,
     /** Opaque callback identity supplied by the current session. */
     val approvalId: String? = null, val needsAnswer: Boolean = false,
-    /** Owned by a teammate: read-only here. */
-    val teammate: Boolean = false,
+    /** The current session may be read-only due to ownership or capability. */
+    val readOnly: Boolean = false,
     /** Why the last action failed, as the core says it. */
     val error: String? = null,
     val serverMode: String? = null,
@@ -156,15 +156,12 @@ data class Chat(
     val admission: String = c,
     val historyOnly: Boolean = false,
     val directoryOnly: Boolean = false,
+    val activityRowId: String? = null,
 ) {
     companion object
-    val activityTurn: Turn? get() = when (st) {
-        ChatState.APPROVAL -> turns.lastOrNull { it.ask != null }
-        ChatState.WORKING -> turns.lastOrNull { it.live != null } ?: turns.lastOrNull { !it.queued }
-        ChatState.QUEUED -> turns.lastOrNull { it.queued }
-        else -> turns.lastOrNull()
-    }
-    val approvalActions get() = if (st == ChatState.APPROVAL && !teammate) activityTurn?.ask?.actions else null
+    val activityTurn: Turn? get() = if (directoryOnly || activityRowId == null) null
+        else turns.lastOrNull { it.id == activityRowId }
+    val approvalActions get() = if (st == ChatState.APPROVAL && !readOnly) activityTurn?.ask?.actions else null
     val agent get() = Agent.of(a)
     val folderName get() = f?.substringAfterLast('/') ?: "Home folder"
 }
@@ -267,7 +264,7 @@ data class SampleData(
                     startedAt = null,
                 )
             },
-        )
+        ).let { it.copy(activityRowId = it.turns.lastOrNull()?.id) }
     }
 }
 

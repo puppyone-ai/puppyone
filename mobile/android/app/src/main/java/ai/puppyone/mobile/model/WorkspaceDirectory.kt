@@ -26,7 +26,7 @@ internal class WorkspaceDirectory(
         val row = chat(id) ?: return null
         val source = computer(row.c) ?: return null
         if (source.chatAdmission(row.f) != row.admission) return null
-        if (writing && (row.teammate || !source.canSend(row.f))) return null
+        if (writing && (row.readOnly || !source.canSend(row.f))) return null
         return source to row
     }
 
