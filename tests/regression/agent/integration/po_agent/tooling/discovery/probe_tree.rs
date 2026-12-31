@@ -39,9 +39,10 @@ fn probe_tree_fixture() {
     command
         .args(fixture_args())
         .env(ROLE, if role == "root" { "child" } else { "leaf" })
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stdin(Stdio::null());
+    if !Path::new("inherit").exists() {
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+    }
     process::hide_console_std(&mut command);
     #[expect(
         clippy::zombie_processes,
@@ -54,8 +55,10 @@ fn probe_tree_fixture() {
             assert!(Instant::now() < deadline, "grandchild did not start");
             std::thread::sleep(Duration::from_millis(5));
         }
-        if Path::new("exit").exists() {
-            // Deliberately leave the descendants behind with closed pipes.
+        if Path::new("exit").exists() || Path::new("inherit").exists() {
+            // Leave descendants behind, either detached from the wrapper's
+            // output or holding its pipes open after the wrapper has exited.
+            println!("wrapper finished");
             return;
         }
         if Path::new("overflow").exists() {
@@ -86,7 +89,7 @@ fn default_probes_reclaim_descendants_on_all_exit_paths() {
             .kill_on_drop(true)
             .spawn()
             .unwrap();
-        for mode in ["exit", "overflow", "timeout", "cancel", "drop"] {
+        for mode in ["exit", "inherit", "overflow", "timeout", "cancel", "drop"] {
             let directory = tempfile::tempdir().unwrap();
             let root = directory.path();
             std::fs::write(root.join(mode), "").unwrap();
@@ -129,7 +132,11 @@ fn default_probes_reclaim_descendants_on_all_exit_paths() {
             }
             let outcome = task.await;
             match mode {
-                "exit" => assert_eq!(outcome.unwrap().unwrap().code, Some(0)),
+                "exit" | "inherit" => {
+                    let result = outcome.unwrap().unwrap();
+                    assert_eq!(result.code, Some(0));
+                    assert!(result.stdout.contains("wrapper finished"));
+                }
                 "drop" => assert!(outcome.unwrap_err().is_cancelled()),
                 _ => {
                     let message = outcome.unwrap().unwrap_err().message;
