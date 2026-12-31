@@ -1,5 +1,5 @@
 // Run the release executables as separate processes. Use a disposable Server,
-// the real control socket/pipe, no account, and no Desktop approval dialogs.
+// real Unix sockets or Windows loopback, no account, and no Desktop approval dialogs.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
@@ -53,6 +53,14 @@ const tool = ["run", "fixture", "--", "version", "--json"];
 const cat = ["run", "files", "--", "cat", "/note.txt"];
 
 function accept() {
+  // Refusing to publish the control token must never look like a clean exit.
+  const bad = join(home, "blocked");
+  mkdirSync(join(bad, "host-service", "control-token"), { recursive: true });
+  const failed = spawnSync(server, ["--headless", "--data-dir", bad], {
+    ...opts, env: { ...env, PUPPYONE_RUST_DATA_DIR: bad, PUPPYONE_HOST_DATA_DIR: bad },
+  });
+  if (failed.error) throw failed.error;
+  assert.equal(failed.status, 1, "Server reported success without its control token");
   if (elevated) {
     request(list, "apps_unavailable");
     console.log("Privileged Server refused the local Apps connection");

@@ -267,12 +267,21 @@ pub fn run_server(app_data: &Path, app_version: &str, options: ServerProcessOpti
             }
         };
         tokio::select! {
-            _ = stopped.recv() => {}
+            // A failed listener drops the sender too. Only an explicit shutdown
+            // request is success. Otherwise collect the serving task's error.
+            Some(()) = stopped.recv() => {}
             _ = asked_by_system => {}
             served = serving => {
-                if let Ok(Err(error)) = served {
-                    po_platform::diagnosticln!("PuppyOne Server failed to start: {error}");
-                    return 1;
+                match served {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        po_platform::diagnosticln!("PuppyOne Server control endpoint failed: {error}");
+                        return 1;
+                    }
+                    Err(error) => {
+                        po_platform::diagnosticln!("PuppyOne Server control task failed: {error}");
+                        return 1;
+                    }
                 }
             }
         }
