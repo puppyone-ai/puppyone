@@ -38,6 +38,10 @@ def capture(options, task, *, appearance=None, developer=False):
         # official window’s persisted style and sidebar choices.
         preferences = {}
         steps = ["view:agent"]
+    if options.overview:
+        steps.append("style-grid")
+    elif options.verify_inheritance:
+        steps.append("style-combined")
     steps.extend(["preset-fixture", "chat-fixture"])
     if options.overview:
         steps.append("overview-fixture")
