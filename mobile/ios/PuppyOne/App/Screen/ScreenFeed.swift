@@ -51,7 +51,10 @@ final class ScreenFeed {
 
     func enableInput(remote: Bool) {
         guard !revoked, !inputEnabled else { return }
-        if !remote { control = .enabled; return }
+        if !remote {
+            control = .enabled
+            return
+        }
         guard users > 0, canControl, let live else { return }
         _ = live.enableInput(enabled: true)
         refreshControl()

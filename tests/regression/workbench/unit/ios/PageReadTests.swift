@@ -5,12 +5,21 @@ import XCTest
 final class PageReadTests: XCTestCase {
     func testDuplicatePagingCannotSkipAPageOrClearAReadableList() async throws {
         let page = PageRead<String, [Int]>()
-        XCTAssertNil(page.load("project", more: true) { _ in XCTFail(); return [] })
+        XCTAssertNil(page.load("project", more: true) { _ in
+            XCTFail()
+            return []
+        })
         let first = try XCTUnwrap(page.load("project") { _ in [1] })
-        XCTAssertNil(page.load("project") { _ in XCTFail(); return [] })
+        XCTAssertNil(page.load("project") { _ in
+            XCTFail()
+            return []
+        })
         await first.value
         let failure = try XCTUnwrap(page.load("project", more: true) { _ in throw MobileError.Failed(reason: "retry") })
-        XCTAssertNil(page.load("project", more: true) { _ in XCTFail(); return [] })
+        XCTAssertNil(page.load("project", more: true) { _ in
+            XCTFail()
+            return []
+        })
         await failure.value
         XCTAssertEqual(page.value, [1])
         XCTAssertEqual(page.problem, "retry")
@@ -40,7 +49,10 @@ final class PageReadTests: XCTestCase {
 
     func testClearingBeforeDispatchDropsSelectionAndSkipsWork() async throws {
         let page = PageRead<String, String>()
-        let task = try XCTUnwrap(page.load("old") { _ in XCTFail("withdrawn read"); return "unexpected" })
+        let task = try XCTUnwrap(page.load("old") { _ in
+            XCTFail("withdrawn read")
+            return "unexpected"
+        })
         page.clear()
         await task.value
         XCTAssertNil(page.key)

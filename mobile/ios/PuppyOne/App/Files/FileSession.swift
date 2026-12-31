@@ -210,7 +210,10 @@ final class FileSession {
             adopt(next)
             let changed = !base.utf8.elementsEqual(next.base.utf8)
             if changed { resetBase(next.base) }
-            guard canEdit else { writer = nil; return }
+            guard canEdit else {
+                writer = nil
+                return
+            }
             editing = true
             message = changed ? "The file changed. You’re editing the latest version." : nil
             if let draft = recovery {
