@@ -5,10 +5,11 @@ use std::{
     sync::Arc,
 };
 pub type Factory = fn(&Path, &str, &str) -> Option<Arc<dyn Apps>>;
+pub type Builtin = Box<dyn FnOnce(Vec<u8>) -> Result<Vec<u8>, Error> + Send>;
 pub enum Entry {
     Native(PathBuf),
     Shell(String),
-    Builtin(Box<dyn FnOnce(Vec<u8>) -> Result<Vec<u8>, Error> + Send>),
+    Builtin(Builtin),
 }
 pub struct Prepared {
     pub entry: Entry,
