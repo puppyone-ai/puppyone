@@ -86,12 +86,19 @@ pub struct Manager {
 
 impl Manager {
     pub fn open(root: &Path) -> Result<Self, Error> {
+        // Windows cannot lock an append-only handle. Never truncate an
+        // existing lock file when a second process checks for contention.
         let lock = File::options()
             .create(true)
-            .append(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
             .open(root.join("manager.lock"))
             .map_err(|_| Error::Unavailable)?;
-        lock.try_lock().map_err(|_| Error::Busy)?;
+        lock.try_lock().map_err(|error| match error {
+            std::fs::TryLockError::WouldBlock => Error::Busy,
+            std::fs::TryLockError::Error(_) => Error::Unavailable,
+        })?;
         let file = root.join("registry.json");
         if !file.try_exists().map_err(|_| Error::Unavailable)? {
             return Ok(Self {

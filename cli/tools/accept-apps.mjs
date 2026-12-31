@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -33,7 +33,17 @@ const env = {
 };
 const opts = { env, cwd: home, encoding: "utf8", timeout: 15000 };
 function request(args, error, input = "") {
-  const result = spawnSync(cli, ["-c", "local", "--json", ...args], { ...opts, input });
+  // Redirect from a file like a shell. A refused command may exit before a
+  // parent finishes writing to a pipe. Preserve its exit code and diagnostic.
+  const path = join(home, "stdin");
+  writeFileSync(path, input);
+  const fd = openSync(path, "r");
+  let result;
+  try {
+    result = spawnSync(cli, ["-c", "local", "--json", ...args], { ...opts, stdio: [fd, "pipe", "pipe"] });
+  } finally {
+    closeSync(fd);
+  }
   if (result.error) throw result.error;
   assert.equal(result.status, error ? 125 : 0, JSON.stringify({ args, ...result }));
   if (error) {
