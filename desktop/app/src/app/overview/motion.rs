@@ -56,7 +56,9 @@ impl Scene<'_> {
     pub(super) fn screen_reflow(
         &mut self,
         computers: &[Computer],
-        in_end: bool,
+        bg: Rgba,
+        top: f32,
+        glass: impl Fn(&Self, &Computer, f32, &App) -> Div,
         window: &Window,
         cx: &Context<Shell>,
     ) -> Option<AnyElement> {
@@ -76,11 +78,9 @@ impl Scene<'_> {
         let mut pictures: Vec<_> = computers
             .iter()
             .filter(|m| from.contains_key(&m.machine))
-            .map(|m| (m.machine.clone(), self.transition_glass(m, true, fade, cx)))
+            .map(|m| (m.machine.clone(), glass(self, m, fade, cx)))
             .collect();
         pictures.sort_by_key(|(machine, _)| *machine == front);
-        let t = cx.palette();
-        let bg = if in_end { t.auxiliary() } else { t.canvas };
         window.request_animation_frame();
         Some(
             crate::ui::layout::with_bounds("ade-home-transition", move |bounds, _, _| {
@@ -119,7 +119,7 @@ impl Scene<'_> {
                 layer.into_any_element()
             })
             .absolute()
-            .top(px(theme::HEADER))
+            .top(px(top))
             .bottom_0()
             .left_0()
             .right_0()
@@ -144,7 +144,7 @@ impl Flight {
     }
 }
 
-fn interpolate(from: Rect, to: Rect, progress: f32) -> Rect {
+pub(super) fn interpolate(from: Rect, to: Rect, progress: f32) -> Rect {
     let eased = 1. - (1. - progress).powi(4);
     let mix = |a: f32, b: f32| a + (b - a) * eased;
     Rect::new(

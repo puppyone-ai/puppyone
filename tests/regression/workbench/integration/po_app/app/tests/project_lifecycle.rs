@@ -322,9 +322,9 @@ fn preloaded_preferences_restore_last_project_and_layout_without_hanging(cx: &mu
 }
 
 /// An empty Files profile returns to the Homepage. On a new profile the
-/// default ADE opens its computer grid when the worker delivers Event::Fresh.
+/// default ADE shows computers with their chats after onboarding.
 #[gpui::test]
-fn restore_last_releases_to_files_home_or_the_fresh_ade_grid(cx: &mut TestAppContext) {
+fn restore_last_releases_to_files_home_or_the_fresh_ade_sidebar(cx: &mut TestAppContext) {
     use crate::features::settings::{Preferences, PreferencesStore};
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -387,6 +387,7 @@ fn restore_last_releases_to_files_home_or_the_fresh_ade_grid(cx: &mut TestAppCon
     draw(vcx2);
     assert!(vcx2.debug_bounds("home-arc-dock").is_none());
     // The opening scene owns the window until the first-run action.
+    assert!(vcx2.debug_bounds("agent-sidebar-device-local").is_none());
     assert!(vcx2.debug_bounds("agent-sidebar-computer-grid").is_none());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while fresh_view.read_with(vcx2, |s, cx| {
@@ -413,7 +414,8 @@ fn restore_last_releases_to_files_home_or_the_fresh_ade_grid(cx: &mut TestAppCon
     vcx2.run_until_parked();
     draw(vcx2);
     assert!(vcx2.debug_bounds("ade-intro").is_none());
-    assert!(vcx2.debug_bounds("agent-sidebar-computer-grid").is_some());
+    assert!(vcx2.debug_bounds("agent-sidebar-device-local").is_some());
+    assert!(vcx2.debug_bounds("agent-sidebar-computer-grid").is_none());
     assert!(vcx2.debug_bounds("home-arc-dock").is_none());
 }
 
@@ -481,7 +483,8 @@ fn check_ade_launch(cx: &mut TestAppContext, explicit: bool) {
         cx.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-device-local").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_none());
     view.read_with(cx, |s, cx| {
         assert!(s.active_context(cx).matches_local(&root));
         let tabs = s.agent.bench.read(cx).global_tabs(cx);

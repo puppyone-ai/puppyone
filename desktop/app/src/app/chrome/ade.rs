@@ -22,11 +22,11 @@ use crate::{
     theme::{self, metric},
     ui::{
         appearance::ActiveAppearance,
-        components::{ComputerMark, Icon, IconButton, tooltip},
+        components::{ComputerMark, Icon, IconButton, ProductIcon, tooltip},
     },
 };
 use gpui::{prelude::*, *};
-use gpui_kit::base::h_flex;
+use gpui_kit::{base::h_flex, component::Sizable as _};
 
 /// Zero-cost view facade exposing strictly ADE-safe chrome operations.
 #[derive(Clone, Copy)]
@@ -105,6 +105,10 @@ impl<'a> AdeChrome<'a> {
     /// (`sidebar-drawer-expand`) purely via GPUI `group_hover` with zero click
     /// flicker.
     pub(super) fn toggle_right_sidebar_button(self, cx: &App) -> AnyElement {
+        let sidebar = self.chrome.owners.sidebar.read(cx);
+        if sidebar.computers_panel().is_some() {
+            return self.computers_button();
+        }
         let badge = self.chrome.active_computer_badge(cx);
         let screen = self.chrome.owners.cloud.read(cx).screen.read(cx);
         let screen_working = screen.entry_available(cx)
@@ -118,6 +122,24 @@ impl<'a> AdeChrome<'a> {
                 .listener(|s, _, _, cx| s.command(Command::ToggleRightSidebar, cx)),
             cx,
         )
+    }
+
+    /// The right side holds every computer, so its button is not one of them.
+    fn computers_button(self) -> AnyElement {
+        IconButton::new(
+            "toggle-right-sidebar",
+            Icon::product(ProductIcon::Computers)
+                .with_size(px(theme::visuals::sidebar().rail_icon)),
+        )
+        .debug_selector(|| "toggle-right-sidebar".into())
+        .label(crate::localization::t("ade.overview.title"))
+        .w(px(theme::control_compact()))
+        .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
+        .on_click(
+            self.chrome
+                .listener(|s, _, _, cx| s.command(Command::ToggleRightSidebar, cx)),
+        )
+        .into_any_element()
     }
 
     /// Headerless ADE left sidebar's top bar: traffic-light drag clearance

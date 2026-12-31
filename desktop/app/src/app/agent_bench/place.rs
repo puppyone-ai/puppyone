@@ -187,8 +187,9 @@ impl AgentBenchLauncher {
         match &self.pages[&slot].target {
             DraftTarget::Cloud(project) => {
                 let project = project.clone();
+                // Browsing an empty computer mounts the same draft as New Chat.
+                // Only the wake router knows whether a workspace will open.
                 self.ensure_cloud_chat_plane(&project, cx);
-                self.pool.begin_connect(&project);
             }
             DraftTarget::Remote(_) => self.retry_remote_inventory(slot, cx),
             DraftTarget::Local => self.follow_root(root, cx),
@@ -250,7 +251,6 @@ impl AgentBenchLauncher {
         self.page_mut(slot, cx).set_target(DraftTarget::Cloud(project_id.clone()));
         self.active_cloud_target = Some(project_id.clone());
         self.ensure_cloud_chat_plane(&project_id, cx);
-        self.pool.begin_connect(&project_id);
         self.sync_placeholders(cx);
         self.focus_page(slot, group, Some(tab), window, cx);
         cx.notify();

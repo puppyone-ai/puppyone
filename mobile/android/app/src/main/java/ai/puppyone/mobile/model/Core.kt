@@ -133,8 +133,11 @@ fun Computer.Companion.of(v: ComputerInfo) = Computer(
         ComputeStatus.WAKING -> Status.WAKING
         ComputeStatus.ASLEEP -> Status.ASLEEP
         ComputeStatus.UNKNOWN -> Status.UNKNOWN
+        ComputeStatus.NOT_CREATED -> Status.NOT_CREATED
+        ComputeStatus.PAUSING -> Status.PAUSING
+        ComputeStatus.RETAINED -> Status.RETAINED
     }, size = null, region = null, hw = null, seen = null, folders = emptyList(),
-    organizationId = v.spaceId, space = v.spaceName, updated = v.updatedMs,
+    organizationId = v.spaceId, space = v.spaceName, updated = v.updatedMs, computeIssue = v.computeIssue,
 )
 
 fun Chat.Companion.of(v: SessionInfo): Chat {

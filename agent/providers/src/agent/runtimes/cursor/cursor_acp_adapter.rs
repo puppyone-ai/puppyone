@@ -3,7 +3,7 @@
 use super::cursor_completion_inspector::CursorCompletionInspector;
 use super::cursor_history_source::cursor_history_source;
 use super::cursor_identity::CURSOR_RUNTIME_DESCRIPTOR;
-use crate::agent::domain::agent_error::AgentResult;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::protocols::acp::acp_runtime_adapter::{
     AcpAdapterOptions, AcpRuntimeAdapter, CompletionInspector,
 };
@@ -28,22 +28,20 @@ pub fn cursor_acp_adapter(mut options: AcpAdapterOptions) -> AgentResult<AcpRunt
     options.created_title = Some("New Cursor Agent session".into());
     options.resumed_title = Some("Cursor Agent session".into());
     options.authentication_method_id = Some("cursor_login".into());
-    let args_prefix: Vec<String> = options
+    // Older readiness snapshots can still describe the editor's "agent"
+    // subcommand. Never replay that launch recipe for an ACP handshake.
+    if !options
         .readiness
-        .get("argsPrefix")
-        .and_then(Value::as_array)
-        .map(|args| {
-            args.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    options.process_args = Some(Rc::new(move |_, _, _| {
-        let mut args = args_prefix.clone();
-        args.push("acp".into());
-        args
-    }));
+        .get("executablePath")
+        .and_then(Value::as_str)
+        .is_some_and(super::installation::is_cli_path)
+        || options.readiness["argsPrefix"]
+            .as_array()
+            .is_some_and(|args| !args.is_empty())
+    {
+        return Err(AgentError::new("Cursor Agent CLI is required for ACP."));
+    }
+    options.process_args = Some(Rc::new(|_, _, _| vec!["acp".into()]));
     options.question_methods = vec!["cursor/ask_question".into()];
     options.completion_inspector_factory = Some(Rc::new(|_, _| {
         Some(Rc::new(CursorCompletionInspector::default()) as Rc<dyn CompletionInspector>)

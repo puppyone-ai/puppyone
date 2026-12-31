@@ -58,6 +58,9 @@ pub(in crate::file_bench::engines::view) enum Granularity {
 pub(in crate::file_bench::engines::view) struct Drag {
     pub anchor: usize,
     pub granularity: Granularity,
+    pub position: Point<Pixels>,
+    pub moved: bool,
+    pub last_frame: Option<Instant>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -478,15 +481,19 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         if self.blur.is_none() {
-            self.blur = Some(cx.on_blur(&self.focus, window, |this, _, cx| {
-                this.pointer.link_press = None;
-                let mut notify = false;
-                if this.pointer.drag.take().is_some() {
-                    this.focused_before = false;
-                    this.extensions.selection_changed(&this.state, false, false);
-                    notify = true;
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.end_selection_drag(cx);
                 }
+            })
+            .detach();
+            self.blur = Some(cx.on_blur(&self.focus, window, |this, _, cx| {
+                if this.pointer.drag.is_some() {
+                    this.focused_before = false;
+                }
+                this.end_selection_drag(cx);
                 this.commit_composition(cx);
+                let mut notify = false;
                 for plugin in &mut this.extensions.plugins {
                     notify |= plugin.on_blur(&this.state);
                 }

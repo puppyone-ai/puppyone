@@ -9,7 +9,7 @@ use crate::theme::visuals;
 use crate::ui::motion::{Loop, LoopExt};
 use po_ui_templates::sidebar::{Button as HeaderButton, Header};
 
-pub(super) fn system_icon(platform: Option<&str>) -> &'static str {
+pub(in crate::app) fn system_icon(platform: Option<&str>) -> &'static str {
     match platform {
         Some("darwin" | "macos") => "os-apple",
         Some("win32" | "windows") => "os-win",

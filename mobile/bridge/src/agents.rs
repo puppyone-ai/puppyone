@@ -352,6 +352,17 @@ impl AgentsCore {
     }
 
     fn drive(self: &Arc<Self>, computer_id: &str, step: Step) {
+        if let Some(watch) = step.observe {
+            let weak = Arc::downgrade(self);
+            crate::runtime::get().spawn(async move {
+                tokio::time::sleep(watch.delay).await;
+                let Some(core) = weak.upgrade() else { return };
+                let id = watch.project.clone();
+                let access = core.current_access(Some(&id));
+                let step = core.agents.lock().unwrap().observe(watch, access);
+                core.drive(&id, step);
+            });
+        }
         if let Some((project, host, updates)) = step.catalog_watch {
             let core = Arc::downgrade(self);
             let key = project.clone();

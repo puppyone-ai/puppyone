@@ -359,7 +359,7 @@ fn probes_a_windows_desktop_bundle_through_its_electron_host_and_cli_entrypoint(
                     Ok(ready(
                         "D:\\WorkBuddy\\WorkBuddy.exe",
                         json!([cli]),
-                        json!({ "ELECTRON_RUN_AS_NODE": "1" }),
+                        json!({ "ELECTRON_RUN_AS_NODE": "1", "UserProfile": "C:/Profile", "GITHUB_TOKEN": "secret" }),
                     ))
                 })
             })),
@@ -368,6 +368,8 @@ fn probes_a_windows_desktop_bundle_through_its_electron_host_and_cli_entrypoint(
                 assert_eq!(run.file, "D:\\WorkBuddy\\WorkBuddy.exe");
                 assert_eq!(run.args, [cli, "--help"]);
                 assert_eq!(run.env["ELECTRON_RUN_AS_NODE"], "1");
+                assert_eq!(run.env["USERPROFILE"], "C:/Profile");
+                assert!(!run.env.contains_key("GITHUB_TOKEN"));
                 assert_eq!(run.env["CODEBUDDY_DISABLE_COMPILE_CACHE"], "1");
                 Box::pin(async {
                     Ok(ProbeResult {

@@ -21,21 +21,32 @@ pub enum State {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(i32)]
 pub enum Gesture {
-    Tap = 0,
-    Wheel = -1,
-    Begin = 1,
-    Change = 2,
-    End = 4,
-    Cancel = 8,
+    Navigate(Navigation),
+    Tap { hold_ms: u32, count: u8 },
+    Wheel,
+    Begin,
+    Change,
+    End,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum Navigation {
+    Home = 1,
+    Switcher = 2,
+    Search = 3,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delivery {
+    /// Submitted to the Mac window. There is no iOS acknowledgement.
     Sent,
     Permission,
     Stale,
+    PreviewOnly,
+    NavigationUnavailable,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,7 +65,7 @@ pub const PERMISSION_PROBE: &str = "--puppyone-mirror-permissions";
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{Aperture, Delivery, Gesture, Permissions, State, aperture};
+    use super::{Aperture, Delivery, Gesture, Navigation, Permissions, State, aperture};
     use objc2_core_foundation::CFRetained;
     use objc2_core_video::{
         CVPixelBuffer, CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferGetBytesPerRowOfPlane,
@@ -72,7 +83,16 @@ mod mac {
         fn po_iphone_poll(handle: *mut c_void, state: *mut i32) -> *mut CVPixelBuffer;
         fn po_iphone_stop(handle: *mut c_void);
         fn po_iphone_open_settings();
+        fn po_iphone_request_grant(control: bool);
         fn po_iphone_generation(handle: *mut c_void) -> u64;
+        fn po_iphone_navigate(handle: *mut c_void, generation: u64, action: i32) -> i32;
+        fn po_iphone_watch_swipes(handle: *mut c_void, generation: u64, window: u32);
+        fn po_iphone_take_swipe(
+            handle: *mut c_void,
+            generation: u64,
+            x: *mut f64,
+            y: *mut f64,
+        ) -> i32;
         fn po_iphone_input(
             handle: *mut c_void,
             generation: u64,
@@ -81,7 +101,11 @@ mod mac {
             y: f64,
             dx: f64,
             dy: f64,
+            milliseconds: u32,
+            count: i32,
         ) -> i32;
+        fn po_iphone_input_available(handle: *mut c_void) -> bool;
+        fn po_iphone_show_mirror(handle: *mut c_void);
         fn po_iphone_can_send() -> bool;
         fn po_iphone_control_settings();
         fn po_iphone_resume_after_restart(scope: u64);
@@ -92,6 +116,11 @@ mod mac {
     pub fn has_screen_access() -> bool {
         // SAFETY: the Core Graphics preflight takes no pointers or callbacks.
         unsafe { po_iphone_has_access() }
+    }
+
+    pub fn request_grant(control: bool) {
+        // SAFETY: explicit wizard action, synchronous on the main queue.
+        unsafe { po_iphone_request_grant(control) }
     }
 
     pub fn permissions() -> Permissions {
@@ -230,9 +259,48 @@ mod mac {
             (state, frame)
         }
 
+        pub fn watch_swipes(&self, window: &impl raw_window_handle::HasWindowHandle, active: bool) {
+            if let Some(handle) = self.handle {
+                let id = active
+                    .then(|| crate::platform::window_capture::window_id(window))
+                    .flatten();
+                // SAFETY: the session owns its monitor, which holds only a weak view reference.
+                unsafe {
+                    po_iphone_watch_swipes(handle.as_ptr(), self.generation.get(), id.unwrap_or(0))
+                }
+            }
+        }
+
+        pub fn take_swipe(&self) -> Option<(Navigation, u64, f64, f64)> {
+            let generation = self.generation.get();
+            let (mut x, mut y) = (0., 0.);
+            // SAFETY: native code writes only these two stack slots during this call.
+            let action =
+                unsafe { po_iphone_take_swipe(self.handle?.as_ptr(), generation, &mut x, &mut y) };
+            let action = match action {
+                1 => Navigation::Home,
+                2 => Navigation::Switcher,
+                _ => return None,
+            };
+            Some((action, generation, x, y))
+        }
+
         pub fn open_settings(&self) {
             if self.handle.is_some() {
                 unsafe { po_iphone_open_settings() }
+            }
+        }
+
+        pub fn input_available(&self) -> bool {
+            // SAFETY: only queries the borrowed main-thread session.
+            self.handle
+                .is_some_and(|h| unsafe { po_iphone_input_available(h.as_ptr()) })
+        }
+
+        pub fn show_mirror(&self) {
+            if let Some(h) = self.handle {
+                // SAFETY: explicit button action, no retained handle.
+                unsafe { po_iphone_show_mirror(h.as_ptr()) }
             }
         }
 
@@ -246,20 +314,44 @@ mod mac {
             let Some(handle) = self.handle else {
                 return Delivery::Stale;
             };
-            // SAFETY: the unique session is borrowed across a synchronous call.
+            // macOS scroll phases and the separate, timed button path.
+            let (phase, hold, count) = match gesture {
+                Gesture::Navigate(action) => {
+                    // SAFETY: the retained session is alive and only a fixed menu action crosses the boundary.
+                    return match unsafe {
+                        po_iphone_navigate(handle.as_ptr(), generation, action as i32)
+                    } {
+                        0 => Delivery::Sent,
+                        1 => Delivery::Permission,
+                        3 => Delivery::PreviewOnly,
+                        4 => Delivery::NavigationUnavailable,
+                        _ => Delivery::Stale,
+                    };
+                }
+                Gesture::Tap { hold_ms, count } => (0, hold_ms, i32::from(count)),
+                Gesture::Wheel => (-1, 0, 0),
+                Gesture::Begin => (1, 0, 0),
+                Gesture::Change => (2, 0, 0),
+                Gesture::End => (4, 0, 0),
+                Gesture::Cancel => (8, 0, 0),
+            };
+            // SAFETY: the native timer retains only a weak reference to the session.
             match unsafe {
                 po_iphone_input(
                     handle.as_ptr(),
                     generation,
-                    gesture as i32,
+                    phase,
                     at.0,
                     at.1,
                     delta.0,
                     delta.1,
+                    hold,
+                    count,
                 )
             } {
                 0 => Delivery::Sent,
                 1 => Delivery::Permission,
+                3 => Delivery::PreviewOnly,
                 _ => Delivery::Stale,
             }
         }
@@ -313,6 +405,7 @@ pub use mac::*;
 mod unsupported {
     use super::State;
 
+    pub fn request_grant(_: bool) {}
     pub fn permissions() -> super::Permissions {
         super::Permissions::default()
     }
@@ -337,6 +430,14 @@ mod unsupported {
             (State::Unavailable, None)
         }
         pub fn open_settings(&self) {}
+        pub fn watch_swipes(&self, _: &impl raw_window_handle::HasWindowHandle, _: bool) {}
+        pub fn take_swipe(&self) -> Option<(super::Navigation, u64, f64, f64)> {
+            None
+        }
+        pub fn input_available(&self) -> bool {
+            false
+        }
+        pub fn show_mirror(&self) {}
         pub fn send(
             &self,
             _: u64,

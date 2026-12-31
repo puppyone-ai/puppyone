@@ -39,6 +39,10 @@ impl Person for App {
                 json!({"device_id": body.unwrap()["identity"]["device_id"], "registration_id": DEVICE})
             }
             ("POST", "/hosts/devices") => json!({"device_id": DEVICE}),
+            ("POST", route) if route.ends_with("/attachments") => {
+                let body = body.unwrap();
+                json!({"id":body["id"], "removed":body["action"]=="remove"})
+            }
             ("POST", _) => {
                 let body = body.unwrap();
                 json!({"folder_id": body["folder_id"], "is_home": body.get("personal_home").is_some()})
@@ -253,6 +257,7 @@ fn the_server_asks_the_app_only_for_its_own_routes() {
     for route in [
         "/hosts/devices".to_owned(),
         format!("/hosts/devices/{device}"),
+        format!("/hosts/devices/{device}/attachments"),
         format!("/hosts/devices/{device}/folders"),
         format!("/hosts/devices/{device}/folders/{device}"),
     ] {
@@ -262,6 +267,7 @@ fn the_server_asks_the_app_only_for_its_own_routes() {
         "/projects/".to_owned(),
         "/hosts".into(),
         format!("/hosts/devices/{device}/ssh-certificate"),
+        format!("/hosts/devices/{device}/attachments/{device}"),
         format!("/hosts/devices/{device}/folders/{device}/x"),
         "/hosts/devicesX".into(),
     ] {
@@ -630,5 +636,65 @@ fn screen_only_requires_its_own_grant_and_never_starts_ssh() {
     assert!(set("view").is_err());
     assert_eq!(set("off").unwrap()["screenMode"], "off");
     assert!(host.sharing().screen.is_none());
+    host.dispose();
+}
+
+#[test]
+fn attached_devices_require_the_current_session_and_sign_only_directory_metadata() {
+    use super::super::access::AgentAuthority;
+    let temp = tempfile::tempdir().unwrap();
+    let host = ServerService::with_access(
+        temp.path().join("host"),
+        vec![],
+        "0.4.0",
+        Some(Arc::new(|_| Arc::new(Unreachable))),
+        Arc::new(|| Box::new(MemoryKeys::default())),
+        None,
+        FolderAccess::personal(true, false),
+        AgentAuthority::PersonalOwner,
+        super::super::process::ServerModules {
+            execute: Some(Arc::new(super::super::testing::Plain)),
+            ..Default::default()
+        },
+    );
+    let app = Arc::new(App::default());
+    host.set_person(Some(app.clone()));
+    host.configure(API).unwrap();
+    let owner = host.identity_register("Mac", platform()).unwrap();
+    let id = uuid::Uuid::new_v4();
+    let mut params = json!({"accountId":ACCOUNT,"generation":"old","change":{
+        "registration":DEVICE,"action":"add","attachment":{"id":id,"kind":"phone","adapter":"adb","name":"Pixel"}
+    }});
+    assert!(host.call("changeAttachment", &params).is_err());
+    params["generation"] = json!("g1");
+    params["change"]["registration"] = json!(id);
+    assert!(host.call("changeAttachment", &params).is_err());
+    params["change"]["registration"] = json!(DEVICE);
+    assert_eq!(
+        host.call("changeAttachment", &params).unwrap()["removed"],
+        false
+    );
+    let calls = app.0.lock().unwrap().clone();
+    let (_, route, body) = calls.last().unwrap();
+    assert_eq!(route, &format!("/hosts/devices/{DEVICE}/attachments"));
+    let body = body.as_ref().unwrap();
+    assert_eq!(body.as_object().unwrap().len(), 7);
+    let proof = format!(
+        "puppyone-attachment-v1\n{ACCOUNT}\n{DEVICE}\n{id}\nadd\nphone\nadb\n{}\nPixel",
+        body["timestamp"]
+    );
+    assert_eq!(
+        body["signature"],
+        host.services()
+            .unwrap()
+            .identity
+            .sign(&owner, &proof)
+            .unwrap()
+    );
+    params["change"]["action"] = json!("remove");
+    assert_eq!(
+        host.call("changeAttachment", &params).unwrap()["removed"],
+        true
+    );
     host.dispose();
 }

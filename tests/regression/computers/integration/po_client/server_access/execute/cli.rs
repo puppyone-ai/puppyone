@@ -299,3 +299,22 @@ async fn chat_cli_lists_only_live_selections_and_never_borrows_another_chats_lea
         assert_eq!(out, b"good");
     }
 }
+
+#[test]
+fn attached_devices_are_in_the_owner_json_only() {
+    let id = uuid::Uuid::new_v4();
+    let catalog = serde_json::json!({"devices":[{
+        "id":uuid::Uuid::new_v4(),"name":"Mac","platform":"darwin","state":"active","online":false,
+        "attachments":[{"id":id,"kind":"phone","name":"Pixel","adapter":"adb"}]
+    }]});
+    let device = crate::application::computers::parse_catalog(&catalog)
+        .unwrap()
+        .remove(0);
+    let mut output = Vec::new();
+    write_list(&[Listing::device(&device)], true, &mut output).unwrap();
+    let rows: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(rows[0]["attachments"][0]["id"], serde_json::json!(id));
+    assert_eq!(rows[0]["status"], "offline");
+    let from_ipc: Listing = serde_json::from_value(rows[0].clone()).unwrap();
+    assert!(from_ipc.attachments.is_none());
+}

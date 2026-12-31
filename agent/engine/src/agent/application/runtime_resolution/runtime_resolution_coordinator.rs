@@ -74,6 +74,9 @@ impl RuntimeResolutionCoordinator {
             .map(str::to_string);
         validate_requested_runtime(runtime_id.as_deref(), false)?;
         let refresh = js::truthy_opt(request.get("refresh"));
+        // Fail quiet if an older caller or transport omits the mode.
+        let installation_only =
+            runtime_id.is_none() && request.get("probeAll") != Some(&Value::Bool(true));
         if refresh {
             match runtime_id.as_deref() {
                 Some(id) => {
@@ -84,9 +87,11 @@ impl RuntimeResolutionCoordinator {
                 }
             }
         }
-        // A bound conversation must not wait for unrelated CLI installation/auth
-        // probes. Only the unbound launcher/history query needs the full catalog.
-        let catalog = self.registry.discover(refresh, runtime_id.as_deref()).await;
+        let catalog = if installation_only {
+            self.registry.installation_catalog(refresh).await?
+        } else {
+            self.registry.discover(refresh, runtime_id.as_deref()).await
+        };
         let selected = select_requested_runtime(&catalog, runtime_id.as_deref(), false)?;
         let mut runtimes: Vec<Value> = catalog
             .iter()
@@ -120,10 +125,13 @@ impl RuntimeResolutionCoordinator {
                 &cached.inspection,
             ));
         }
-        match self
+        let verification = self
             .inspect_runtime_single_flight(&selected, &inspection_root, runtime_gen)
-            .await
-        {
+            .await;
+        if protocol_fallback && self.store.runtime_generation(&id) == runtime_gen {
+            self.registry.finish_verification(&id, verification.is_ok());
+        }
+        match verification {
             Ok(inspection) => {
                 let effective =
                     effective_readiness_after_inspection(&selected, &public_readiness, &inspection);
@@ -154,7 +162,9 @@ impl RuntimeResolutionCoordinator {
                     }
                     _ => failed_inspection_readiness(&public_readiness, protocol_fallback, &message),
                 };
-                self.store.invalidate(&id, &inspection_root);
+                if self.store.runtime_generation(&id) == runtime_gen {
+                    self.store.invalidate(&id, &inspection_root);
+                }
                 update_runtime_row(&mut runtimes, &id, &failed);
                 Ok(
                     Obj::from(&unavailable_catalog(runtimes, &selected, &failed))
@@ -193,17 +203,26 @@ impl RuntimeResolutionCoordinator {
         let cached_ready = cached
             .as_ref()
             .is_some_and(|c| c.public_readiness["status"] == "ready");
-        // ADR-024 conditional refresh: if discovery returned a non-ready
-        // cached result (e.g. `not-installed` before the user installed the
-        // CLI, or a transient probe failure without a warm ready inspection),
-        // re-probe this single runtime once without evicting sibling runtimes.
-        if !refresh && public_readiness["status"] != "ready" && !cached_ready {
+        // A user may have installed or signed in to a CLI since the last
+        // observation. History and failed probes may not force a retry and
+        // thereby bypass the supervisor's backoff.
+        if !refresh
+            && operation != "history"
+            && !cached_ready
+            && matches!(
+                public_readiness["status"].as_str(),
+                Some("not-installed" | "installed-not-authenticated" | "unsupported-version")
+            )
+        {
             self.invalidate_readiness(Some(target_id));
             let refreshed = self.registry.discover(true, runtime_id).await;
             selected = select_requested_runtime(&refreshed, runtime_id, true)?
                 .expect("a required runtime");
             public_readiness = public_runtime_readiness(&selected)?;
         }
+        // Reading saved conversations never reaches this resolver. An explicit
+        // native history import may use a verified CLI's protocol fallback,
+        // subject to the same discovery backoff as a scoped model query.
         let verification = public_readiness["status"] != "ready"
             && allows_protocol_verification(&selected.readiness);
         if public_readiness["status"] != "ready" && !verification {
@@ -246,6 +265,9 @@ impl RuntimeResolutionCoordinator {
             return;
         };
         let effective = effective_readiness_after_inspection(&entry, &public_base, inspection);
+        if allows_protocol_verification(readiness) {
+            self.registry.finish_verification(runtime_id, true);
+        }
         self.store.set(
             runtime_id,
             workspace_root,
@@ -311,34 +333,53 @@ impl RuntimeResolutionCoordinator {
         workspace_root: &str,
         generation: u64,
     ) -> AgentResult<Value> {
-        let key = format!(
-            "{generation}\0{}\0{workspace_root}",
-            selected.descriptor["id"].as_str().unwrap_or("")
-        );
+        let id = selected.descriptor["id"].as_str().unwrap_or("");
+        let key = format!("{generation}\0{id}\0{workspace_root}");
         let existing = self.inspection_flights.borrow().get(&key).cloned();
         if let Some(existing) = existing {
             return existing.await;
         }
-        let flights = self.inspection_flights.clone();
+        if let Some(message) = self.store.blocked_inspection(id, workspace_root) {
+            return Err(AgentError::new(message));
+        }
+        let flights = Rc::downgrade(&self.inspection_flights);
         let flight_key = key.clone();
-        let flight = shared(Self::inspect_runtime(
+        let inspect = Self::inspect_runtime(
             self.registry.clone(),
             self.supervisor.clone(),
             selected.clone(),
             workspace_root.to_string(),
-        ));
+        );
+        let store = self.store.clone();
+        let fallback = allows_protocol_verification(&selected.readiness);
+        let (id, root) = (id.to_owned(), workspace_root.to_owned());
+        let flight = shared(async move {
+            let result = inspect.await;
+            // Count the shared handshake once. A fallback already belongs to
+            // the failed status probe, and a sign-in answer is not a crash.
+            if let Err(error) = &result
+                && !fallback
+                && error.name.as_deref() != Some("AbortError")
+                && !matches!(
+                    error.code.as_deref(),
+                    Some("AUTHENTICATION_REQUIRED" | "AUTHENTICATION_EXPIRED")
+                )
+                && store.runtime_generation(&id) == generation
+            {
+                let message = redact_secret_text(&error.message);
+                store.inspection_failed(&id, &root, text::head16(&message, 4_000).into());
+            }
+            if let Some(flights) = flights.upgrade() {
+                flights.borrow_mut().remove(&flight_key);
+            }
+            result
+        });
         self.inspection_flights
             .borrow_mut()
             .insert(key, flight.clone());
-        let result = flight.clone().await;
-        let mut flights = flights.borrow_mut();
-        if flights
-            .get(&flight_key)
-            .is_some_and(|current| current.ptr_eq(&flight))
-        {
-            flights.remove(&flight_key);
-        }
-        result
+        // Finish disposal even if the window that initiated the request closes.
+        tokio::task::spawn_local(flight.clone());
+        flight.await
     }
 }
 

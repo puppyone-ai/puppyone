@@ -278,6 +278,14 @@ impl CloudCatalog {
         entries
     }
 
+    /// Whether a computer missing from [`Self::visible_projects`] is really gone.
+    /// A list still being read, or that failed to load, says nothing about it.
+    pub fn listing_is_complete(&self, cx: &App) -> bool {
+        matches!(self.state, State::Ready(_))
+            && super::current_memberships(cx).is_some()
+            && self.belongs_to_login(cx)
+    }
+
     pub fn visible_creation(&self, cx: &App) -> Option<&CreatingCloudMachine> {
         let org = super::active_organization(cx).map(|m| m.id.as_str());
         self.creating

@@ -4,6 +4,7 @@
 //! Only MachineRegistry resolves an address to an admitted connection.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod access;
+pub mod attached_devices;
 mod capabilities;
 mod catalog;
 pub use catalog::{Device, Folder, RelayRoute, parse_catalog};

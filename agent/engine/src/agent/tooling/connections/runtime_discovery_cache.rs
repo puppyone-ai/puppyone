@@ -77,7 +77,7 @@ impl CachedRuntimeDiscovery {
     }
 }
 
-fn is_transient(value: &Value) -> bool {
+pub(crate) fn is_transient(value: &Value) -> bool {
     let code = value.get("code").and_then(Value::as_str);
     code.is_some_and(|code| TRANSIENT_CODES.contains(&code))
         || (value.get("status").and_then(Value::as_str) == Some("error")

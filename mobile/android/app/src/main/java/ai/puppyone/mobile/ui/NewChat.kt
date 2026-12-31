@@ -119,7 +119,7 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         ComputerMark(c, 24.dp, store.isBusy(c.id), store.shapes)
                         Text(c.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val note = when (c.status) { Status.ASLEEP -> "Asleep · wakes when you send"; Status.OFFLINE -> "Offline"; else -> null }
+                        val note = if (c.status == Status.ASLEEP && c.computeIssue == null) "Asleep · wakes when you send" else sideNote(c)
                         note?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }

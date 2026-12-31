@@ -116,6 +116,9 @@ pub(super) struct PaneLayout {
     explorer: SidePane,
     right: SidePane,
     drag: Option<Drag>,
+    /// The right sidebar while something in it is used up close, wider than
+    /// the person's own width. Never stored: narrowing brings that one back.
+    wide: Option<f32>,
     /// The open / close motion: a frame clock that reading a frame's
     /// layout ([`PaneLayout::frames`]) advances; nothing observes it.
     motion: std::cell::RefCell<motion::PaneMotion>,
@@ -179,6 +182,7 @@ impl PaneLayout {
                 width: pane::DEFAULT_RIGHT_SIDEBAR_WIDTH,
             },
             drag: None,
+            wide: None,
             motion: Default::default(),
             available: Default::default(),
             resolved: Default::default(),
@@ -289,6 +293,32 @@ impl PaneLayout {
         self.changed(before, None, cx);
     }
 
+    /// Widen the right sidebar for now, or give it back its own width.
+    pub fn set_right_wide(&mut self, wide: bool, cx: &mut Context<Self>) {
+        if self.wide.is_some() == wide {
+            return;
+        }
+        self.abandon_drag(Side::End);
+        self.wide = wide.then_some(pane::WIDE_RIGHT_SIDEBAR_WIDTH);
+        if self.right.open {
+            self.motion.get_mut().glide();
+        }
+        cx.notify();
+    }
+    #[cfg(test)]
+    pub fn right_wide(&self) -> bool {
+        self.wide.is_some()
+    }
+    /// The right sidebar at the width it has now.
+    fn right_now(&self) -> SidePane {
+        SidePane {
+            width: self
+                .wide
+                .map_or(self.right.width, |w| w.max(self.right.width)),
+            ..self.right
+        }
+    }
+
     /// Initializes panes for a standalone File Mode window: no Explorer, right
     /// Agent drawer closed at a compact 380px width ready for HTML Chat split.
     pub fn configure_file_mode(&mut self, cx: &mut Context<Self>) {
@@ -353,7 +383,10 @@ impl PaneLayout {
     /// A press on `side`'s edge at `point`.
     pub fn begin_drag(&mut self, side: Side, point: Point<Pixels>, cx: &mut Context<Self>) {
         let config = self.config(side);
-        let pane = self.pane(side);
+        let pane = match side {
+            Side::Start => self.explorer,
+            Side::End => self.right_now(),
+        };
         let gesture = Gesture::begin(&config, coordinates(point), !pane.open, pane.width);
         self.drag = Some(Drag { config, gesture });
         cx.notify();
@@ -388,10 +421,22 @@ impl PaneLayout {
                 cx.emit(PaneEvent::PulledOut);
             }
         }
-        self.changed(before, result.map(|_| PaneChange::Resize(side)), cx);
+        let stored = result.filter(|_| !self.borrowed(side));
+        self.changed(before, stored.map(|_| PaneChange::Resize(side)), cx);
         Some(result.is_some())
     }
+    /// A width that is only borrowed is never the person's stored choice.
+    fn borrowed(&self, side: Side) -> bool {
+        side == Side::End && self.wide.is_some()
+    }
     fn apply(&mut self, side: Side, commit: Commit) {
+        if self.borrowed(side) {
+            match commit {
+                Commit::Collapse { .. } => self.right.open = false,
+                Commit::Expand { width } | Commit::Resize { width } => self.wide = Some(width),
+            }
+            return;
+        }
         let pane = self.pane_mut(side);
         match commit {
             Commit::Collapse { restore_width } => {
@@ -483,7 +528,7 @@ impl PaneLayout {
         let before = self.open_state();
         let unchanged = self.pane(side);
         self.apply(side, commit);
-        let committed = self.pane(side) != unchanged;
+        let committed = self.pane(side) != unchanged && !self.borrowed(side);
         self.changed(before, committed.then_some(PaneChange::Resize(side)), cx);
     }
 
@@ -491,7 +536,7 @@ impl PaneLayout {
     /// The panes as the window shows them now: committed, or previewed by a
     /// drag.
     fn preview(&self) -> (SidePane, SidePane) {
-        let mut panes = (self.explorer, self.right);
+        let mut panes = (self.explorer, self.right_now());
         if let Some(drag) = &self.drag {
             let preview = match drag.config.side {
                 Side::Start => &mut panes.0,
@@ -548,6 +593,10 @@ impl PaneLayout {
         if self.dragging() == Some(Side::Start) && explorer.open && self.explorer.open {
             content.0 = content.0.max(self.explorer.width);
         }
+        // Widening grows the picture inside, so its content follows the frame.
+        if motion.gliding {
+            content.1 = motion.shown.1;
+        }
         self.right_content_width.set(content.1);
         let (start, end) = motion.shown;
         // The right edge of the panes' room: past the window when every
@@ -578,7 +627,7 @@ impl PaneLayout {
     /// wide project rail: where its content lays out, whether or not its
     /// frame shows now (a closing pane keeps it to the end).
     pub fn open_plane(&self, side: Side, w: f32, h: f32, rail: f32) -> Rect {
-        let (mut explorer, mut right) = (self.explorer, self.right);
+        let (mut explorer, mut right) = (self.explorer, self.right_now());
         match side {
             Side::Start => explorer.open = true,
             Side::End => right.open = true,

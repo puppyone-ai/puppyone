@@ -71,6 +71,30 @@ impl AgentSidebar {
             .any(|m| &m.machine == machine && !m.creating && m.remote_online != Some(false))
     }
 
+    /// Whether `machine` left for good. While its list is being read again, a
+    /// computer the list does not name yet is not gone.
+    pub(in crate::app) fn computer_gone(&self, machine: &Machine, cx: &App) -> bool {
+        use crate::features::flags;
+        let complete = match machine {
+            Machine::Local => return false,
+            _ if crate::app::cloud_authority::account_key(cx).is_none() => true,
+            Machine::Cloud(_) => {
+                !flags::cloud_enabled(&self.preferences, cx)
+                    || self.catalog.read(cx).listing_is_complete(cx)
+            }
+            Machine::Remote(_) => {
+                !flags::personal_computers_available(cx)
+                    || crate::features::computers::current(cx).is_some()
+            }
+        };
+        let s = self.sessions.read(cx);
+        complete
+            && !self
+                .overview_scope(s, &self.visible_cloud_entries(s, cx), cx)
+                .iter()
+                .any(|m| m.machine == *machine)
+    }
+
     pub(in crate::app) fn computers(&self, cx: &App) -> Vec<Computer> {
         let s = self.sessions.read(cx);
         let machines = self.overview_scope(s, &self.visible_cloud_entries(s, cx), cx);
@@ -131,19 +155,42 @@ impl AgentSidebar {
                     activities.sort_by_key(|a| std::cmp::Reverse(a.mark));
                 }
                 activities.truncate(3);
-                let last_active = latest.or_else(|| m.entry.as_ref().and_then(|e| e.updated));
+                let device = m.machine.remote_id().and_then(|id| {
+                    crate::features::computers::current(cx)?.other_device(id)
+                });
+                let system = match &m.machine {
+                    Machine::Local => Some(po_client::server_access::local::platform().to_owned()),
+                    // Every Cloud Computer runs the same image.
+                    Machine::Cloud(_) => Some("linux".to_owned()),
+                    Machine::Remote(_) => device
+                        .map(|d| d.platform.clone())
+                        .filter(|platform| !platform.is_empty()),
+                };
+                let last_active = latest
+                    .or_else(|| m.entry.as_ref().and_then(|e| e.updated))
+                    .or_else(|| {
+                        let seen = device.filter(|_| m.remote_online == Some(false))?;
+                        let seen = seen.last_seen_at.as_deref()?;
+                        let at = chrono::DateTime::parse_from_rfc3339(seen).ok()?;
+                        Some(at.timestamp_millis())
+                    });
+                let presence = m.presence(s, cx);
+                let away = presence.away();
                 Computer {
+                    presence,
                     machine: m.machine,
                     key: m.key,
                     title: m.display_name,
                     identity: m.identity,
+                    system,
                     offline: m.remote_online == Some(false),
+                    away,
                     creating: m.creating,
                     connecting: m.connecting,
                     // The same signal as the computer's dot in the sidebar.
                     waiting: waiting || m.summary.waiting > 0,
                     activities,
-                    last_active: model::format_compact_time(last_active),
+                    last_active,
                 }
             })
             .collect()

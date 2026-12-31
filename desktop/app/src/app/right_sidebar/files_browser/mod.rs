@@ -617,13 +617,16 @@ impl Render for FilesBrowser {
 
         let body: AnyElement = if let Some((_, err)) = switching_error {
             self.grid_reflow.reset();
-            let shared = self
-                .sessions
-                .as_ref()
-                .and_then(WeakEntity::upgrade)
-                .is_some_and(|s| {
-                    s.read(cx).remote_access(cx) == Some(crate::app::sessions::RemoteAccess::Failed)
-                });
+            // The chat of the same computer already says it.
+            let shared = self.host.read(cx).own.is_none()
+                && self
+                    .sessions
+                    .as_ref()
+                    .and_then(WeakEntity::upgrade)
+                    .is_some_and(|s| {
+                        s.read(cx).remote_access(cx)
+                            == Some(crate::app::sessions::RemoteAccess::Failed)
+                    });
             if shared {
                 div().size_full().into_any_element()
             } else {

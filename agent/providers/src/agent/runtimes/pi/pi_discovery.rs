@@ -7,6 +7,7 @@ use crate::agent::tooling::connections::runtime_discovery_cache::{
     CacheOptions, CachedRuntimeDiscovery,
 };
 use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::tooling::connections::probes::bounded_probe_command::create_probe_environment;
 use crate::agent::tooling::discovery::executable_discovery_port::ReadEnvironment;
 use crate::agent::transports::bounded_process_probe::ProbeRunner;
 use crate::agent::transports::executable_discovery::{
@@ -84,7 +85,7 @@ pub async fn discover_pi_executable(
         let run = BoundedRun {
             file: executable_path.to_string(),
             args: vec!["--help".into()],
-            env: environment_map(result.get("environment")),
+            env: create_probe_environment(&environment_map(result.get("environment"))),
             timeout_ms: 4_000,
             max_bytes: 64 * 1024,
             label: "Pi RPC".into(),

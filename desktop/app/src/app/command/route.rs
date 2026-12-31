@@ -1,6 +1,10 @@
 //! The window's commands: what each [`Command`] does to the window and
 //! the owners it routes to.
 use super::super::*;
+use crate::features::settings::ComputersPanel;
+use agent_sidebar::AgentSidebarEvent;
+use right_sidebar::Look;
+use sessions::Machine;
 
 impl Shell {
     pub(in crate::app) fn sidebar_computers(&self, cx: &App) -> bool {
@@ -53,8 +57,6 @@ impl Shell {
         cx.defer_in(window, move |s, w, cx| {
             if s.modal(cx) {
                 s.focus_dialogs(w, cx);
-            } else if !preview && s.sidebar_computers(cx) && !s.intro.active() {
-                s.show_overview(w, cx);
             } else if s.is_agent_view(cx) && !s.intro.active() {
                 s.agent
                     .bench
@@ -127,6 +129,7 @@ impl Shell {
         self.agent
             .sessions
             .update(cx, |s, cx| s.set_chat_hidden(home && !chat, cx));
+        self.sync_computers(cx);
     }
 
     pub(in crate::app) fn open_overview_chat(&mut self, cx: &mut Context<Self>) {
@@ -273,7 +276,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn bind_home_monitor(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn bind_home_monitor(&mut self, cx: &mut Context<Self>) {
         let workspace = self
             .files(cx)
             .workspace
@@ -370,6 +373,10 @@ impl Shell {
         if screen_expanded {
             return Some(Rect::new(0., 0., w, h));
         }
+        // The right side mounts the monitor of the computer it looks at.
+        if self.computers_shown(cx) {
+            return None;
+        }
         chrome::seam::screen_stage(
             is_agent,
             panes.end.is_some() && self.right_shows(Surface::Screen, cx),
@@ -405,7 +412,10 @@ impl Shell {
     }
 
     pub(in crate::app) fn show_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !crate::features::flags::ade_overview_enabled(&self.prefs.store, cx)
+        // With the computers in the left sidebar they are looked at on the
+        // right. Nothing covers the window.
+        if self.sidebar_computers(cx)
+            || !crate::features::flags::ade_overview_enabled(&self.prefs.store, cx)
             || !self.is_agent_view(cx)
             || self.file_mode()
             || self.modal(cx)
@@ -506,6 +516,7 @@ impl Shell {
             self.sync_session_view(cx);
         }
         if !cx.reduce_motion()
+            && !self.computers_shown(cx)
             && self.agent.sessions.read(cx).active_machine() == *machine
             && self.sidebar.read(cx).viewing_screen(cx)
         {
@@ -544,6 +555,12 @@ impl Shell {
             || self.cloud.read(cx).screen_interactive(cx)
             || self.agent.bench.read(cx).dialog_open()
         {
+            return;
+        }
+        if cycle && !self.agent.overview.open() && self.computers_shown(cx) {
+            self.next_computer(window, cx);
+            window.prevent_default();
+            cx.stop_propagation();
             return;
         }
         if cycle {
@@ -912,6 +929,11 @@ impl Shell {
             Command::CloseProjectFailure => {
                 self.close_modal(|m| matches!(m, Modal::ProjectFailure { .. }), cx);
             }
+            Command::ToggleOverview
+                if self.computers_shown(cx) && !self.agent.overview.open() =>
+            {
+                return self.command(Command::ToggleRightSidebar, window, cx);
+            }
             Command::ToggleOverview => self.show_overview(window, cx),
             Command::CloseOverviewChat => self.close_overview_chat(window, cx),
             Command::ToggleExplorer => {
@@ -1114,6 +1136,9 @@ impl Shell {
             {
                 self.sidebar.update(cx, |s, cx| s.back_from_settings(cx));
             }
+            Command::Escape if self.can_step_back_computers(window, cx) => {
+                self.step_back_computers(window, cx)
+            }
             Command::Escape if self.sidebar.read(cx).home_detail() => {
                 if !self.explorer.view.update(cx, |e, cx| e.dismiss_menu(cx)) {
                     self.unwind_overview(window, cx);
@@ -1294,5 +1319,268 @@ impl Shell {
             .iter()
             .position(|id| Some(id) == catalog.active.as_ref())?;
         Some((editors, active))
+    }
+}
+
+/// The right side's look at the computers (`sidebar_computers`): which screen
+/// this window streams for it, and what its buttons do. The chat in the middle
+/// changes only when a button names one.
+impl Shell {
+    pub(in crate::app) fn computers_shown(&self, cx: &App) -> bool {
+        self.sidebar.read(cx).computers_panel().is_some()
+    }
+
+    fn computers_style(&self, cx: &App) -> Option<ComputersPanel> {
+        let experimental = &self.prefs.store.read(cx).state.experimental;
+        (experimental.sidebar_computers && self.is_agent_view(cx) && !self.file_mode())
+            .then_some(experimental.computers_panel)
+    }
+
+    /// Bring the right side, its width and the one stream in line with the
+    /// switch, the catalog and what is in view. Safe to call at any time.
+    pub(in crate::app) fn sync_computers(&mut self, cx: &mut Context<Self>) {
+        let style = self.computers_style(cx);
+        let before = self.sidebar.read(cx).computers_panel();
+        self.sidebar.update(cx, |s, cx| s.set_computers(style, cx));
+        if style.is_none() {
+            if before.is_some() {
+                self.agent.overview.set_beside(None);
+                self.panes.update(cx, |p, cx| p.set_right_wide(false, cx));
+                self.sync_session_view(cx);
+            }
+            return;
+        }
+        let gone: Vec<_> = self
+            .sidebar
+            .read(cx)
+            .chosen_computers(cx)
+            .into_iter()
+            .filter(|machine| self.agent.sidebar.read(cx).computer_gone(machine, cx))
+            .collect();
+        for machine in gone {
+            self.sidebar
+                .update(cx, |s, cx| s.forget_computer(&machine, cx));
+        }
+        if self.agent.overview.open() {
+            // Home chooses its own screen until it closes.
+            self.agent.overview.set_beside(None);
+            return;
+        }
+        let target = self.sidebar.read(cx).looked_screen(cx).filter(|machine| {
+            !machine.is_local() && self.agent.sidebar.read(cx).overview_available(machine, cx)
+        });
+        let wide = target.is_some() && self.sidebar.read(cx).wide();
+        self.panes.update(cx, |p, cx| p.set_right_wide(wide, cx));
+        let streams = target.is_some();
+        if !self.agent.overview.set_beside(target) {
+            return;
+        }
+        if streams {
+            self.bind_home_monitor(cx);
+        } else {
+            let screen = self.cloud.read(cx).screen.clone();
+            screen.update(cx, |s, cx| {
+                s.release_control(cx);
+                s.set_expanded(false, cx);
+                s.close(cx);
+            });
+        }
+        cx.notify();
+    }
+
+    /// A screen can belong to a different computer than the chat, so the
+    /// workspace's authority guard alone cannot retire a removed monitor.
+    pub(in crate::app) fn retire_removed_screen(&mut self, cx: &mut Context<Self>) {
+        if let Some(target) = self.agent.overview.focused_machine()
+            && !target.is_local()
+            && !self.agent.sidebar.read(cx).overview_available(target, cx)
+        {
+            let screen = self.cloud.read(cx).screen.clone();
+            screen.update(cx, |screen, cx| screen.retire_home_monitor(target, cx));
+            if self.agent.overview.open() {
+                self.agent.overview.back_to_grid();
+            }
+            cx.notify();
+        }
+        self.sync_computers(cx);
+    }
+
+    /// Look at a device on the right. The left side and the chat stay.
+    pub(in crate::app) fn look_at_computer(
+        &mut self,
+        machine: &Machine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let creating = self
+            .agent
+            .sidebar
+            .read(cx)
+            .computers(cx)
+            .into_iter()
+            .find(|c| c.machine == *machine)
+            .map(|c| c.creating);
+        match creating {
+            None => return,
+            Some(true) => {
+                return self.agent_sidebar_event(
+                    &AgentSidebarEvent::ShowCreatingMachineStatus,
+                    window,
+                    cx,
+                );
+            }
+            Some(false) => {}
+        }
+        if self.sidebar.read(cx).has_screen_tab(machine, cx) {
+            self.agent.overview.begin_reflow(machine, cx);
+        }
+        self.sidebar
+            .update(cx, |s, cx| s.look_at(machine.clone(), cx));
+        self.frame.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// The computer named beside the chat's title.
+    pub(in crate::app) fn look_at_chat_computer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.computers_shown(cx) && !self.modal(cx) {
+            let context = self.agent.sessions.read(cx).context();
+            let (machine, folder) = (context.machine().clone(), context.workspace().cloned());
+            if let Some(folder) = folder {
+                self.sidebar.update(cx, |s, _| s.remember_folder(folder));
+            }
+            self.look_at_computer(&machine, window, cx);
+        }
+    }
+
+    pub(in crate::app) fn add_device(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        dialogs::phone_setup::present(self, dialogs::phone_setup::Stage::Kinds, w, cx);
+    }
+
+    pub(in crate::app) fn add_iphone(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        dialogs::phone_setup::present(self, dialogs::phone_setup::Stage::Mac, w, cx);
+    }
+
+    pub(in crate::app) fn resume_iphone_setup(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        // The restart intent was scoped to this account on this Mac.
+        dialogs::phone_setup::present(self, dialogs::phone_setup::Stage::Finding, w, cx);
+    }
+
+    pub(in crate::app) fn look_at_phone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.sidebar.read(cx).has_local_phone(cx) {
+            self.add_iphone(window, cx);
+            return;
+        }
+        self.sidebar.update(cx, |s, cx| s.look_at_phone(cx));
+        self.frame.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(in crate::app) fn show_all_computers(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(machine) = self.agent.overview.focused_machine().cloned() {
+            self.agent.overview.begin_reflow(&machine, cx);
+        }
+        self.cloud
+            .update(cx, |c, cx| c.release_screen_control(cx));
+        self.sidebar.update(cx, |s, cx| s.show_wall(cx));
+        self.frame.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(in crate::app) fn widen_computer(
+        &mut self,
+        wide: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !wide {
+            self.cloud
+                .update(cx, |c, cx| c.release_screen_control(cx));
+        }
+        self.sidebar.update(cx, |s, cx| s.set_wide(wide, cx));
+        self.frame.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Escape: narrower first, then out of the computer.
+    pub(in crate::app) fn step_back_computers(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.sidebar.read(cx).computers_panel() {
+            Some(ComputersPanel::OnePage) => self.widen_computer(false, window, cx),
+            Some(ComputersPanel::TwoLevels) => self.show_all_computers(window, cx),
+            None => {}
+        }
+    }
+
+    /// Escape typed into the chat belongs to the chat.
+    pub(in crate::app) fn can_step_back_computers(&self, window: &Window, cx: &App) -> bool {
+        self.sidebar.read(cx).can_step_back(cx)
+            && self.chrome.read(cx).popover.is_none()
+            && !self.cloud.read(cx).screen_interactive(cx)
+            && !self.cloud.read(cx).screen_expanded(cx)
+            && (self.frame.focus.is_focused(window)
+                || self.cloud.read(cx).screen.read(cx).holds_focus(window, cx))
+    }
+
+    /// The next computer on the right, in the order of the left sidebar.
+    pub(in crate::app) fn next_computer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let side = self.sidebar.read(cx);
+        if !side.open(cx) {
+            self.sidebar.update(cx, |s, cx| s.toggle_agent(cx));
+            return;
+        }
+        let shown = side.look(cx).as_ref().and_then(Look::machine).cloned();
+        let computers: Vec<_> = self
+            .agent
+            .sidebar
+            .read(cx)
+            .computers(cx)
+            .into_iter()
+            .filter(|c| !c.creating && !c.offline)
+            .map(|c| c.machine)
+            .collect();
+        let at = shown.and_then(|m| computers.iter().position(|c| *c == m));
+        let next = at.map_or(0, |i| (i + 1) % computers.len().max(1));
+        if let Some(machine) = computers.get(next).cloned() {
+            self.look_at_computer(&machine, window, cx);
+        }
+    }
+
+    /// Looking never wakes a computer. This button does.
+    pub(in crate::app) fn wake_computer(&mut self, project: &str, cx: &mut Context<Self>) {
+        self.agent
+            .overview
+            .lookup_screen(project.to_owned(), true, &self.prefs.store, cx);
+    }
+
+    /// The one thing on the right that changes the middle: it says 去看.
+    pub(in crate::app) fn open_computer_chat(
+        &mut self,
+        machine: &Machine,
+        card: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let side = self.agent.sidebar.read(cx);
+        if side.overview_available(machine, cx)
+            && side
+                .overview_cards(self.agent.sessions.read(cx), machine, cx)
+                .iter()
+                .any(|c| c.id == card)
+        {
+            self.agent
+                .sidebar
+                .update(cx, |side, cx| side.show_card(card, None, window, cx));
+        }
     }
 }

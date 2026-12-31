@@ -799,6 +799,44 @@ pub fn create_observed_multi_runtime_harness(discoveries: Discoveries) -> Harnes
         None,
     )
     .expect("multi-runtime registry");
+    // Installation evidence is independent of the observed login probes.
+    use crate::agent::tooling::installation::{
+        executable_resolver::{Observation, ResolutionContext, ResolvedCandidate},
+        installation_definition::InstallationDefinition,
+        installation_service::InstallationService,
+    };
+    registry.set_installations(InstallationService::new(
+        std::sync::Arc::new(
+            ["claude", "codex"]
+                .map(|id| InstallationDefinition::named(id, id, &[id]))
+                .into(),
+        ),
+        Rc::new(|signal| {
+            Box::pin(async move {
+                Ok(ResolutionContext {
+                    environment: Default::default(),
+                    environment_source: "fixture".into(),
+                    environment_complete: true,
+                    environment_reason_code: None,
+                    executable_search: Default::default(),
+                    signal: Some(signal),
+                })
+            })
+        }),
+        Rc::new(|definition, _| {
+            Box::pin(async move {
+                Ok(Observation::Found {
+                    candidate: Box::new(ResolvedCandidate {
+                        executable_path: format!("/private/fixture/{}", definition.id),
+                        ..Default::default()
+                    }),
+                    reason_code: None,
+                })
+            })
+        }),
+        Rc::new(crate::clock::now_ms),
+        None,
+    ));
     let persistence = Rc::new(FakePersistence::default());
     let logger = Rc::new(RecordingLogger::default());
     let service = AgentService::with_title_summarizer(

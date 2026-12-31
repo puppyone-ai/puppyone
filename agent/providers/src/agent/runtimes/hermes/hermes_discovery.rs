@@ -6,6 +6,7 @@ use crate::agent::tooling::connections::runtime_discovery_cache::{
     CacheOptions, CachedRuntimeDiscovery,
 };
 use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::tooling::connections::probes::bounded_probe_command::create_probe_environment;
 use crate::agent::tooling::discovery::executable_discovery_port::ReadEnvironment;
 use crate::agent::transports::bounded_process_probe::ProbeRunner;
 use crate::agent::transports::executable_discovery::{
@@ -100,7 +101,7 @@ pub async fn discover_hermes_executable(
         let run = BoundedRun {
             file: executable_path.to_string(),
             args,
-            env: environment_map(discovered.get("environment")),
+            env: create_probe_environment(&environment_map(discovered.get("environment"))),
             timeout_ms: limits::ACP_CHECK_TIMEOUT_MS,
             max_bytes: limits::ACP_CHECK_MAX_BYTES,
             label: "Hermes ACP".into(),

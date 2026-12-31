@@ -139,8 +139,29 @@ pub(super) fn shared_preferences(fixture: bool, cx: &mut App) -> Entity<Preferen
     let store = cx.new(PreferencesStore::new);
     crate::features::ui_templates::restore_appearance(&store, cx);
     cx.set_global(SharedPreferences(store.clone()));
+    if crate::features::ui_templates::developer_style_id().is_none() {
+        crate::features::computers::LocalServerConnection::watch_attached_devices(&store, cx);
+    }
     store
 }
+
+/// Each window follows the computer directory and guards its own selection.
+/// Publishing attached devices belongs to the shared store above.
+pub(super) fn observe_computers(window: &mut Window, cx: &mut Context<Shell>) {
+    let directory = crate::features::computers::global(cx);
+    cx.observe_in(&directory, window, |s, _, window, cx| {
+        s.guard_device_binding(window, cx);
+        s.restore_device(window, cx);
+        s.sync_computer_tools(cx);
+    })
+    .detach();
+    let feed = crate::features::computers::server_status_feed(cx);
+    cx.observe_in(&feed, window, |s, _, window, cx| {
+        s.guard_device_binding(window, cx);
+    })
+    .detach();
+}
+
 pub(super) fn register(window: &Window, cx: &mut Context<Shell>) {
     let handle = window.window_handle();
     let shell = cx.weak_entity();
@@ -160,7 +181,7 @@ pub(super) fn register(window: &Window, cx: &mut Context<Shell>) {
             }
             s.enter_computer(&super::sessions::Machine::Local, window, cx);
             if !s.agent.overview.open() && !s.modal(cx) {
-                s.sidebar.update(cx, |drawer, cx| drawer.open_phone(cx));
+                s.resume_iphone_setup(window, cx);
             }
         });
     }

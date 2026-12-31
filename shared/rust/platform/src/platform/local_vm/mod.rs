@@ -23,6 +23,9 @@ mod imp;
 #[path = "unsupported.rs"]
 mod imp;
 
+mod guest;
+pub use guest::install_guest_server;
+
 /// `LocalComputerStatus`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -342,6 +345,16 @@ pub fn lima_config(workspace: &Path, vnc_port: u16) -> String {
     [
         format!(r#"vmType: "{vm_type}""#),
         format!(r#"mountType: "{mount_type}""#),
+        // Import image URLs and checksums only. The full desktop template
+        // also shares the Mac home, outside the selected workspace.
+        "minimumLimaVersion: 2.0.0".into(),
+        "base:".into(),
+        "  - template:_images/ubuntu-24.04".into(),
+        "containerd:".into(),
+        "  system: false".into(),
+        "  user: false".into(),
+        "ssh:".into(),
+        "  loadDotSSHPubKeys: false".into(),
         "cpus: 2".into(),
         r#"memory: "2GiB""#.into(),
         r#"disk: "16GiB""#.into(),
@@ -353,6 +366,11 @@ pub fn lima_config(workspace: &Path, vnc_port: u16) -> String {
         "  - guestPort: 5900".into(),
         format!("    hostPort: {vnc_port}"),
         r#"    hostIP: "127.0.0.1""#.into(),
+        // Only the explicit desktop is published. Never forward arbitrary
+        // listeners a task starts in the Guest back to the host.
+        "  - guestIP: 0.0.0.0".into(),
+        "    proto: any".into(),
+        "    ignore: true".into(),
         "provision:".into(),
         "  - mode: system".into(),
         "    script: |".into(),
@@ -360,7 +378,7 @@ pub fn lima_config(workspace: &Path, vnc_port: u16) -> String {
         "      set -eux -o pipefail".into(),
         "      export DEBIAN_FRONTEND=noninteractive".into(),
         "      if ! command -v x11vnc >/dev/null 2>&1; then".into(),
-        "        apt-get update && apt-get install -y xvfb fluxbox x11vnc xterm".into(),
+        "        apt-get update && apt-get install -y --no-install-recommends xvfb fluxbox x11vnc xterm".into(),
         "      fi".into(),
         "      cat >/etc/systemd/system/p1-desktop.service <<'EOF'".into(),
         "      [Unit]".into(),
@@ -368,12 +386,24 @@ pub fn lima_config(workspace: &Path, vnc_port: u16) -> String {
         "      After=network.target".into(),
         "      [Service]".into(),
         "      Type=simple".into(),
-        "      ExecStart=/bin/bash -lc 'Xvfb :99 -screen 0 1280x800x24 & sleep 1; DISPLAY=:99 fluxbox & exec x11vnc -display :99 -forever -shared -nopw -rfbport 5900'".into(),
+        "      User={{.User}}".into(),
+        "      ExecStart=/bin/bash -lc 'Xvfb :99 -screen 0 1280x800x24 & sleep 1; DISPLAY=:99 fluxbox & exec x11vnc -display :99 -localhost -forever -shared -nopw -rfbport 5900'".into(),
         "      Restart=always".into(),
         "      [Install]".into(),
         "      WantedBy=multi-user.target".into(),
         "      EOF".into(),
         "      systemctl daemon-reload && systemctl enable --now p1-desktop.service".into(),
+        "probes:".into(),
+        "  - mode: readiness".into(),
+        "    description: PuppyOne desktop RFB greeting".into(),
+        "    script: |".into(),
+        "      #!/bin/bash".into(),
+        "      mountpoint -q /workspace && test -w /workspace || exit 1".into(),
+        "      for try in {1..30}; do".into(),
+        "        if read -r -t 2 line </dev/tcp/127.0.0.1/5900 && [[ $line == RFB\\ 003.* ]]; then exit 0; fi".into(),
+        "        sleep 1".into(),
+        "      done".into(),
+        "      exit 1".into(),
         String::new(),
     ]
     .join("\n")
@@ -389,11 +419,22 @@ pub fn free_port() -> std::io::Result<u16> {
 /// How `limactl` runs (`execFileAsync`): replaced in tests.
 pub trait Limactl: Send + Sync {
     fn run(&self, args: &[&str], timeout: Duration) -> Result<(), String>;
+
+    fn run_private(&self, _: &[&str], _: &[u8], _: Duration) -> Result<(), String> {
+        Err("Guest enrollment requires private standard input.".into())
+    }
 }
 
 /// `limactl` at its path, bounded by `timeout`.
 pub struct LimactlAt(pub PathBuf);
 impl Limactl for LimactlAt {
+    fn run_private(&self, args: &[&str], input: &[u8], timeout: Duration) -> Result<(), String> {
+        let cancel = AtomicBool::new(false);
+        super::process::run(&self.0, args, &std::env::temp_dir(), Some(input), timeout, &cancel)
+            .map(|_| ())
+            .map_err(|_| "Guest Server installation failed.".to_owned())
+    }
+
     fn run(&self, args: &[&str], timeout: Duration) -> Result<(), String> {
         let cancel = AtomicBool::new(false);
         super::process::run(&self.0, args, &std::env::temp_dir(), None, timeout, &cancel)
@@ -402,8 +443,9 @@ impl Limactl for LimactlAt {
 }
 
 /// `runDesktopProvisioning`: writes the instance's config (its screen on
-/// `vnc_port`) and starts it, which first provisions the desktop; up to ten
-/// minutes.
+/// `vnc_port`) and starts it, which first provisions the desktop.
+/// Allow image download and package installation to finish. Lima owns the
+/// readiness deadline and can report its error before our process deadline.
 pub fn provision(
     limactl: &dyn Limactl,
     record: &Record,
@@ -421,16 +463,16 @@ pub fn provision(
     let name = format!("--name={}", record.instance_name);
     let config = config.to_string_lossy().into_owned();
     limactl.run(
-        &["start", "--tty=false", &name, &config],
-        Duration::from_secs(10 * 60),
+        &["start", "--tty=false", "--timeout=20m", &name, &config],
+        Duration::from_secs(21 * 60),
     )
 }
 
 /// Starts an instance whose desktop is provisioned.
 pub fn start(limactl: &dyn Limactl, record: &Record) -> Result<(), String> {
     limactl.run(
-        &["start", "--tty=false", &record.instance_name],
-        Duration::from_secs(120),
+        &["start", "--tty=false", "--timeout=4m", &record.instance_name],
+        Duration::from_secs(5 * 60),
     )
 }
 
@@ -439,8 +481,8 @@ pub fn start(limactl: &dyn Limactl, record: &Record) -> Result<(), String> {
 pub fn stop(limactl: &dyn Limactl, record: &Record) {
     if record.engine == Engine::Lima && record.desktop_ready {
         let _ = limactl.run(
-            &["stop", "-f", &record.instance_name],
-            Duration::from_secs(15),
+            &["stop", &record.instance_name],
+            Duration::from_secs(120),
         );
     }
 }
@@ -453,3 +495,7 @@ pub fn failure_detail(error: &str) -> String {
 #[cfg(test)]
 #[path = "../../../../../../tests/regression/platform/integration/po_platform/local_vm/mod.rs"]
 mod integration_tests;
+
+#[cfg(all(test, target_os = "macos", feature = "live-tests"))]
+#[path = "../../../../../../tests/regression/platform/live/po_platform/local_vm.rs"]
+mod e2e_live_tests;

@@ -1,11 +1,13 @@
 //! Resource tabs, contextual actions and computer toggle for the ADE drawer.
-use super::{ContextDrawer, ContextDrawerEvent, devices::ScreenSource, inspector_header_height};
+use super::{
+    ContextDrawer, ContextDrawerEvent, PanelHeader, devices::ScreenSource, inspector_header_height,
+};
 use crate::app::{explorer::ExplorerEvent, transfer::Action};
 use crate::features::ui_templates as parts;
 use crate::theme::visuals;
 use crate::{
     app::{chrome::window_frame::title_bar, header::GitTitlebarStatus, right_sidebar::Surface},
-    features::settings::AdeFilesView,
+    features::settings::{AdeFilesView, ComputersPanel},
     localization::t as tr,
     theme,
     ui::{
@@ -28,11 +30,10 @@ impl ContextDrawer {
     ) -> Vec<AnyElement> {
         let drawer_metrics = visuals::drawer();
         let t = cx.palette();
-        let ty = theme::ty().left;
         let browser = self.files_browser.read(cx);
         let drawer = browser.skin.resolve_drawer();
         let render = browser.skin.regions.drawer_header;
-        let standard = self.two_rows(cx);
+        let standard = self.panel.is_some() || self.two_rows(cx);
         let phone = self.showing_phone();
         let added = self.has_phone(cx);
         let available = self.resources(cx);
@@ -53,46 +54,9 @@ impl ContextDrawer {
         let selected_hover_bg = colors.selected_hover;
         let unselected_hover_bg = colors.hover;
 
-        let resource_tab =
-            |id: &'static str, selector: &'static str, selected: bool, label: String| {
-                let hover_bg = if selected {
-                    selected_hover_bg
-                } else {
-                    unselected_hover_bg
-                };
-                h_flex()
-                    .id(id)
-                    .debug_selector(move || selector.into())
-                    .h(px(theme::control_compact()))
-                    .px(px(visuals::spacing().normal))
-                    .items_center()
-                    .rounded(px(visuals::corners().button))
-                    .when(selected && !standard, |tab| tab.bg(selected_bg))
-                    .min_w_0()
-                    .text_size(px(ty.content))
-                    .line_height(px(ty.line_height))
-                    .font_weight(if selected {
-                        FontWeight::MEDIUM
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(if selected { t.text } else { t.muted })
-                    .cursor(theme::navigation_cursor())
-                    .hover(move |s| {
-                        let s = if standard { s } else { s.bg(hover_bg) };
-                        s.text_color(t.text)
-                    })
-                    .active(move |s| s.bg(selected_hover_bg).text_color(t.text))
-                    .child(
-                        div()
-                            .when(selected, |label| {
-                                label.debug_selector(|| "inspector-selected-resource".into())
-                            })
-                            .max_w(px(drawer_metrics.widths.tab))
-                            .truncate()
-                            .child(label),
-                    )
-            };
+        let resource_tab = |id: &'static str, selected: bool, label: String| {
+            super::panel::resource_tab(id, selected, !standard, label, &t)
+        };
 
         let files_selected = available.files
             && matches!(
@@ -120,7 +84,6 @@ impl ContextDrawer {
         });
         let files_tab = resource_tab(
             "inspector-tab-files",
-            "inspector-tab-files",
             files_selected,
             tr("puppytwo.inspector.files").to_owned(),
         )
@@ -144,7 +107,6 @@ impl ContextDrawer {
 
         let screen_tab = available.screen.map(|source| {
             resource_tab(
-                "inspector-tab-screen",
                 "inspector-tab-screen",
                 screen_selected,
                 tr("puppytwo.inspector.screen").to_owned(),
@@ -448,7 +410,7 @@ impl ContextDrawer {
                         .selector("inspector-menu-disconnect-phone")
                         .icon("x")
                         .on_click(move |_, cx| {
-                            let _ = host.update(cx, |drawer, cx| drawer.leave_phone(added, cx));
+                            let _ = host.update(cx, |drawer, cx| drawer.disconnect_phone(cx));
                         }),
                     );
                 }
@@ -660,6 +622,65 @@ impl ContextDrawer {
                 )
             });
 
+        if let Some(panel) = self.panel {
+            // Beside the computer's name there is no room for arrows that lead
+            // nowhere.
+            let (back, forward) = self.files_browser.read(cx).history_buttons(cx);
+            let end = (file_actions && (back || forward))
+                .then(|| {
+                    super::FilesBrowser::navigation_buttons(self.files_browser.clone(), cx)
+                        .into_iter()
+                        .collect()
+                })
+                .or_else(|| {
+                    preview_actions
+                        .map(|path| Self::preview_navigation(path, cx).into_iter().collect())
+                });
+            let mut end: Vec<AnyElement> = end.unwrap_or_default();
+            end.extend(primary_action);
+            end.push(actions_menu.into_any_element());
+            end.push(
+                super::panel::collapse_button(collapse_label, &t)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::Collapse)))
+                    .into_any_element(),
+            );
+            let header = PanelHeader {
+                back: (panel == ComputersPanel::TwoLevels).then(|| {
+                    super::panel_button(
+                        "computers-panel-back",
+                        "chevron-left",
+                        PanelHeader::overview_title(self.has_phone(cx)),
+                        cx,
+                    )
+                    .on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::BackToComputers)),
+                    )
+                    .into_any_element()
+                }),
+                mark: Some(
+                    ComputerMark::from_identity(&computer.identity)
+                        .size(drawer_metrics.controls.mark)
+                        .busy(computer.busy, format!("drawer-computer-{}", computer.key))
+                        .into_any_element(),
+                ),
+                title: computer.label.clone(),
+                note: None,
+                tabs: screen_tab
+                    .into_iter()
+                    .chain([files_tab])
+                    .map(IntoElement::into_any_element)
+                    .collect(),
+                end,
+            };
+            return vec![
+                self.panel_header(header, cx),
+                parts::viewport(
+                    root.find(Slot::ActiveSurface)
+                        .expect("validated drawer viewport"),
+                    body,
+                ),
+            ];
+        }
         let mut body = Some(body);
         if render.is_none() && root.find(Slot::DrawerHeader).is_none() {
             let mut files = Some(files_tab.into_any_element());
@@ -697,7 +718,6 @@ impl ContextDrawer {
                     Slot::More => more.take()?,
                     Slot::HistoryButton => resource_tab(
                         "inspector-tab-history",
-                        "inspector-tab-history",
                         history_selected,
                         history_title.clone(),
                     )
@@ -705,7 +725,6 @@ impl ContextDrawer {
                     .into_any_element(),
                     Slot::SettingsButton => {
                         resource_tab(
-                            "inspector-tab-settings",
                             "inspector-tab-settings",
                             settings_selected,
                             tr("puppytwo.inspector.settings").to_owned(),
@@ -785,28 +804,8 @@ impl ContextDrawer {
                 ),
             ];
         }
-        let collapse = gpui_kit::base::Button::new("inspector-computer-identity")
-            .debug_selector(|| "inspector-computer-identity".into())
-            .accessibility_label(collapse_label)
-            .tooltip(crate::ui::components::tooltip(collapse_label))
-            .size(px(theme::control_compact()))
-            .flex_none()
-            .rounded(px(visuals::corners().button))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor(theme::clickable_cursor())
-            .hover(move |s| s.bg(unselected_hover_bg))
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::Collapse)))
-            .child(
-                div()
-                    .debug_selector(|| "inspector-computer-collapse-icon".into())
-                    .child(
-                        Icon::new("sidebar-drawer-collapse")
-                            .with_size(px(drawer_metrics.controls.icon))
-                            .color(t.muted),
-                    ),
-            );
+        let collapse = super::panel::collapse_button(collapse_label, &t)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::Collapse)));
         let header = header
             .child(self.device_tabs(&computer, cx))
             .child(spacer)
@@ -838,30 +837,14 @@ impl ContextDrawer {
         let mut header = Some(header);
         parts::children(root, |n| match n.slot {
             Slot::DrawerHeader => {
-                let mut bar = n
-                    .paint
-                    .apply(header.take()?, false)
-                    .gap(px(n.gap_px().into()));
-                if !n.paint.has_border_bottom() {
-                    match drawer.divider {
-                        po_theme::visuals::DrawerDivider::None => {}
-                        po_theme::visuals::DrawerDivider::Full => {
-                            bar = bar.border_b_1();
-                        }
-                        po_theme::visuals::DrawerDivider::Inset(inset) => {
-                            bar = bar.child(
-                                div()
-                                    .debug_selector(|| "inspector-drawer-header-divider".into())
-                                    .absolute()
-                                    .bottom_0()
-                                    .left(px(inset))
-                                    .right(px(inset))
-                                    .h(px(visuals::spacing().stroke))
-                                    .bg(t.sidebar_divider),
-                            );
-                        }
-                    }
-                }
+                let bar = super::panel::header_divider(
+                    n.paint
+                        .apply(header.take()?, false)
+                        .gap(px(n.gap_px().into())),
+                    Some(n),
+                    drawer.divider,
+                    &t,
+                );
                 Some(
                     gpui_kit::base::v_flex()
                         .w_full()

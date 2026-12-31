@@ -1,28 +1,21 @@
 use super::*;
-use core::prelude::v1::test;
 
 #[test]
-fn parses_localized_default_values_and_expands_registered_paths() {
-    let output = "\r\nHKEY_CURRENT_USER\\Software\\Classes\\Applications\\WorkBuddy.exe\\shell\\open\\command\r\n    (Standard)    REG_SZ    \"%LOCALAPPDATA%\\Programs\\WorkBuddy\\WorkBuddy.exe\" \"%1\"\r\n";
-    let value = parse_windows_registry_default_value(output.as_bytes()).unwrap();
+fn expands_registered_paths_and_rejects_invalid_default_values() {
     let environment = EnvMap::from([(
         "LocalAppData".to_string(),
-        "C:\\Users\\a\\AppData\\Local".to_string(),
+        r"C:\Users\测试\AppData\Local".to_string(),
     )]);
+    let value = r#""%LOCALAPPDATA%\Programs\WorkBuddy\WorkBuddy.exe" "%1""#;
     assert_eq!(
-        registered_executable_path(Some(&value), &environment).as_deref(),
-        Some("C:\\Users\\a\\AppData\\Local\\Programs\\WorkBuddy\\WorkBuddy.exe")
-    );
-    let utf16: Vec<u8> = "\u{feff}x    REG_EXPAND_SZ    C:\\A\\b.exe\r\n"
-        .encode_utf16()
-        .flat_map(u16::to_le_bytes)
-        .collect();
-    assert_eq!(
-        parse_windows_registry_default_value(&utf16).as_deref(),
-        Some("C:\\A\\b.exe")
+        registered_executable_path(Some(value), &environment).as_deref(),
+        Some(r"C:\Users\测试\AppData\Local\Programs\WorkBuddy\WorkBuddy.exe")
     );
     assert_eq!(
-        registered_executable_path(Some("relative\\b.exe"), &EnvMap::new()),
-        None
+        registered_executable_path(Some(r"C:\Program Files\App\b.exe"), &environment).as_deref(),
+        Some(r"C:\Program Files\App\b.exe")
     );
+    for value in ["relative\\b.exe", "C:\\b.exe\0extra", "C:\\b.exe\nextra"] {
+        assert_eq!(registered_executable_path(Some(value), &environment), None);
+    }
 }

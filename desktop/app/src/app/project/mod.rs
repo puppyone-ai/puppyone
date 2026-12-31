@@ -62,6 +62,9 @@ pub(super) struct WindowProject {
     /// The project's document to open first (`initialOpenPath`), relative
     /// to the project.
     pub open_first: Option<PathBuf>,
+    /// A file a chat named by its path on another computer, to find once that
+    /// computer's folder is in.
+    pub open_link: Option<(WorkspaceTarget, String)>,
     /// Seeded local Agent session to open once `root` enters.
     pub pending_agent_start: Option<PendingAgentStart>,
     /// A hosted Agent conversation a link named, to show once its Project
@@ -532,6 +535,7 @@ impl ProjectLifecycle {
             .is_some_and(|target| target != next)
         {
             self.record.open_first = None;
+            self.record.open_link = None;
             self.cancel_workspace_opening(cx);
         }
     }

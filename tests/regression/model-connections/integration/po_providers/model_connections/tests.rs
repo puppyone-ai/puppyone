@@ -339,6 +339,7 @@ fn engine_automatically_invalidates_builtin_readiness_when_wallet_becomes_ready(
                     root_path: None,
                     runtime_id: Some("puppyone-agent".into()),
                     refresh: Some(false),
+                    ..Default::default()
                 }),
             )
             .await
@@ -367,6 +368,7 @@ fn engine_automatically_invalidates_builtin_readiness_when_wallet_becomes_ready(
                     root_path: None,
                     runtime_id: Some("puppyone-agent".into()),
                     refresh: Some(false),
+                    ..Default::default()
                 }),
             )
             .await

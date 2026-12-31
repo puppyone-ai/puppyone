@@ -10,7 +10,7 @@ doctest = false
 
 [dependencies]
 http = "1"
-uuid = "1"
+uuid = { version = "1", features = ["serde"] }
 sha2 = "0.10"
 po-theme = { path = "../theme" }
 async-channel = "2"

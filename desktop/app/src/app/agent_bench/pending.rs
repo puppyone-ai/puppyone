@@ -33,7 +33,8 @@ impl AgentBenchLauncher {
         let machine_label = self.resolve_cloud_machine_label(&project_id, cx);
 
         let body = match state {
-            ConnectionState::Failed(reason) => {
+            ConnectionState::Failed(failure) => {
+                let reason = failure.message;
                 let retry_id = project_id.clone();
                 let retry_launcher = launcher.clone();
                 let detail = if reason.trim().is_empty() {

@@ -3,24 +3,22 @@
 //! guesses.
 use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::runtime::tasks::CancelSignal;
-use crate::platform::paths::flavor::{win32_basename, win32_is_absolute, win32_join};
+use crate::agent::tooling::discovery::discovery_io_budget::run_discovery_io;
+use crate::platform::environment::windows_registry_string;
+use crate::platform::paths::flavor::{win32_basename, win32_is_absolute};
 use crate::text;
 use regex::Regex;
 use std::collections::HashSet;
 use std::sync::LazyLock;
-use std::time::Duration;
 
 /// `windowsRegisteredApplicationLimits`.
 pub mod limits {
     pub const MAX_APPLICATION_NAMES: usize = 8;
-    pub const MAX_REGISTRY_OUTPUT_BYTES: usize = 64 * 1024;
     pub const REGISTRY_QUERY_TIMEOUT_MS: u64 = 1_500;
 }
 
 static APPLICATION_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9 ._-]+\.exe$").expect("application name pattern"));
-static DEFAULT_VALUE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\sREG_(?:EXPAND_)?SZ\s+(.+)$").expect("registry value pattern"));
 static QUOTED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)^"([^"]+\.exe)"(?:\s|$)"#).expect("quoted pattern"));
 static UNQUOTED: LazyLock<Regex> =
@@ -47,19 +45,19 @@ pub async fn find_registered_applications(
         return Ok(Vec::new());
     }
     let names = normalize_application_names(application_names);
-    let registry_executable = windows_registry_executable(environment);
     let mut observations = Vec::new();
     let mut seen = HashSet::new();
     for application_name in names {
         if let Some(signal) = signal {
             signal.check()?;
         }
-        let values = futures_util::future::join_all(
-            registration_keys(&application_name)
-                .iter()
-                .map(|key| query_default_registry_value(&registry_executable, key)),
+        let keys = registration_keys(&application_name);
+        let values = run_discovery_io(
+            move || Ok(keys.map(|key| windows_registry_string(&key, ""))),
+            signal,
+            Some(limits::REGISTRY_QUERY_TIMEOUT_MS),
         )
-        .await;
+        .await?;
         if let Some(signal) = signal {
             signal.check()?;
         }
@@ -95,43 +93,6 @@ fn registration_keys(application_name: &str) -> [String; 4] {
             "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{application_name}"
         ),
     ]
-}
-
-async fn query_default_registry_value(registry_executable: &str, key: &str) -> Option<String> {
-    let mut command = crate::platform::process::tokio_command(registry_executable);
-    command
-        .args(["query", key, "/ve"])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true);
-    crate::platform::process::hide_console_window(&mut command);
-    let output = tokio::time::timeout(
-        Duration::from_millis(limits::REGISTRY_QUERY_TIMEOUT_MS),
-        command.output(),
-    )
-    .await
-    .ok()?
-    .ok()?;
-    if !output.status.success() || output.stdout.len() > limits::MAX_REGISTRY_OUTPUT_BYTES {
-        return None;
-    }
-    parse_windows_registry_default_value(&output.stdout)
-}
-
-/// `parseWindowsRegistryDefaultValue(output)`: the default REG_SZ /
-/// REG_EXPAND_SZ row, without depending on the localized value label.
-pub fn parse_windows_registry_default_value(output: &[u8]) -> Option<String> {
-    let text = decode_windows_command_output(output);
-    text.split('\n')
-        .map(|line| line.strip_suffix('\r').unwrap_or(line))
-        .find_map(|line| {
-            DEFAULT_VALUE
-                .captures(line)
-                .and_then(|captures| captures.get(1))
-                .map(|value| value.as_str().trim().to_string())
-                .filter(|value| !value.is_empty())
-        })
 }
 
 /// `registeredExecutablePath(value, environment)`.
@@ -170,44 +131,6 @@ fn normalize_application_names(values: &[String]) -> Vec<String> {
         .filter(|value| APPLICATION_NAME.is_match(value) && value.len() <= 120)
         .cloned()
         .collect()
-}
-
-fn windows_registry_executable(environment: &EnvMap) -> String {
-    let root = ["SystemRoot", "SYSTEMROOT", "WINDIR"]
-        .iter()
-        .find_map(|key| environment.get(*key).filter(|v| !v.is_empty()).cloned())
-        .unwrap_or_else(|| "C:\\Windows".into());
-    win32_join(&[&root, "System32", "reg.exe"])
-}
-
-fn decode_windows_command_output(output: &[u8]) -> String {
-    let odd_zeros = output
-        .iter()
-        .take(80)
-        .enumerate()
-        .filter(|(index, byte)| index % 2 == 1 && **byte == 0)
-        .count();
-    let looks_utf16 =
-        (output.len() >= 2 && output[0] == 0xff && output[1] == 0xfe) || odd_zeros > 12;
-    if looks_utf16 {
-        let units: Vec<u16> = output
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-            .collect();
-        return String::from_utf16_lossy(&units)
-            .trim_start_matches('\u{feff}')
-            .to_string();
-    }
-    let utf8 = String::from_utf8_lossy(output);
-    if !utf8.contains('\u{fffd}') {
-        return utf8.into_owned();
-    }
-    let (decoded, _, had_errors) = encoding_rs::GBK.decode(output);
-    if had_errors {
-        utf8.into_owned()
-    } else {
-        decoded.into_owned()
-    }
 }
 
 #[cfg(test)]

@@ -75,6 +75,15 @@ pub fn global_computer_agents(cx: &mut App) -> Entity<ComputerAgentStore> {
     entity
 }
 
+/// Read the last server probe without starting a connection or waking compute.
+pub(crate) fn computer_observation<'a>(
+    cx: &'a App,
+    project_id: &str,
+) -> Option<&'a po_client::application::computers::cloud::Computer> {
+    let store = &cx.try_global::<GlobalComputerAgents>()?.0;
+    store.read(cx).project(project_id)
+}
+
 /// The Agent chosen on `project_id`'s cloud computer without mutating
 /// [`App`] (`None` before the global store exists, or for the hosted Agent).
 pub fn try_selected_agent(cx: &App, project_id: &str) -> Option<String> {
@@ -187,6 +196,17 @@ impl ComputerAgentStore {
     /// in), each job on the background executor with its result handed back
     /// to core (which may ask for more).
     fn drive(&mut self, step: Step, cx: &mut Context<Self>) {
+        if let Some(watch) = step.observe {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(watch.delay).await;
+                let _ = this.update(cx, |s, cx| {
+                    let access = s.access(cx);
+                    let step = s.agents.observe(watch, access);
+                    s.drive(step, cx);
+                });
+            })
+            .detach();
+        }
         if let Some((project, host, updates)) = step.catalog_watch {
             use crate::agent::contract::session_port::AgentCatalogMode;
             use crate::features::session_ports::{CatalogStart, follow_catalog};
@@ -259,12 +279,13 @@ impl ComputerAgentStore {
         cx.notify();
     }
 
-    /// Reads whether the computer runs (no wake); asks its Server which Agents
-    /// it runs if it does.
+    /// Reads lifecycle, pinned Agents and saved history without a Server connection.
     pub fn probe_status(&mut self, project_id: &str, cx: &mut Context<Self>) {
         let access = self.access(cx);
         let step = self.agents.probe_status(project_id, access);
-        self.drive(step, cx);
+        if !step.jobs.is_empty() {
+            self.drive(step, cx);
+        }
     }
 
     /// `None` chooses the hosted PuppyOne Agent; `Some(agent)` one of the

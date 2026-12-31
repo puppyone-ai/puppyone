@@ -19,7 +19,7 @@ struct ComputersView: View {
                                 Spacer()
                                 HStack(spacing: 5) {
                                     StatusDot(status: c.status)
-                                    Text(c.status.label)
+                                    Text(c.statusText)
                                 }
                                 .font(.subheadline).foregroundStyle(.secondary)
                             }

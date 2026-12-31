@@ -573,11 +573,235 @@ fn reading_the_computer_wakes_nothing() {
     assert_eq!(step.jobs.len(), 1);
     drive(&mut agents, step, &access);
     assert_eq!(*cloud.opened.lock().unwrap(), 0);
-    assert_eq!(
-        agents.project("proj-1").unwrap().state,
-        ComputerState::Asleep
-    );
+    assert!(matches!(&agents.project("proj-1").unwrap().state,
+        ComputerState::Observed(row) if row.power == ComputeStatus::Asleep));
     assert!(agents.probe_status("proj-1", Some(access)).jobs.is_empty());
+}
+
+#[test]
+fn history_and_discovery_agree_without_ever_opening_compute() {
+    struct Fixture(Value);
+    impl services::Transport for Fixture {
+        fn request(&self, request: ApiRequest) -> services::Result<Value> {
+            assert_eq!(request.method.as_str(), "GET", "{}", request.path);
+            if request.path.ends_with("/personal-agent") {
+                return Ok(json!({"personal_agent": self.0}));
+            }
+            assert!(request.path.ends_with("/catalog"));
+            Ok(json!({"agents":[]}))
+        }
+    }
+    let cloud = Cloud::new(None);
+    let (mut access, _temp) = access_on(&cloud, &Arc::new(TestCloudServer::default()));
+    for (row, power, code) in [
+        (Value::Null, ComputeStatus::NotCreated, None),
+        (
+            json!({"id":"w","state":"paused"}),
+            ComputeStatus::Asleep,
+            None,
+        ),
+        (
+            json!({"id":"w","state":"paused","operation":{"error":"workbench_hours_exhausted"}}),
+            ComputeStatus::Asleep,
+            Some("workspace-hours-exhausted"),
+        ),
+        (
+            json!({"id":"w","state":"retained","operation":{"error":"workbench_plan_required"}}),
+            ComputeStatus::Retained,
+            Some("workspace-plan-required"),
+        ),
+        (
+            json!({"id":"w","state":"resuming","operation":{"pending":true,"phase":"connecting"}}),
+            ComputeStatus::Waking,
+            None,
+        ),
+        (
+            json!({"id":"w","state":"running","host_workbench_id":"other"}),
+            ComputeStatus::Running,
+            None,
+        ),
+        (
+            json!({"id":"w","state":"pausing"}),
+            ComputeStatus::Pausing,
+            None,
+        ),
+        (
+            json!({"id":"w","state":"resuming","operation":{"pending":true,"deadline":"2001-01-01T00:00:00Z"}}),
+            ComputeStatus::Unknown,
+            Some("workspace-start-timeout"),
+        ),
+        (
+            json!({"id":"w","state":"starting","operation":{"error":"workbench_billing_pending","retryable":true}}),
+            ComputeStatus::Unknown,
+            Some("workspace-billing-pending"),
+        ),
+        (
+            json!({"id":"w","state":"running","project_id":"wrong"}),
+            ComputeStatus::Unknown,
+            Some("workspace-open-failed"),
+        ),
+    ] {
+        access.client = Client::new(Arc::new(Fixture(row)));
+        let history = list_sessions(&access.client, "proj-1");
+        assert_eq!(history.compute, power);
+        assert_eq!(history.observation.failure.map(|f| f.code), code);
+        let mut agents = ComputerAgents::new(Pace::FAST);
+        let step = agents.probe_status("proj-1", Some(access.clone()));
+        drive(&mut agents, step, &access);
+        assert_eq!(
+            agents.project("proj-1").unwrap().state,
+            ComputerState::Observed(history.observation)
+        );
+    }
+}
+
+#[test]
+fn pending_operations_get_only_bounded_status_reads_and_stop_on_removal() {
+    struct Pending(Mutex<usize>);
+    impl services::Transport for Pending {
+        fn request(&self, request: ApiRequest) -> services::Result<Value> {
+            assert_eq!(request.method.as_str(), "GET");
+            if request.path.ends_with("/catalog") {
+                return Ok(json!({"agents":[]}));
+            }
+            assert!(request.path.ends_with("/personal-agent"));
+            let mut reads = self.0.lock().unwrap();
+            *reads += 1;
+            let row = if *reads == 2 {
+                json!({"id":"wb","state":"running"})
+            } else {
+                json!({"id":"wb","state":"resuming","generation":"v2",
+                    "operation":{"id":"op-1","pending":true,"phase":"starting"}})
+            };
+            Ok(json!({"personal_agent":row}))
+        }
+    }
+    let (mut access, _temp) = access_on(&Cloud::new(None), &Arc::new(TestCloudServer::default()));
+    let pending = Arc::new(Pending(Mutex::new(0)));
+    access.client = Client::new(pending.clone());
+    let mut agents = ComputerAgents::new(Pace::FAST);
+    let probe = |agents: &mut ComputerAgents, project: &str| {
+        let first = agents
+            .probe_status(project, Some(access.clone()))
+            .jobs
+            .remove(0);
+        assert!(!agents.project(project).unwrap().is_reaching());
+        agents.finish(first.run(), Some(access.clone()))
+    };
+    let watch = probe(&mut agents, "p").observe.unwrap();
+    assert!(
+        matches!(&agents.project("p").unwrap().state, ComputerState::Observed(row)
+        if row.operation_id.as_deref() == Some("op-1") && row.generation.as_deref() == Some("v2"))
+    );
+    let job = agents.observe(watch, Some(access.clone())).jobs.remove(0);
+    assert!(
+        agents
+            .finish(job.run(), Some(access.clone()))
+            .observe
+            .is_none()
+    );
+    let observed = agents.project("p");
+    assert_eq!(
+        resolve_presence(WorkspaceState::Idle, observed, Some(false), false),
+        Presence::Running
+    );
+    assert_eq!(
+        resolve_presence(WorkspaceState::Idle, observed, Some(true), false),
+        Presence::Online
+    );
+    let stale = probe(&mut agents, "old").observe.unwrap();
+    agents.forget("old");
+    assert!(agents.observe(stale, Some(access.clone())).jobs.is_empty());
+    let mut timed_out = ComputerAgents::new(Pace {
+        wake_timeout: std::time::Duration::ZERO,
+        ..Pace::FAST
+    });
+    assert!(probe(&mut timed_out, "q").observe.is_none());
+    assert_eq!(
+        timed_out.project("q").unwrap().state,
+        ComputerState::Unknown
+    );
+    assert_eq!(*pending.0.lock().unwrap(), 4);
+}
+
+#[test]
+fn explicit_refusal_is_not_a_missing_server_and_billing_requires_authority() {
+    struct Refused;
+    impl services::Transport for Refused {
+        fn request(&self, request: ApiRequest) -> services::Result<Value> {
+            assert!(request.path.ends_with("/personal-agent/open"));
+            Err(Error::Detailed {
+                status: 402,
+                code: Some("workbench_hours_exhausted"),
+                stage: None,
+                retryable: Some(false),
+                request_id: None,
+            })
+        }
+    }
+    let (mut access, _temp) = access_on(&Cloud::new(None), &Arc::new(TestCloudServer::default()));
+    access.client = Client::new(Arc::new(Refused));
+    let mut agents = ComputerAgents::new(Pace::FAST);
+    let step = agents.reach("p", Some(access.clone()));
+    drive(&mut agents, step, &access);
+    let c = agents.project("p");
+    assert!(matches!(c.unwrap().state, ComputerState::Failed(_)));
+    assert_eq!(
+        resolve_presence(WorkspaceState::Idle, c, None, true),
+        Presence::Hours
+    );
+    assert_eq!(
+        resolve_presence(WorkspaceState::Idle, c, None, false),
+        Presence::Restricted
+    );
+    assert_eq!(
+        resolve_presence(WorkspaceState::Live, c, None, false),
+        Presence::Partial
+    );
+    for (code, expected) in [
+        ("workspace-billing-pending", Presence::BillingCheck),
+        ("workspace-billing-unavailable", Presence::BillingProblem),
+        ("workspace-plan-required", Presence::Plan),
+    ] {
+        let failed = WorkspaceState::Failed(code);
+        assert_eq!(resolve_presence(failed, None, None, true), expected);
+        assert_eq!(
+            resolve_presence(failed, None, None, false),
+            Presence::Restricted
+        );
+    }
+}
+
+#[test]
+fn old_probe_cannot_win_after_a_project_is_removed_and_added_back() {
+    let cloud = Cloud::new(None);
+    let (access, _temp) = access_on(&cloud, &Arc::new(TestCloudServer::default()));
+    let mut agents = ComputerAgents::new(Pace::FAST);
+    let old = agents
+        .probe_status("p", Some(access.clone()))
+        .jobs
+        .remove(0)
+        .run();
+    agents.forget("p");
+    let new = agents.probe_status("p", Some(access.clone()));
+    assert!(agents.finish(old, Some(access.clone())).jobs.is_empty());
+    assert_eq!(agents.project("p").unwrap().state, ComputerState::Checking);
+    drive(&mut agents, new, &access);
+    assert!(matches!(
+        agents.project("p").unwrap().state,
+        ComputerState::Observed(_)
+    ));
+}
+
+#[test]
+fn inspecting_a_running_agent_does_not_open_it_or_its_linked_host() {
+    let cloud = Cloud::new(Some(0));
+    *cloud.running.lock().unwrap() = true;
+    let (access, _temp) = access_on(&cloud, &Arc::new(TestCloudServer::default()));
+    let mut agents = ComputerAgents::new(Pace::FAST);
+    let step = agents.probe_status("proj-1", Some(access.clone()));
+    drive(&mut agents, step, &access);
+    assert_eq!(*cloud.opened.lock().unwrap(), 0);
 }
 
 /// The built-in PuppyOne Agent runs directly on the cloud computer's Server
@@ -809,7 +1033,9 @@ fn probe_reads_backend_catalog_without_waking_and_prefers_server_capabilities() 
     drive(&mut agents, step, &access);
     assert_eq!(*cloud.opened.lock().unwrap(), 0, "probe must not wake");
     let computer = agents.project("proj-1").unwrap();
-    assert_eq!(computer.state, ComputerState::Asleep);
+    assert!(
+        matches!(&computer.state, ComputerState::Observed(row) if row.power == ComputeStatus::Asleep)
+    );
     assert_eq!(computer.cloud_cli_ids(), vec!["claude", "github-copilot"]);
     assert_eq!(computer.cli_label("claude"), "Claude Code (Cloud)");
 
@@ -976,7 +1202,9 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_history_without_waking() {
     drive(&mut agents, step, &access);
     assert_eq!(*cloud.opened.lock().unwrap(), 0, "probe must not wake");
     let computer = agents.project("proj-1").unwrap();
-    assert_eq!(computer.state, ComputerState::Asleep);
+    assert!(
+        matches!(&computer.state, ComputerState::Observed(row) if row.power == ComputeStatus::Asleep)
+    );
     assert_eq!(computer.server_device_id.as_deref(), Some(DEVICE));
     assert_eq!(computer.chats.len(), 1);
     assert_eq!(computer.chats[0].id, "sess-sleep-1");
@@ -1319,4 +1547,36 @@ fn a_turns_messages_stay_whole_when_the_agent_names_them_alike() {
     let run = &fold.runs()[0];
     assert_eq!(run.assistant_text, "Opening.\n\nTyping.\n\nDone.");
     assert_eq!(run.tools[0].text_offset, Some("Opening.".len() as u64));
+}
+
+#[test]
+fn wake_is_bounded_by_cloud_deadline_and_pinned_to_one_generation() {
+    struct Script(Mutex<std::collections::VecDeque<Value>>);
+    impl services::Transport for Script {
+        fn request(&self, _: ApiRequest) -> services::Result<Value> {
+            let row = self.0.lock().unwrap().pop_front().expect("unexpected poll");
+            Ok(json!({"personal_agent":row}))
+        }
+    }
+    let run = |rows: Vec<Value>| {
+        let client = Client::new(Arc::new(Script(Mutex::new(rows.into()))));
+        open_and_wait_until_running_detailed(&client, "p", Pace::FAST, |_| {})
+    };
+    let expired = json!({"id":"wb","state":"resuming","operation":{
+        "pending":true,"phase":"checking_files","deadline":"2020-01-01T00:00:00Z"}});
+    assert!(matches!(run(vec![expired]), Err(WakeError::TimedOut { .. })));
+    let wrong_project = json!({"id":"wb","state":"running","project_id":"q"});
+    assert!(matches!(run(vec![wrong_project]), Err(WakeError::Api(_))));
+    let first = json!({"id":"wb","state":"resuming","generation":"a"});
+    for stale in [
+        json!({"id":"wb","state":"running","generation":"b"}),
+        json!({"id":"other","state":"running","generation":"a"}),
+        Value::Null,
+    ] {
+        assert!(matches!(run(vec![first.clone(), stale]), Err(WakeError::Operation(_))));
+    }
+    let queued = json!({"id":"wb","state":"retired","generation":"old","operation":{"pending":true}});
+    assert!(run(vec![queued, first.clone(), json!({"id":"wb","state":"running","generation":"a"})]).is_ok());
+    let legacy = json!({"id":"wb","state":"running"});
+    assert_eq!(run(vec![first, legacy]).unwrap().generation.as_deref(), Some("a"));
 }

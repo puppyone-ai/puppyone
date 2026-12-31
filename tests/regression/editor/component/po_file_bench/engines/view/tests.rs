@@ -62,6 +62,132 @@ fn setup<'a>(
 }
 
 #[gpui::test]
+fn drag_selection_scrolls_only_while_held_at_an_edge(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx, &"some words on each line\n".repeat(500));
+    cx.update(|w, _| w.activate_window());
+    view.update(cx, |v, cx| v.set_read_only(true, cx));
+    let frame = |cx: &mut VisualTestContext| {
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(32));
+        cx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            w.draw(cx).clear(cx);
+        });
+        view.read_with(cx, |v, _| (v.scroll_top(), v.state().selection))
+    };
+    frame(cx);
+    let bounds = view.read_with(cx, |v, _| v.layout().unwrap().bounds);
+    let center = bounds.center();
+    let inside = point(center.x, bounds.bottom() - px(12.));
+    let outside = point(center.x, bounds.bottom() + px(50.));
+    let left = MouseButton::Left;
+    let mods = Modifiers::none();
+    cx.simulate_mouse_down(inside, left, mods);
+    let click = frame(cx);
+    assert_eq!(frame(cx), click, "holding an ordinary click must not drift");
+    cx.simulate_mouse_up(inside, left, mods);
+
+    cx.simulate_mouse_down(center, left, mods);
+    cx.simulate_mouse_move(inside, left, mods);
+    let (start, selection) = frame(cx);
+    let (near, _) = frame(cx);
+    assert!(near > start);
+    cx.simulate_mouse_move(outside, left, mods);
+    let (far, dragged) = frame(cx);
+    assert!(far - near > near - start, "faster outside the pane");
+    assert_eq!(dragged.anchor, selection.anchor);
+    assert!(dragged.head > selection.head);
+    cx.simulate_mouse_move(center, left, mods);
+    let paused = frame(cx);
+    assert_eq!(paused.0, far);
+    assert_eq!(frame(cx), paused);
+
+    cx.simulate_mouse_move(outside, left, mods);
+    frame(cx);
+    let released = frame(cx);
+    cx.simulate_mouse_up(outside, left, mods);
+    assert_eq!(frame(cx), released);
+    assert_eq!(frame(cx), released);
+    view.read_with(cx, |v, _| assert!(v.pointer.drag.is_none()));
+
+    cx.simulate_mouse_down(center, left, mods);
+    cx.simulate_mouse_move(outside, left, mods);
+    frame(cx);
+    cx.simulate_keystrokes("escape");
+    let cancelled = frame(cx);
+    assert_eq!(frame(cx), cancelled);
+    view.read_with(cx, |v, _| assert!(v.pointer.drag.is_none()));
+
+    cx.simulate_mouse_down(center, left, mods);
+    cx.simulate_mouse_move(outside, left, mods);
+    frame(cx);
+    cx.deactivate_window();
+    let inactive = frame(cx);
+    assert_eq!(frame(cx), inactive);
+    view.read_with(cx, |v, _| assert!(v.pointer.drag.is_none()));
+}
+
+#[gpui::test]
+fn drag_selection_reverses_by_word_and_line(cx: &mut TestAppContext) {
+    let line = "alpha beta gamma\n";
+    let (view, cx) = setup(cx, &line.repeat(100));
+    let at = |row: usize| {
+        let byte = row * line.len() + 7;
+        view.read_with(cx, |v, _| {
+            v.layout().unwrap().range_boxes(byte..byte + 1)[0].center()
+        })
+    };
+    let (above, start, below) = (at(0), at(2), at(4));
+    let middle = 2 * line.len();
+    for (click_count, start_of_unit, end_of_unit) in [(2, 6, 10), (3, 0, line.len())] {
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: start,
+            click_count,
+            ..Default::default()
+        });
+        cx.simulate_mouse_move(below, MouseButton::Left, Modifiers::none());
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.state().selection,
+                Selection::range(middle + start_of_unit, 4 * line.len() + end_of_unit)
+            )
+        });
+        cx.simulate_mouse_move(above, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(above, MouseButton::Left, Modifiers::none());
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.state().selection,
+                Selection::range(middle + end_of_unit, start_of_unit)
+            )
+        });
+    }
+}
+
+#[gpui::test]
+fn drag_selection_maps_a_wheel_jump_to_newly_laid_out_rows(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx, &"alpha 中文 beta gamma\n".repeat(800));
+    let bounds = view.read_with(cx, |v, _| v.layout().unwrap().bounds);
+    let pos = bounds.center();
+    cx.simulate_mouse_down(pos, MouseButton::Left, Modifiers::none());
+    let anchor = view.read_with(cx, |v, _| v.state().selection.anchor);
+    cx.simulate_event(ScrollWheelEvent {
+        position: pos,
+        delta: ScrollDelta::Pixels(point(px(0.), -bounds.size.height * 5.)),
+        ..Default::default()
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.simulate_mouse_up(pos, MouseButton::Left, Modifiers::none());
+    view.read_with(cx, |v, _| {
+        let layout = v.layout().unwrap();
+        let expected = layout.offset_at(layout.to_layout(pos, v.scroll_top())).0;
+        assert!(!layout.covers(anchor));
+        assert!(expected > anchor);
+        assert_eq!(v.state().selection.as_range(), anchor..expected);
+    });
+}
+
+#[gpui::test]
 fn typing_motion_deletion_and_history(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx, "hello\nworld");
     view.update_in(cx, |v, _, cx| v.set_selection(Selection::cursor(5), cx));

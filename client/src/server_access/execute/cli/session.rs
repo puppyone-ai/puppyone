@@ -127,6 +127,10 @@ pub struct Listing {
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// Only an owner catalog can supply attachments. A per-turn IPC response
+    /// cannot inject directory data into the selected-chat listing.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<po_contracts::attached_devices::Attachment>>,
 }
 
 impl Listing {
@@ -144,6 +148,7 @@ impl Listing {
             shell: shell.into(),
             status: "selected".into(),
             id: None,
+            attachments: None,
         }
     }
 
@@ -158,6 +163,7 @@ impl Listing {
             .unwrap_or(ComputerShell::Multiple);
         let mut row = Self::selected(&d.name, &d.platform, shell);
         row.id = Some(d.id.clone());
+        row.attachments = d.attachments.clone();
         row.status = if d.inbound_paused == Some(true) || d.state == "paused" {
             "paused"
         } else if !d.online || d.state != "active" {

@@ -40,6 +40,7 @@ mod home;
 mod computer_sharing;
 mod machine_place;
 pub(crate) mod menus;
+mod organization_transition;
 mod overview;
 mod panes;
 mod project;
@@ -101,6 +102,7 @@ pub struct Shell {
     /// Last outer shell view applied across Context and Agent cores.
     applied_view: WorkspaceView,
     /// The window's own focus and where everything sat last frame.
+    reveal: Entity<organization_transition::Reveal>,
     frame: WindowFrame,
 }
 /// The window as a frame: its own focus, where everything sits this frame
@@ -150,18 +152,7 @@ impl Shell {
                 .unwrap_or(true)
         });
         crate::features::cloud::account::observe(window, cx, Self::account_changed).detach();
-        let directory = crate::features::computers::global(cx);
-        cx.observe_in(&directory, window, |s, _, window, cx| {
-            s.guard_device_binding(window, cx);
-            s.restore_device(window, cx);
-            s.sync_computer_tools(cx);
-        })
-        .detach();
-        let feed = crate::features::computers::server_status_feed(cx);
-        cx.observe_in(&feed, window, |s, _, window, cx| {
-            s.guard_device_binding(window, cx);
-        })
-        .detach();
+        windows::observe_computers(window, cx);
         let explorer_session = cx.new(|cx| ExplorerSession::new(fixture, preferences.clone(), cx));
         let key = crate::features::agent_presence::owner(window);
         let docs = cx.new(|cx| session::DocumentSession::new(fixture, key.clone(), cx));
@@ -301,6 +292,7 @@ impl Shell {
             file: None,
             applied_view: initial_view,
             intro: ade_intro::Intro::for_launch(plan.restore_last),
+            reveal: cx.new(organization_transition::Reveal::new),
             frame: WindowFrame::new(focus),
         };
         s.wire(&s.session.docs.clone(), Self::woke, window, cx);
@@ -515,8 +507,10 @@ impl Shell {
     }
     fn receive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         crate::platform::watchdog::activity("shell.receive");
+        self.sync_cloud_attempts(cx);
         let pumped = self.session.project.update(cx, |p, cx| p.pump(cx));
         self.route_pumped(pumped, window, cx);
+        self.sync_cloud_attempts(cx);
         if self.agent.sessions.read(cx).waiting_for_launch && !self.launch_folder_pending(cx) {
             self.agent
                 .sessions
@@ -713,7 +707,7 @@ impl Render for Shell {
             if !opening && html_chat_shown {
                 root = root.children(panes::edges(&self.panes, &panes, w, 0., window, cx));
             }
-            return root.child(self.dialogs.clone());
+            return root.child(self.dialogs.clone()).child(self.reveal.clone());
         }
         let live = screen
             .as_ref()
@@ -792,6 +786,7 @@ impl Render for Shell {
         root.children(layers)
             .child(self.transfers.clone())
             .child(self.dialogs.clone())
+            .child(self.reveal.clone())
     }
 }
 

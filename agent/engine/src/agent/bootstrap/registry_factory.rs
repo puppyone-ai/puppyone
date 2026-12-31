@@ -8,6 +8,8 @@ use crate::agent::protocols::acp::acp_standby::AcpStandbyPool;
 use crate::agent::runtime::agent_runtime_registry::{AgentRuntimeRegistry, RuntimeDiscovery};
 use crate::agent::runtime::provider_bundle::{ProviderBundle, RuntimeBuildContext};
 use crate::agent::tooling::discovery::command_environment::CachedCommandEnvironment;
+use crate::agent::tooling::discovery::executable_discovery_port::DiscoveryPortOptions;
+use crate::agent::tooling::installation::installation_service::InstallationService;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -80,6 +82,14 @@ pub fn create_registry(
     }
     let default_runtime_id = crate::agent::bootstrap::provider_registry::default_runtime_id();
     let registry = AgentRuntimeRegistry::new(definitions, default_runtime_id, None)?;
+    let installations = InstallationService::with_port(
+        DiscoveryPortOptions {
+            read_environment: Some(env_cache.as_read_environment()),
+            ..Default::default()
+        },
+        None,
+    );
+    registry.set_installations(installations);
     registry.set_on_refresh(Rc::new(move || {
         env_cache.invalidate();
         for refresh in &refreshes {

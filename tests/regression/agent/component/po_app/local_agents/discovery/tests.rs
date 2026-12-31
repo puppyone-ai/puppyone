@@ -170,10 +170,11 @@ fn found_agents_show_while_the_scan_runs_and_a_refresh_keeps_them_until_it_knows
     assert_eq!(cx.update(super::store).entity_id(), store.entity_id());
     store.read_with(cx, |s, _| assert!(s.scanning && !s.refreshing));
     script.scan.send_blocking(()).unwrap();
-    // Each Agent shows as it is found, in no fixed order.
+    // Both fast discoveries must be visible while Hermes is still blocked.
+    // Their notifications can arrive in either order.
     until(cx, |cx| {
-        let shown = ids(&store, cx);
-        shown.contains(&"codex") && shown.contains(&"claude")
+        let visible = ids(&store, cx);
+        visible.contains(&"codex") && visible.contains(&"claude")
     });
     assert_eq!(ids(&store, cx), ["claude", "codex", "puppyone-agent"]);
     store.read_with(cx, |s, _| {

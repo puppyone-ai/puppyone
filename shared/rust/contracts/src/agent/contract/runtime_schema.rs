@@ -540,6 +540,7 @@ pub fn assert_agent_runtime_readiness(value: &Value) -> Contract<()> {
         readiness.get("status"),
         "runtime readiness.status",
         &[
+            "detected",
             "not-installed",
             "installed-not-authenticated",
             "unsupported-version",

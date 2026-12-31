@@ -45,7 +45,6 @@ fn login_shells_use_one_bounded_neutral_probe_and_only_private_framed_data() {
                 assert_eq!(options.cwd.as_deref(), Some(Path::new("/fixture/home")));
                 assert_eq!(options.timeout_ms, 4_000);
                 assert_eq!(options.max_output_bytes, 262_144);
-                assert!(options.isolated_process_group);
                 assert_eq!(args[0], if shell == "fish" { "--login" } else { "-ilc" });
                 let probe_env = options.env.unwrap();
                 assert_eq!(probe_env["PUPPYONE_RESOLVING_ENVIRONMENT"], "1");
@@ -170,57 +169,24 @@ fn missing_shell_uses_the_linux_policy() {
 }
 
 #[test]
-fn windows_persistent_path_is_refreshed_without_competing_case_variants() {
+fn windows_environment_discovery_never_launches_a_command() {
     run_local(async {
-        let calls = Rc::new(Cell::new(0));
-        let seen = calls.clone();
-        let runner: ProbeRunner = Rc::new(move |file, args, _| {
-            assert_eq!(
-                file,
-                r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
-            );
-            assert!(args.iter().any(|a| a == "-NoProfile"));
-            assert!(
-                args.last()
-                    .unwrap()
-                    .contains("GetEnvironmentVariables('User')")
-            );
-            let first = seen.replace(seen.get() + 1) == 0;
-            Box::pin(async move {
-                Ok(ProbeResult {
-                    code: Some(0),
-                    stdout: if first {
-                        r#"{"PATH":"C:\\first","PATHEXT":".CMD;.EXE"}"#
-                    } else {
-                        r#"{"PATH":"C:\\new;C:\\first","PATHEXT":".EXE;.CMD"}"#
-                    }
-                    .into(),
-                    ..Default::default()
-                })
-            })
-        });
-        let read = || {
-            let mut request = options(
-                env(&[
-                    ("SystemRoot", r"C:\Windows"),
-                    ("Path", r"C:\old"),
-                    ("CUSTOM_SETTING", "preserved"),
-                ]),
-                runner.clone(),
-            );
-            request.platform = "win32".into();
-            request
-        };
-        let first = read_user_command_environment(read()).await.unwrap();
-        assert_eq!(first.environment["PATH"], r"C:\first");
-        let next = read_user_command_environment(read()).await.unwrap();
-        assert!(next.complete);
-        assert_eq!(next.source, "windows-environment");
-        assert_eq!(next.environment["PATH"], r"C:\new;C:\first");
-        assert_eq!(next.environment["PATHEXT"], ".EXE;.CMD");
+        let runner: ProbeRunner = Rc::new(|_, _, _| panic!("unexpected command"));
+        let mut request = options(
+            env(&[
+                ("SystemRoot", r"C:\Windows"),
+                ("Path", r"C:\old"),
+                ("CUSTOM_SETTING", "preserved"),
+            ]),
+            runner,
+        );
+        request.platform = "win32".into();
+        let next = read_user_command_environment(request).await.unwrap();
+        assert!(next.environment.contains_key("PATH"));
         assert_eq!(next.environment["CUSTOM_SETTING"], "preserved");
         assert!(!next.environment.contains_key("Path"));
-        assert_eq!(calls.get(), 2);
+        #[cfg(windows)]
+        assert!(next.complete, "could not read this user's persistent PATH");
     });
 }
 

@@ -5,12 +5,16 @@ mod appearance;
 mod computer_settings;
 mod devices;
 mod header;
+mod panel;
 mod preview_bar;
 mod screen_activate;
 mod settings_navigation;
 
+pub(in crate::app) use devices::{phone_mark, PhonePreview};
+pub(in crate::app) use panel::{PanelHeader, collapse_button, panel_button, panel_tab};
+
 use super::{
-    ActiveDrawerHost, SettingsPage, Surface,
+    ActiveDrawerHost, Place, SettingsPage, Surface,
     browser::{BrowserPane, BrowserPaneEvent},
     files_browser::{FilesBrowser, FilesBrowserEvent},
 };
@@ -22,7 +26,11 @@ use crate::{
         panes::PaneLayout,
         sessions::{Machine, Sessions},
     },
-    features::{cloud::CloudCatalog, screen::ScreenState, settings::PreferencesStore},
+    features::{
+        cloud::CloudCatalog,
+        screen::ScreenState,
+        settings::{ComputersPanel, PreferencesStore},
+    },
     localization::t as tr,
     theme::{self, metric},
     ui::{appearance::ActiveAppearance, components::ComputerIdentity},
@@ -38,8 +46,11 @@ pub(in crate::app) fn inspector_header_height() -> f32 {
 
 /// User actions emitted by the ADE View Context Drawer.
 pub(super) enum ContextDrawerEvent {
+    AddPhone,
     DevicesChanged,
     OpenFiles,
+    /// From one computer back to all of them.
+    BackToComputers,
     OpenFile(PathBuf),
     ChooseRemoteFolder { device: String, at: Point<Pixels> },
     ConnectChatApp { project: String },
@@ -87,6 +98,8 @@ pub(super) struct ContextDrawer {
     templates: Entity<crate::features::ui_templates::TemplateStore>,
     skin_retry: bool,
     agent_shell: bool,
+    /// The right side looks at computers of its own: one row on top.
+    panel: Option<ComputersPanel>,
     devices: devices::Devices,
     history_buttons: (bool, bool),
     allow_phone: bool,
@@ -169,11 +182,19 @@ impl ContextDrawer {
         .detach();
         let machines = crate::features::cloud::global_machines(cx);
         cx.observe(&machines, |_, _, cx| cx.notify()).detach();
+        cx.on_release(|s, cx| s.keep_phone_still(cx)).detach();
+        cx.on_app_quit(|s, cx| {
+            s.keep_phone_still(cx);
+            s.finish_phone_stills();
+            async {}
+        })
+        .detach();
         let mut drawer = Self {
             context,
             skin_retry: false,
             agent_shell: false,
-            devices: Default::default(),
+            panel: None,
+            devices: devices::Devices::restore(&preferences, cx),
             history_buttons: (false, false),
             allow_phone: false,
             templates,
@@ -191,6 +212,7 @@ impl ContextDrawer {
             settings_navigation: None,
         };
         drawer.sync_skin(cx);
+        drawer.restore_phone_still(cx);
         drawer
     }
 
@@ -338,14 +360,17 @@ impl ContextDrawer {
     pub(super) fn destination(
         &self,
         cx: &App,
-    ) -> Option<(Machine, Option<crate::app::active_context::WorkspaceTarget>)> {
+    ) -> Option<Place> {
+        if let Some(own) = &self.host.read(cx).own {
+            return Some(own.clone());
+        }
         let sessions = self.sessions.as_ref()?.upgrade()?;
         let active = sessions.read(cx).context();
         Some((active.machine().clone(), active.workspace().cloned()))
     }
 
     pub(super) fn active_machine(&self, cx: &App) -> Option<Machine> {
-        Some(self.sessions.as_ref()?.upgrade()?.read(cx).active_machine())
+        Some(self.destination(cx)?.0)
     }
 
     pub fn set_sessions(
@@ -377,11 +402,10 @@ impl ContextDrawer {
     }
 
     pub(super) fn remote_device(&self, cx: &App) -> Option<String> {
-        let sessions = self.sessions.as_ref()?.upgrade()?;
-        let Machine::Remote(id) = sessions.read(cx).active_machine() else {
-            return None;
-        };
-        Some(id)
+        match self.active_machine(cx)? {
+            Machine::Remote(id) => Some(id),
+            _ => None,
+        }
     }
 
     /// The display in front of the user is not a remote resource. This gate
@@ -424,13 +448,10 @@ impl ContextDrawer {
     /// explorer is loading or still holding a preview of the previous target.
     fn computer_location(&self, computer: &ResolvedComputer, cx: &App) -> (String, String) {
         use crate::app::active_context::WorkspaceTarget;
-        let sessions = self.sessions.as_ref().and_then(WeakEntity::upgrade);
-        let workspace = sessions
-            .as_ref()
-            .and_then(|s| s.read(cx).context().workspace());
+        let workspace = self.destination(cx).and_then(|(_, folder)| folder);
         let machine = &computer.label;
         let sep = "›";
-        match workspace {
+        match &workspace {
             Some(WorkspaceTarget::Remote {
                 device_id,
                 folder_id,
@@ -513,7 +534,7 @@ impl ContextDrawer {
             .unwrap_or_else(|| tr("puppytwo.inspector.files").to_owned());
 
         if let Some(sessions) = &sessions_entity
-            && let Machine::Remote(device) = sessions.read(cx).active_machine()
+            && let Some((Machine::Remote(device), folder)) = self.destination(cx)
         {
             let remote = crate::features::computers::current(cx)
                 .and_then(|catalog| catalog.other_device(&device).map(|d| (catalog, d)));
@@ -529,13 +550,16 @@ impl ContextDrawer {
                 label,
                 identity,
                 busy: false,
-                running: sessions.read(cx).remote_access(cx)
-                    == Some(crate::app::sessions::RemoteAccess::Ready),
+                running: if self.host.read(cx).own.is_some() {
+                    remote.is_some_and(|(catalog, device)| catalog.reachable(device, cx))
+                } else {
+                    sessions.read(cx).remote_access(cx)
+                        == Some(crate::app::sessions::RemoteAccess::Ready)
+                },
                 hosted: false,
                 workspace_label: remote
                     .and_then(|(_, host)| {
-                        let (_, folder) =
-                            sessions.read(cx).context().workspace()?.remote_target()?;
+                        let (_, folder) = folder.as_ref()?.remote_target()?;
                         host.shared_paths()
                             .find(|p| p.id == folder)
                             .map(|p| host.path_label(p))
@@ -647,12 +671,14 @@ impl Render for ContextDrawer {
         // Native child views must stay clear of the divider even when
         // its painted width is less than a whole logical pixel.
         let seam_inset = px(metric::DRAWER_CONTENT_INSET);
-        let empty_remote = if let Some(sessions) =
-            self.sessions.as_ref().and_then(WeakEntity::upgrade)
-            && let Machine::Remote(_) = sessions.read(cx).active_machine()
-            && sessions.read(cx).context().workspace().is_none()
-        {
+        let empty_remote = if let Some((Machine::Remote(device), None)) = self.destination(cx) {
             let computer = self.resolve_computer(cx);
+            // Beside its own chat, the chat says what is wrong.
+            let words = if self.host.read(cx).own.is_some() {
+                crate::features::computers::machine_notice(&device, cx)
+            } else {
+                "puppytwo.inspector.files"
+            };
             Some(
                 v_flex()
                     .size_full()
@@ -665,7 +691,7 @@ impl Render for ContextDrawer {
                         div()
                             .text_size(px(theme::ty().left.content))
                             .text_color(cx.palette().muted)
-                            .child(tr("puppytwo.inspector.files").to_owned()),
+                            .child(tr(words).to_owned()),
                     )
                     .into_any_element(),
             )
@@ -745,7 +771,9 @@ impl Render for ContextDrawer {
             .relative()
             .overflow_hidden()
             .when(
-                root.slot == Slot::Row && skin.regions.drawer_header.is_none(),
+                self.panel.is_none()
+                    && root.slot == Slot::Row
+                    && skin.regions.drawer_header.is_none(),
                 |d| d.flex_row(),
             )
             .gap(px(root.gap_px() as f32))

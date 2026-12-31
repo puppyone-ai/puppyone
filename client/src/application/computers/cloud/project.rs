@@ -80,7 +80,12 @@ impl CloudProject {
     /// Selection is passive. Only an explicit user wake can open a workspace.
     pub fn screen(&self, mode: ScreenLookup) -> Result<SandboxTarget, SandboxError> {
         if matches!(mode, ScreenLookup::Wake) {
-            self.open(|_| {}).map_err(|_| SandboxError::Failed)?;
+            self.open(|_| {}).map_err(|failure| match failure.code {
+                "workspace-hours-exhausted" => SandboxError::HoursExhausted,
+                "workspace-plan-required" => SandboxError::PlanRequired,
+                "workspace-billing-pending" | "workspace-start-conflict" => SandboxError::Busy,
+                _ => SandboxError::Failed,
+            })?;
         }
         self.checked(SandboxError::Failed, || {
             SandboxTarget::fetch(

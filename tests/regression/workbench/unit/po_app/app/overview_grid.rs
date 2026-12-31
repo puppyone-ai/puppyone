@@ -127,3 +127,28 @@ fn custom_grid_spacing_cannot_reverse_a_growing_window() {
         }
     }
 }
+
+#[test]
+fn only_states_that_end_by_themselves_turn() {
+    use po_client::application::computers::cloud::Presence;
+    for state in [
+        "ade.overview.glass.connecting",
+        "ade.overview.glass.starting",
+        "ade.newMachine.creatingBadge",
+        Presence::Starting.label_key(),
+        Presence::Connecting.label_key(),
+        Presence::Creating.label_key(),
+    ] {
+        assert!(super::under_way(state), "{state}");
+    }
+    for state in [
+        "ade.overview.glass.asleep",
+        "ade.overview.glass.off",
+        "ade.overview.glass.none",
+        "hosts.paths.offline",
+        Presence::Offline.label_key(),
+        Presence::Failed.label_key(),
+    ] {
+        assert!(!super::under_way(state), "{state}");
+    }
+}

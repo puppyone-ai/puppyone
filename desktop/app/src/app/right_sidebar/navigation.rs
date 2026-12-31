@@ -13,6 +13,13 @@ pub(super) struct DrawerNavigation {
     previews: HashSet<WorkspaceTarget>,
 }
 
+impl DrawerNavigation {
+    /// Which computer's screen shows is no longer remembered per chat.
+    pub(super) fn forget_screens(&mut self) {
+        self.screens.clear();
+    }
+}
+
 impl RightSidebar {
     pub(in crate::app) fn same_destination(&self, host: Option<&str>, cx: &App) -> bool {
         self.is_agent_shell()
@@ -31,6 +38,10 @@ impl RightSidebar {
 
     pub(super) fn remember_resource(&mut self, surface: Surface, cx: &App) {
         if !self.is_agent_shell() || self.home_pane.is_some() {
+            return;
+        }
+        // The computer in view is chosen here, never remembered per chat.
+        if self.computers.is_some() && surface == Surface::Screen {
             return;
         }
         let Some((machine, workspace)) = self.context_drawer.read(cx).destination(cx) else {
@@ -60,10 +71,14 @@ impl RightSidebar {
         if !self.is_agent_shell() || self.home_pane.is_some() {
             return;
         }
+        let authority = cloud_authority::account_key(cx);
+        if self.navigation.authority != authority && self.navigation.authority.is_some() {
+            self.leave_account(cx);
+        }
+        self.settle_place(cx);
         let Some(next) = self.context_drawer.read(cx).destination(cx) else {
             return;
         };
-        let authority = cloud_authority::account_key(cx);
         let nav = &mut self.navigation;
         if nav.authority != authority {
             nav.authority = authority;
@@ -75,6 +90,11 @@ impl RightSidebar {
             }
         }
         let changed = nav.current.as_ref() != Some(&next);
+        // The computer in view does not depend on the folder that is open.
+        if self.computers.is_some() && self.surface == Surface::Screen {
+            nav.current = Some(next);
+            return;
+        }
         let preview_ready = next.1.as_ref().is_some_and(|target| {
             nav.previews.contains(target)
                 && self

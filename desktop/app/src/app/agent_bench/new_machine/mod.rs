@@ -1306,7 +1306,8 @@ impl NewCloudMachine {
                 });
                 cx.notify();
             }
-            CloudConnectionState::Failed(reason) => {
+            CloudConnectionState::Failed(failure) => {
+                let reason = failure.message;
                 let (minimized, attempt) = self
                     .sheet
                     .as_ref()

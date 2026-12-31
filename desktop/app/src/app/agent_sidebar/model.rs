@@ -120,12 +120,10 @@ pub(super) fn format_compact_time(updated_at_ms: Option<i64>) -> Option<String> 
 impl AgentSidebar {
     /// Whether Cloud Computer `project_id` is currently opening/connecting.
     pub(super) fn is_cloud_connecting(&self, s: &Sessions, project_id: &str, cx: &App) -> bool {
-        !s.is_cloud_live(project_id, cx)
-            && (self.opening_cloud.as_deref() == Some(project_id)
-                || matches!(
-                    s.cloud_state(project_id, cx),
-                    CloudConnectionState::Connecting { .. }
-                ))
+        matches!(
+            s.cloud_state(project_id, cx),
+            CloudConnectionState::Connecting { .. }
+        )
     }
 
     /// File destinations use the very same visibility and naming rules as the rail.

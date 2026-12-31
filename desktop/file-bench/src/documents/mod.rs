@@ -368,6 +368,9 @@ pub struct Documents {
     pub cloud_failure: Arc<std::sync::Mutex<Option<po_client::cloud_access::opening::Failure>>>,
     /// The explicit UI action that joined this opening, even if later promoted.
     pub(crate) cloud_action_generation: Option<u64>,
+    /// Window-local identity of the file preparation. Promotion moves this
+    /// Documents instance, so a foreground join keeps the original attempt.
+    pub(crate) cloud_attempt: u64,
     cloud_run: Arc<std::sync::atomic::AtomicU64>,
     cloud_cancel: Option<po_client::cloud_access::account::Cancellation>,
     pub tree_update: Option<Vec<Node>>,
@@ -386,6 +389,7 @@ impl Default for Documents {
             cloud_boot_stage: Default::default(),
             cloud_failure: Default::default(),
             cloud_action_generation: None,
+            cloud_attempt: 0,
             cloud_run: Default::default(),
             cloud_cancel: None,
             tree_update: None,

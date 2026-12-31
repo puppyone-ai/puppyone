@@ -9,6 +9,7 @@ use crate::agent::tooling::connections::runtime_discovery_cache::{
     CacheOptions, CachedRuntimeDiscovery,
 };
 use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::tooling::connections::probes::bounded_probe_command::create_probe_environment_for_platform;
 use crate::agent::tooling::discovery::executable_discovery_port::ReadEnvironment;
 use crate::agent::transports::bounded_process_probe::ProbeRunner;
 use crate::agent::transports::executable_discovery::{
@@ -65,6 +66,9 @@ pub async fn discover_user_open_code_executable(
     discovery.build_environment = Some(Rc::new(|base, login, _homedir, platform| {
         build_user_open_code_environment(base, login, platform)
     }));
+    discovery.build_probe_environment = Some(Rc::new(|env, _, _, platform| {
+        Box::pin(async move { Ok(probe_environment(&env, &platform)) })
+    }));
     let result = match options.discover.as_ref() {
         Some(discover) => discover(discovery).await?,
         None => discover_executable(discovery).await?,
@@ -79,7 +83,13 @@ pub async fn discover_user_open_code_executable(
         let run = BoundedRun {
             file: executable_path.to_string(),
             args: vec!["acp".into(), "--help".into()],
-            env: environment_map(result.get("environment")),
+            env: probe_environment(
+                &environment_map(result.get("environment")),
+                options
+                    .platform
+                    .as_deref()
+                    .unwrap_or(crate::agent::transports::bounded_process_probe::node_platform()),
+            ),
             timeout_ms: 4_000,
             max_bytes: 64 * 1024,
             label: "OpenCode ACP".into(),
@@ -122,6 +132,11 @@ pub async fn discover_user_open_code_executable(
         &readiness,
         false,
     ))
+}
+
+fn probe_environment(base: &EnvMap, platform: &str) -> EnvMap {
+    let safe = create_probe_environment_for_platform(base, platform);
+    build_user_open_code_environment(&safe, &EnvMap::new(), platform)
 }
 
 /// `buildUserOpenCodeEnvironment(baseEnv, loginEnv, options)`: the user's

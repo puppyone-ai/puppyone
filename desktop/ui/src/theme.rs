@@ -3,6 +3,23 @@ mod drawer;
 pub use drawer::DrawerColors;
 pub mod visuals;
 
+/// The organization transition uses a warm rim over the active canvas.
+pub mod organization_reveal {
+    use gpui::{Rgba, rgb};
+
+    pub fn glow() -> Rgba {
+        rgb(0xff6622)
+    }
+
+    pub fn rim() -> [Rgba; 3] {
+        [rgb(0xff7825), rgb(0xffaa43), rgb(0xfff6d3)]
+    }
+
+    pub fn spark(bright: bool) -> Rgba {
+        rgb(if bright { 0xffedb3 } else { 0xff912f })
+    }
+}
+
 /// Trusted editor controls always remain readable while previewing user colours.
 pub mod creative {
     pub const INK: u32 = 0x1a1a1aff;
@@ -449,6 +466,19 @@ pub fn computer_shadow() -> Rgba {
 }
 /// `.pill` (`workbench-redesign-v4.html`): dark translucent glass controls
 /// over the live desktop picture regardless of shell theme.
+/// The palette of controls that stand on a picture: dark whatever the
+/// appearance, since what lies behind them is dark.
+pub fn on_picture(mut t: Theme) -> Theme {
+    t.dark = true;
+    t.text = screen_overlay_ink();
+    t.text_inverse = screen_bezel_surface();
+    t.panel = screen_bezel_surface();
+    t.muted = screen_toolbar_text();
+    t.ink_tertiary = screen_overlay_muted();
+    t.divider = screen_action_border();
+    t.hover = screen_toolbar_hover();
+    t
+}
 pub fn screen_overlay_surface() -> Rgba {
     rgba(visuals::screen().overlay)
 }
@@ -1794,6 +1824,8 @@ pub mod pane {
         DEFAULT_RIGHT_SIDEBAR_WIDTH, MIN_EXPLORER_WIDTH, MIN_RIGHT_SIDEBAR_WIDTH,
     };
     pub const MAX_EXPLORER_WIDTH: f32 = 520.;
+    /// The right sidebar while a computer's screen in it is used directly.
+    pub const WIDE_RIGHT_SIDEBAR_WIDTH: f32 = 570.;
     pub const MIN_MAIN_PANE_WIDTH: f32 = 320.;
     pub const EXPLORER_RESIZE_GUTTER_WIDTH: f32 = 8.;
     /// `EXPLORER_COLLAPSE_THRESHOLD` / `RIGHT_SIDEBAR_COLLAPSE_THRESHOLD`:

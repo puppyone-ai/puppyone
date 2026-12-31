@@ -363,7 +363,8 @@ private fun Composer(
 
 @Composable
 private fun StatusBanner(store: Store, ch: Chat, c: Computer) {
-    val text = when (c.status) {
+    val text = c.computeIssue ?: when (c.status) {
+        Status.PAUSING, Status.RETAINED -> c.status.label
         Status.OFFLINE -> "${c.name} is offline. Messages wait until it’s back."
         Status.ASLEEP -> "${c.name} is asleep. It wakes when you send."
         Status.WAKING -> "Waking ${c.name}…"

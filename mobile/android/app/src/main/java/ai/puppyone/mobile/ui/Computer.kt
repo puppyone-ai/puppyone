@@ -119,7 +119,7 @@ fun ComputerScreen(store: Store, cid: String) {
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     StatusDot(c.status)
-                    Text(if (c.isCloud) c.status.label + (c.region?.let { " · $it" } ?: "") else c.statusText,
+                    Text(if (c.isCloud) c.statusText + (c.region?.let { " · $it" } ?: "") else c.statusText,
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -529,7 +529,7 @@ private fun SettingsTab(store: Store, c: Computer, rename: () -> Unit, look: () 
             }
             Hint("It sleeps when no Agent has worked on it for this long. Sending a message wakes it.")
             HorizontalDivider()
-            ListItem(headlineContent = { Text("Status") }, supportingContent = { Text(c.status.label) }, leadingContent = { StatusDot(c.status) },
+            ListItem(headlineContent = { Text("Status") }, supportingContent = { Text(c.statusText) }, leadingContent = { StatusDot(c.status) },
                 trailingContent = {
                     if (c.status == Status.ASLEEP) TextButton({ store.wake(c.id) }) { Text("Wake") }
                     else TextButton({ store.sleep(c.id) }, enabled = c.status.isUp) { Text("Sleep now") }

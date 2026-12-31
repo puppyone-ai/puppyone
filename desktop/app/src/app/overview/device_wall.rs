@@ -1,64 +1,65 @@
 //! The opt-in home is a destination, not a second workbench. Only the
 //! existing drawer can request a stream. Cards use its already available
-//! picture or a tinted computer mark.
-use super::grid::{GlassView, activate, glass};
+//! picture or a plate with the system's mark.
+use super::grid::{GlassView, activate, glass, stamp, under_way};
 use super::*;
 use crate::app::agent_sidebar::device_icon;
 use crate::features::{flags, settings::Page};
+use crate::platform::views::screen::ScreenSurface;
 use gpui_kit::component::Sizable as _;
 
 impl Scene<'_> {
-    fn device_picture(&self, m: &Computer, width: f32, cx: &App) -> Div {
+    /// The screen it already has, or what stands for it until then. `words`
+    /// says on the plate why there is no picture.
+    pub(super) fn device_picture(&self, m: &Computer, width: f32, words: bool, cx: &App) -> Div {
         let radius = visuals::corners().dialog;
-        let status = match self.glass_view(m, radius, cx) {
-            view @ (GlassView::Picture(_) | GlassView::Last(_, _)) => return glass(view),
+        let view = self.glass_view(m, radius, cx);
+        if matches!(view, GlassView::Picture(_) | GlassView::Last(..)) {
+            return glass(view);
+        }
+        let status = Self::state_words(m, &view).filter(|_| words);
+        backdrop::computer(m, width, 0., false).when_some(status, |d, state| {
+            d.child(stamp(tr(state).into(), under_way(state)))
+        })
+    }
+
+    /// Why a computer has nothing to show, when that is worth a word.
+    pub(super) fn state_words(m: &Computer, view: &GlassView) -> Option<&'static str> {
+        use po_client::application::computers::cloud::Presence;
+        if matches!(m.machine, Machine::Cloud(_)) {
+            // A stored picture and the screen session never determine power.
+            return match m.presence.0 {
+                Presence::Starting | Presence::Connecting | Presence::Creating => Some(m.presence.key()),
+                _ => m.away,
+            };
+        }
+        // A picture kept from before does not wake it.
+        if let Some(away) = m.away
+            && !(m.offline || m.creating || m.connecting)
+            && !matches!(view, GlassView::Picture(_))
+        {
+            return Some(away);
+        }
+        match view {
             GlassView::Says { text, .. }
                 if m.offline
                     || m.creating
                     || m.connecting
-                    || text == "ade.overview.glass.asleep"
-                    || text == "ade.overview.glass.starting" =>
+                    || *text == "ade.overview.glass.asleep"
+                    || *text == "ade.overview.glass.starting" =>
             {
                 Some(text)
             }
             _ => None,
-        };
-        let color = theme::computer_mark_body(m.identity.color, true);
-        let base = theme::screen_bezel_surface();
-        v_flex()
-            .size_full()
-            .relative()
-            .rounded(px(radius))
-            .bg(linear_gradient(
-                145.,
-                linear_color_stop(
-                    base.blend(theme::alpha(color, visuals::tints().mark_preview_surface)),
-                    0.,
-                ),
-                linear_color_stop(
-                    base.blend(theme::alpha(color, visuals::tints().mark_hover)),
-                    1.,
-                ),
-            ))
-            .items_center()
-            .justify_center()
-            .child(
-                ComputerMark::from_identity(&m.identity)
-                    .size(width * 0.26)
-                    .ink(theme::screen_overlay_ink(), true)
-                    .still(true),
-            )
-            .when_some(status, |d, label| {
-                d.child(
-                    div()
-                        .absolute()
-                        .left(px(visuals::spacing().content))
-                        .bottom(px(visuals::spacing().normal))
-                        .text_color(theme::screen_overlay_ink())
-                        .text_size(px(visuals::labels().small))
-                        .child(tr(label)),
-                )
-            })
+        }
+    }
+
+    /// The same for the computer in view, whose connection is this window's.
+    pub(super) fn device_state(&self, m: &Computer, cx: &App) -> Option<&'static str> {
+        match self.glass_view(m, 0., cx) {
+            GlassView::Says { text, .. } => Some(text),
+            _ => None,
+        }
     }
 
     fn device_chat(machine: &Machine, chat: Activity, cx: &Context<Shell>) -> AnyElement {
@@ -118,7 +119,6 @@ impl Scene<'_> {
                     .is_some()
             });
         let selected = self.agent.overview.selected.as_ref() == Some(&m.machine);
-        let phone = m.machine.is_local() && self.sidebar.read(cx).supports_local_phone(cx);
         let screen_id = format!("ade-overview-screen-{}", m.key);
         let machine = m.machine.clone();
         let thumb = div()
@@ -148,58 +148,13 @@ impl Scene<'_> {
                     })
                     .hover(move |d| d.border_color(t.sidebar_divider)),
             )
-            .child(self.device_picture(&m, width, cx));
+            .child(self.device_picture(&m, width, true, cx));
         let preview = div()
             .relative()
             .w_full()
             .h(px(width / ASPECT))
             .flex_none()
-            .child(thumb)
-            .when(phone, |d| {
-                let added = self.sidebar.read(cx).has_local_phone(cx);
-                let label = if added {
-                    "iPhone"
-                } else {
-                    tr("ade.iphone.connect")
-                };
-                let h = width / ASPECT * 0.7;
-                d.child(
-                    v_flex()
-                        .id("device-home-phone")
-                        .debug_selector(|| "device-home-phone".into())
-                        .absolute()
-                        .right(px(-space.normal))
-                        .bottom(px(-space.normal))
-                        .w(px(h * 0.49))
-                        .h(px(h))
-                        .rounded(px(visuals::corners().dialog))
-                        .border_2()
-                        .border_color(t.canvas)
-                        .bg(t.sidebar)
-                        .items_center()
-                        .justify_center()
-                        .gap(px(space.compact))
-                        .aria_label(label)
-                        .tooltip(tooltip(label))
-                        .cursor(theme::clickable_cursor())
-                        .hover(move |d| d.bg(t.hover))
-                        .when(!added, |d| {
-                            d.child(Icon::new("plus").small().color(t.muted))
-                        })
-                        .child(
-                            div()
-                                .text_size(px(visuals::labels().small))
-                                .text_color(t.muted)
-                                .child("iPhone"),
-                        )
-                        .on_click(activate(cx, |shell, _, w, cx| {
-                            shell.enter_computer(&Machine::Local, w, cx);
-                            if !shell.agent.overview.open() {
-                                shell.sidebar.update(cx, |drawer, cx| drawer.open_phone(cx));
-                            }
-                        })),
-                )
-            });
+            .child(thumb);
         let machine = m.machine.clone();
         let name_id = format!("ade-overview-name-{}", m.key);
         let name = h_flex()
@@ -225,6 +180,13 @@ impl Scene<'_> {
                     .still(true),
             )
             .child(div().min_w_0().truncate().child(m.title))
+            .when(matches!(m.machine, Machine::Cloud(_)), |row| {
+                row.child(presence_dot(
+                    format!("wall-status-{}", m.key),
+                    m.presence,
+                    cx,
+                ))
+            })
             .child(
                 Icon::new(device_icon(&m.machine, cx))
                     .with_size(px(visuals::labels().meta))
@@ -274,6 +236,69 @@ impl Scene<'_> {
             .into_any_element()
     }
 
+    fn home_attachment(
+        &self,
+        card: Option<&AttachedCard>,
+        width: f32,
+        compact: bool,
+        cx: &Context<Shell>,
+    ) -> AnyElement {
+        let preview = card.and_then(|item| item.local_preview);
+        let available = card.is_none() || preview.is_some();
+        let key = format!(
+            "device-home-{}",
+            card.map_or("phone", |item| item.key.as_str())
+        );
+        let label: SharedString = match card {
+            Some(item) if preview.is_none() => format!("{} · {}", item.name, item.note).into(),
+            Some(item) => item.name.clone().into(),
+            None => tr("ade.iphone.connect").into(),
+        };
+        let last = preview.and_then(|_| self.sidebar.read(cx).phone_last(cx));
+        let t = cx.palette();
+        let space = visuals::spacing();
+        v_flex()
+            .id(SharedString::from(key.clone()))
+            .debug_selector(move || key.clone())
+            .w(px(width))
+            .flex_none()
+            .aria_label(label.clone())
+            .text_color(t.text)
+            .when(available, |d| {
+                d.cursor(theme::clickable_cursor())
+                    .hover(move |d| d.text_color(t.accent))
+            })
+            .when(!available, |d| {
+                d.tooltip(tooltip(tr("ade.computers.attachmentUnavailable")))
+            })
+            .child(
+                phone_picture(width, card, last, cx)
+                    .h(px(width / ASPECT))
+                    .flex_none(),
+            )
+            .child(
+                h_flex()
+                    .mt(px(if compact { space.panel } else { space.outer }))
+                    .items_center()
+                    .h(px(theme::control()))
+                    .text_size(px(theme::ty().left.content))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(label),
+            )
+            .when(available, |d| {
+                d.on_click(activate(cx, move |shell, _, w, cx| {
+                    if shell.agent.overview.open()
+                        && !shell.modal(cx)
+                        && shell.sidebar.read(cx).preview_id(cx) == preview
+                    {
+                        shell.dismiss_overview(cx);
+                        shell.look_at_phone(w, cx);
+                    }
+                }))
+            })
+            .into_any_element()
+    }
+
     pub(super) fn device_wall(
         &mut self,
         computers: Vec<Computer>,
@@ -284,10 +309,15 @@ impl Scene<'_> {
     ) -> AnyElement {
         let t = cx.palette();
         let space = visuals::spacing();
-        let fresh = computers.len() == 1 && computers[0].machine.is_local();
+        let attachments = self.sidebar.read(cx).attached_cards(cx);
+        let fresh =
+            attachments.is_empty() && computers.len() == 1 && computers[0].machine.is_local();
         let cloud = flags::cloud_setup_visible(cx);
         let other = flags::personal_computers_available(cx);
-        let count = computers.len() + usize::from(fresh && cloud) + usize::from(fresh && other);
+        let count = computers.len()
+            + attachments.len()
+            + usize::from(fresh && cloud)
+            + usize::from(fresh && other);
         let compact = count > 3;
         let gap = if compact { 28. } else { 40. };
         let available = (panel.w - 2. * space.outer).max(1.);
@@ -403,7 +433,17 @@ impl Scene<'_> {
             .overflow_y_scroll();
         // Auto margins share surplus height, then collapse to zero when
         // the wall needs scrolling. Keep each row a direct scroll target.
-        let rows = cards.len().div_ceil(cols);
+        let side = self.sidebar.read(cx);
+        let mut attached = attachments
+            .iter()
+            .map(|card| self.home_attachment(Some(card), width, compact, cx))
+            .collect::<Vec<_>>();
+        if side.supports_local_phone(cx) && !side.has_local_phone(cx) {
+            attached.push(self.home_attachment(None, width, compact, cx));
+        }
+        let computer_rows = cards.len().div_ceil(cols);
+        let rows = computer_rows + attached.len().div_ceil(cols);
+        let mut attached = attached.into_iter();
         let mut cards = cards.into_iter();
         for row in 0..rows {
             grid = grid.child(
@@ -414,7 +454,10 @@ impl Scene<'_> {
                     .items_start()
                     .gap(px(gap))
                     .w(px((width + gap) * cols as f32 - gap))
-                    .children(cards.by_ref().take(cols)),
+                    .children(cards.by_ref().take(cols))
+                    .when(row >= computer_rows, |d| {
+                        d.children(attached.by_ref().take(cols))
+                    }),
             );
         }
         v_flex()
@@ -431,4 +474,33 @@ impl Scene<'_> {
             )
             .into_any_element()
     }
+}
+
+/// A shared screen silhouette, regardless of the device behind it.
+pub(super) fn device_plate(color: Rgba) -> Div {
+    v_flex()
+        .size_full()
+        .relative()
+        .rounded(px(visuals::corners().dialog))
+        .bg(theme::screen_bezel_surface()
+            .blend(theme::alpha(color, visuals::tints().mark_preview_surface)))
+        .items_center()
+        .justify_center()
+}
+
+/// The phone as it was last seen, or the mark of one that can be added.
+pub(super) fn phone_picture(
+    width: f32,
+    added: Option<&AttachedCard>,
+    last: Option<&(ScreenSurface, i64)>,
+    cx: &App,
+) -> Div {
+    if let Some(card) = added {
+        return backdrop::phone(width, width / ASPECT, card.system(), last, cx);
+    }
+    device_plate(cx.palette().accent).child(crate::app::right_sidebar::phone_mark(
+        theme::screen_overlay_ink(),
+        width * 0.23,
+        true,
+    ))
 }

@@ -97,14 +97,26 @@ fn files_shell(window: &mut Window, cx: &mut Context<Shell>) -> Shell {
     preferences.update(cx, |p, _| {
         p.state.locale = "en".into();
         p.state.workspace_view = WorkspaceView::Files;
-        p.state.experimental.left_sidebar_layout =
-            crate::features::settings::LeftSidebarLayout::Tree;
+        // Exercise the original tree, visible session icons and single-page inspector.
+        let e = &mut p.state.experimental;
+        e.left_sidebar_layout = crate::features::settings::LeftSidebarLayout::Tree;
+        e.sidebar_computers = false;
+        e.hide_sidebar_session_icons = false;
+        e.computers_panel = crate::features::settings::ComputersPanel::OnePage;
+        e.iphone_mirroring = false;
     });
     let plan = windows::take_launch(cx).plan(true);
     Shell::build(true, preferences, plan, window, cx)
 }
 
 pub(in crate::app) fn setup(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
+    setup_with_shell(cx, files_shell)
+}
+
+fn setup_with_shell(
+    cx: &mut TestAppContext,
+    build: fn(&mut Window, &mut Context<Shell>) -> Shell,
+) -> (Entity<Shell>, &mut VisualTestContext) {
     // Shell integration tests exercise real filesystem workers.
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -116,7 +128,7 @@ pub(in crate::app) fn setup(cx: &mut TestAppContext) -> (Entity<Shell>, &mut Vis
     });
     let mut content = None;
     let (_, cx) = cx.add_window_view(|w, cx| {
-        let view = cx.new(|cx| files_shell(w, cx));
+        let view = cx.new(|cx| build(w, cx));
         content = Some(view.clone());
         gpui_kit::base::Root::new(view, w, cx)
     });

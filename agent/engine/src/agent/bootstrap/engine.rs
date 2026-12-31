@@ -532,7 +532,7 @@ pub fn engine_services(
         // after host start. No Agent is asked anything here: an Agent's
         // installation and sign-in are read when the person asks for it (its
         // models, a chat) or for History, never because the host started.
-        let warm_env = command_environment;
+        let warm_env = command_environment.clone();
         tokio::task::spawn_local(async move {
             let env = std::env::vars().collect();
             let home = crate::platform::paths::home_dir();
@@ -570,6 +570,7 @@ pub fn engine_services(
     );
     let inventory = create_local_agent_inventory(LocalAgentInventoryOptions {
         app_version: Some(options.app_version),
+        read_environment: Some(command_environment.as_read_environment()),
         cache_file_path: Some(options.user_data_path.join("agent-runtime-inventory.json")),
         ..Default::default()
     })?;

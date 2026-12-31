@@ -25,6 +25,7 @@ fn fixture() -> (tempfile::TempDir, Arc<Shared>, Arc<Workspace>) {
     });
     shared.places().computers.push(ComputerInfo {
         compute: Default::default(),
+        compute_issue: None,
         id: "project".into(),
         name: "Test".into(),
         kind: ComputerKind::Cloud,
