@@ -62,8 +62,8 @@ const PACKAGE_PATHS = [
 ];
 
 /** Desktop `public/` files the shared UI references at runtime, copied into web `public/`. */
-// Agent artwork is generated from the provider catalog, including legacy URLs.
-const PUBLIC_PATHS = ['public/fonts/', 'public/assets/icons/integrations/', 'public/assets/icons/ui/', 'public/assets/brand/puppy/'];
+// The provider and product icon generators own all current and legacy logo URLs.
+const PUBLIC_PATHS = ['public/fonts/', 'public/assets/icons/integrations/', 'public/assets/icons/ui/'];
 
 function parseArgs(argv) {
   const args = { check: false, repo: null, ref: null };
