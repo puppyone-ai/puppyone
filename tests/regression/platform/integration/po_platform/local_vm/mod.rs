@@ -177,6 +177,23 @@ fn availability_is_explicit_on_every_os() {
 }
 
 #[test]
+fn guest_copy_distinguishes_local_drives_from_guest_addresses() {
+    let source = |path: &str| guest::local_copy_source(Path::new(path));
+    assert!(!source("other-guest:/tmp/server"));
+    assert!(!source("relative-server"));
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    assert!(guest::local_copy_source(&root.join("server")));
+    assert!(!guest::local_copy_source(&root.join("server:stream")));
+    #[cfg(windows)]
+    {
+        assert!(source(r"C:\tools\server"));
+        assert!(source(r"\\?\C:\tools\server"));
+        assert!(!source(r"\\host\share\server"));
+    }
+}
+
+#[test]
 fn guest_server_requires_its_own_identity_and_never_puts_the_code_in_arguments() {
     struct Private(Recorded);
     impl Limactl for Private {
