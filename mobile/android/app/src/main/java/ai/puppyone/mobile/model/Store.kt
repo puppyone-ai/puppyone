@@ -5,7 +5,6 @@ import ai.puppyone.mobile.screen.WorkspaceScreens
 import uniffi.po_mobile.AccountInfo
 import uniffi.po_mobile.AccountState
 import uniffi.po_mobile.Change
-import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.po_mobile.LoadState
 import uniffi.po_mobile.Mobile
 import uniffi.po_mobile.PersonalIssue
@@ -72,11 +71,13 @@ class Store private constructor(private val ctx: Context, private val data: Samp
     private val core: Mobile? get() = (backend as? Backend.CoreBackend)?.client
     val capabilities get() = backend.capabilities
     private val prefs = if (data != null) null else ctx.getSharedPreferences("mobile-preferences", Context.MODE_PRIVATE)
-    private var pushToken: String? = null
-    private var pushRevision = 0L
-    private var signingOut = false
-    var pushReady = false
-        private set
+    private val delivery = PushDelivery(
+        scope,
+        update = { token, approvals, finished -> core?.updatePush("fcm", token, approvals, finished) == true },
+        changed = ::sync,
+    )
+    val pushReady get() = delivery.ready
+    private val signingOut get() = delivery.signingOut
     private val historyReads = HistoryReads()
     fun replyDraft(id: String): ReplyDraft = directory.draft(id)
     var account by mutableStateOf<AccountInfo?>(null)
@@ -256,9 +257,7 @@ class Store private constructor(private val ctx: Context, private val data: Samp
 
     private fun clearAccount() {
         deviceAccess.reset()
-        pushRevision++
-        signingOut = false
-        pushReady = false
+        delivery.reset()
         live?.clear()
         directory.clear()
         historyReads.clear()
@@ -448,42 +447,28 @@ class Store private constructor(private val ctx: Context, private val data: Samp
     // MARK: account
 
     fun syncPush(token: String? = null) {
-        if (token != null) pushToken = token
         prefs?.edit()?.putBoolean("finished", notifyFinish)?.putBoolean("approvals", notifyNeedsMe)?.apply()
         sync()
-        val current = pushToken ?: return
-        val service = core ?: return
-        if (!signedIn || signingOut) return
-        val revision = ++pushRevision
+        if (!capabilities.push) return
         val allowed = Notifications.allowed(ctx)
-        val approvals = allowed && notifyNeedsMe
-        val finished = allowed && notifyFinish
-        scope.launch {
-            if (revision != pushRevision) return@launch
-            val registered = service.updatePush("fcm", current, approvals, finished)
-            if (revision == pushRevision) pushReady = registered && (approvals || finished)
-        }
+        delivery.sync(token, signedIn, allowed && notifyNeedsMe, allowed && notifyFinish)
     }
 
     fun signOut() {
-        val service = core
-        cloudAgents.clear()
-        if (service == null) { screens.clear(); signedIn = false; stack.clear(); return }
         if (signingOut) return
-        signingOut = true
+        cloudAgents.clear()
         live?.clear()
         deviceAccess.reset()
-        screens.releaseInput()
-        pushReady = false
-        val revision = ++pushRevision
-        val token = pushToken
-        if (token == null) { service.signOut(); return }
-        scope.launch {
-            if (revision != pushRevision) return@launch
-            try { withTimeoutOrNull(1500) { service.updatePush("fcm", token, false, false) } }
-            finally { if (revision == pushRevision) service.signOut() }
+        screens.clear()
+        val service = core
+        if (service == null) {
+            signedIn = false
+            stack.clear()
+            return
         }
+        delivery.signOut(service::signOut)
     }
+
     fun signIn() { val c = core; if (c == null) signedIn = preview != null else c.signIn() }
     /** The sign-in page was left before it finished. */
     fun cancelSignIn() { signInUrl = null; core?.cancelSignIn() }
