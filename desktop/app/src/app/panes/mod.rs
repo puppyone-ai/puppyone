@@ -584,15 +584,11 @@ impl PaneLayout {
             animate,
             std::time::Instant::now(),
         );
-        // A moving frame's content keeps the open width; a drag narrowing
-        // the Explorer keeps it at the committed width instead of reflowing
-        // the rows at every pointer sample.
+        // Keep the content stable during open/close motion. A direct resize
+        // has no animation origin, so both columns use the live preview.
         let mut content = motion.from.map_or(resolved, |from| {
             (from.0.max(resolved.0), from.1.max(resolved.1))
         });
-        if self.dragging() == Some(Side::Start) && explorer.open && self.explorer.open {
-            content.0 = content.0.max(self.explorer.width);
-        }
         // Widening grows the picture inside, so its content follows the frame.
         if motion.gliding {
             content.1 = motion.shown.1;

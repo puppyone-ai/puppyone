@@ -461,7 +461,6 @@ impl AgentSidebar {
             .when(!compact, |d| {
                 d.child(
                     h_flex()
-                        .debug_selector(move || title_id.clone())
                         .flex_1()
                         .min_w_0()
                         .items_center()
@@ -469,60 +468,34 @@ impl AgentSidebar {
                         .text_color(text)
                         .text_size(px(size))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(div().min_w_0().truncate().child(m.display_name.clone()))
+                        .child(
+                            div()
+                                .debug_selector(move || title_id.clone())
+                                .min_w_0()
+                                .truncate()
+                                .child(m.display_name.clone()),
+                        )
+                        .child(presence.light(key, t))
                         .when_some(attention, |d, mark| {
                             d.child(Self::status_mark(mark, key, visuals::sidebar().rail_icon))
                         }),
                 )
             })
-            .when(!compact, |d| {
-                d.child(self.device_trailing(m, presence.light(key, t), group, more, cx))
-            })
-    }
-
-    /// Status and More share the rightmost slot. Hover and opening the menu
-    /// change only what is painted, never the space available to the title.
-    fn device_trailing(
-        &self,
-        m: &MachineDescriptor,
-        light: Div,
-        group: SharedString,
-        menu: MenuTarget,
-        cx: &Context<Self>,
-    ) -> Div {
-        let key = &m.key;
-        let open = self.menu.as_ref().is_some_and(|item| item.target == menu);
-        let edge = px(metric::TREE_ROW_ACTION_SIZE);
-        h_flex()
-            .relative()
-            .flex_none()
-            .size(edge)
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .when(open, |d| d.invisible())
-                    .when(!m.creating, |d| {
-                        d.group_hover(group.clone(), |d| d.invisible())
-                    })
-                    .child(light),
-            )
-            .when(!m.creating, |d| {
+            .when(!compact && !creating, |d| {
                 let selector = format!("agent-sidebar-device-more-{key}");
+                let open = self.menu.as_ref().is_some_and(|item| item.target == more);
                 d.child(
                     div()
-                        .absolute()
-                        .top_0()
-                        .right_0()
                         .debug_selector(move || selector.clone())
-                        .when(!open, |d| d.invisible().group_hover(group, |d| d.visible()))
+                        .flex_none()
                         .child(
                             RowActionButton::more(SharedString::from(format!("device-more-{key}")))
                                 .label(tr("puppytwo.sidebar.more"))
                                 .open(open)
+                                .when(!open, |button| button.reveal_on_group_hover(group))
                                 .on_click(cx.listener(move |side, e: &ClickEvent, _, cx| {
                                     cx.stop_propagation();
-                                    side.open_menu(menu.clone(), e.position(), cx);
+                                    side.open_menu(more.clone(), e.position(), cx);
                                 })),
                         ),
                 )

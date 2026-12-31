@@ -497,7 +497,70 @@ pub(super) fn seven_computers(cx: &mut TestAppContext) -> (Entity<Shell>, &mut V
 }
 
 #[gpui::test]
-fn computer_status_uses_the_more_button_position_without_moving_the_title(cx: &mut TestAppContext) {
+fn left_sash_reflows_computers_and_chat_titles_before_mouse_up(cx: &mut TestAppContext) {
+    let (view, cx) = seven_computers(cx);
+    cx.simulate_resize(size(px(1440.), px(960.)));
+    let id = view.update(cx, |shell, cx| {
+        shell.agent.sessions.update(cx, |sessions, cx| {
+            let mut identity = crate::ui::components::ComputerIdentity::local_default();
+            identity.name =
+                Some("A very long computer name that needs truncation in the sidebar".into());
+            sessions.set_computer_identity_local("local".into(), identity, cx);
+            let id = sessions.add_saved_session_for_test(
+                "A long conversation whose title must shrink while dragging the divider",
+                None,
+            );
+            cx.notify();
+            id
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let title: &str = Box::leak(format!("agent-sidebar-card-title-{id}").into_boxed_str());
+    let bounds = |cx: &mut VisualTestContext| {
+        [
+            cx.debug_bounds("agent-sidebar-device-local").unwrap(),
+            cx.debug_bounds("agent-sidebar-device-new-chat").unwrap(),
+            cx.debug_bounds(title).unwrap(),
+        ]
+    };
+    let start = cx.debug_bounds("left-sash").unwrap().center();
+    let initial = bounds(cx);
+    let saved =
+        |cx: &mut VisualTestContext| view.read_with(cx, |s, cx| s.panes.read(cx).explorer().width);
+    let old = saved(cx);
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    draw(cx);
+    for width in [390., 220., 305., 230.] {
+        let moved = point(start.x + px(width - old), start.y);
+        cx.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::none());
+        draw(cx);
+        let seam = cx.debug_bounds("left-sash").unwrap().center().x;
+        assert!((seam - moved.x).abs() <= px(1.));
+        let name = cx.debug_bounds("agent-sidebar-device-title-local").unwrap();
+        let light = cx
+            .debug_bounds("agent-sidebar-device-status-local")
+            .unwrap();
+        assert!(light.left() > name.right() && light.left() - name.right() <= px(8.));
+        assert!(light.right() < seam - px(crate::theme::metric::TREE_ROW_ACTION_SIZE));
+        for (before, live) in initial.into_iter().zip(bounds(cx)) {
+            assert!(
+                (live.right() - before.right() - (seam - start.x)).abs() <= px(1.),
+                "element did not follow the sash at {width}: {before:?} -> {live:?}"
+            );
+        }
+        assert_eq!(saved(cx), old);
+    }
+    let live = bounds(cx);
+    let end = cx.debug_bounds("left-sash").unwrap().center();
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    draw(cx);
+    assert_eq!(saved(cx), 230.);
+    assert_eq!(bounds(cx), live);
+}
+
+#[gpui::test]
+fn computer_status_follows_the_name_and_stays_visible_beside_the_menu(cx: &mut TestAppContext) {
     use crate::app::panes::Side;
     use crate::theme::metric;
 
@@ -536,17 +599,24 @@ fn computer_status_uses_the_more_button_position_without_moving_the_title(cx: &m
                 .is_some()
         );
         assert_eq!(cx.debug_bounds(title), Some(name));
-        let inset = metric::TREE_ROW_ACTION_INSET + metric::TREE_ROW_ACTION_SIZE / 2.;
-        assert!((heading.right() - dot.center().x - px(inset)).abs() <= px(1.));
+        let gap = dot.left() - name.right();
+        assert!(
+            gap > px(0.) && gap <= px(8.),
+            "name {name:?}, light {dot:?}"
+        );
+        if width >= 283. {
+            assert!(dot.right() < heading.right() - px(40.));
+        }
         assert!((heading.center().y - dot.center().y).abs() <= px(1.));
 
         cx.simulate_mouse_move(name.center(), None, Modifiers::none());
         draw(cx);
-        assert!(cx.debug_bounds(status).is_none(), "menu replaces the dot");
+        assert_eq!(cx.debug_bounds(status), Some(dot));
         let button = cx.debug_bounds(more).unwrap();
-        assert!((dot.center().x - button.center().x).abs() <= px(1.));
+        let inset = metric::TREE_ROW_ACTION_INSET + metric::TREE_ROW_ACTION_SIZE / 2.;
+        assert!((heading.right() - button.center().x - px(inset)).abs() <= px(1.));
         assert!((dot.center().y - button.center().y).abs() <= px(1.));
-        assert!(name.right() <= button.left());
+        assert!(dot.right() <= button.left());
         assert_eq!(cx.debug_bounds(title), Some(name));
         cx.simulate_mouse_move(point(px(600.), px(100.)), None, Modifiers::none());
         draw(cx);
@@ -565,7 +635,8 @@ fn computer_status_uses_the_more_button_position_without_moving_the_title(cx: &m
     let dot = cx.debug_bounds(status).unwrap();
     cx.simulate_mouse_move(dot.center(), None, Modifiers::none());
     draw(cx);
-    cx.simulate_click(dot.center(), Modifiers::none());
+    let button = cx.debug_bounds(more).unwrap();
+    cx.simulate_click(button.center(), Modifiers::none());
     cx.run_until_parked();
     draw(cx);
     assert!(

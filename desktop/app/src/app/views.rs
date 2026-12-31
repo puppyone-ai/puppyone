@@ -373,8 +373,14 @@ fn render_files_body(
         .headerless
         .then(|| chrome::seam::PaneChrome::new(chrome, panes_entity, frame.panes, frame.rail));
     let mut stack = panes::PaneStack::new();
-    if let Some(plane) = frame.plane {
+    if let Some(mut plane) = frame.plane {
         let visible = frame.panes.start.unwrap_or(plane);
+        // Only the IDE file tree keeps its cached rows behind the editor
+        // while narrowing. Agent sidebar headings and chats reflow live.
+        let panes = panes_entity.read(cx);
+        if panes.dragging() == Some(panes::Side::Start) && panes.explorer().open {
+            plane.w = plane.w.max(panes.explorer().width);
+        }
         let column = sidebar::ExplorerColumn::new(explorer.clone())
             .header(bar.map(|b| b.files_sidebar_bar(plane, cx)))
             .footer(footer);

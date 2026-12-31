@@ -2,14 +2,11 @@
 //! editor, and the panes' edges above it (`CollapsiblePaneFrame`,
 //! `.po-pane-edge-resize-handle`).
 //!
-//! A pane's content is a plane at its open width, anchored at the pane's
-//! outer edge. While a frame moves, or a drag narrows it, the plane is wider
-//! than the frame, and the editor — painted after the planes, opaque and
-//! occluding the pointer — covers the rest. Nothing is clipped: the product
-//! clips the plane with the frame's viewport, but a GPUI cached view whose
-//! clip changes renders again, so clipping would rebuild the Explorer and
-//! the right sidebar at every frame of the motion. Covered, they keep their
-//! bounds and are reused.
+//! Open/close motion keeps the content at its open width, anchored at
+//! the outer edge. The IDE file tree also keeps its width when narrowed
+//! by a drag. The opaque editor paints over the excess and occludes the
+//! pointer. Changing a cached GPUI view's clip would force a redraw at
+//! every frame of the animation.
 use super::{PaneFrames, PaneLayout, ResizeIntent, Side};
 use crate::{
     geometry::Rect,
