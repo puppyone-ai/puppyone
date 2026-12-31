@@ -225,6 +225,7 @@ struct Zoom {
     generation: u64,
 }
 
+#[cfg(target_os = "macos")]
 impl Zoom {
     fn apply(self, screen: Bounds<Pixels>, source: Bounds<Pixels>) -> Bounds<Pixels> {
         let offset = gpui::point(

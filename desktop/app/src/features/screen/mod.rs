@@ -42,14 +42,18 @@ use std::{
     cell::{Cell, RefCell},
     time::{Duration, Instant},
 };
-#[cfg(test)]
-pub(crate) use stills::KeepIn;
 pub(crate) use stills::Stills;
 pub use ui::ScreenState;
 use ui::{
     glyph,
     motion::{self, Place, Pose, ScreenMotion, Shown},
 };
+
+/// Test windows can share a temporary root for their saved screen and phone frames.
+#[cfg(test)]
+pub(crate) struct KeepIn(pub(crate) std::path::PathBuf);
+#[cfg(test)]
+impl gpui::Global for KeepIn {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenEvent {

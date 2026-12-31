@@ -526,6 +526,19 @@ fn files_of_my_other_computer_open_beside_the_same_chat(cx: &mut TestAppContext)
         draw(cx);
     };
     install(devices(true), cx);
+    // Finish opening the local folder before snapshotting the chat. Otherwise
+    // the asynchronous initial home-folder load can race the remote drawer.
+    let (_local, chat_root) = folder(&[("local.txt", "here")]);
+    view.update_in(cx, |s, w, cx| {
+        let event = crate::app::agent_bench::LauncherEvent::SelectLocalFolder {
+            root: chat_root.clone(),
+        };
+        s.agent_launcher_event(&event, w, cx);
+    });
+    settle_cloud(&view, cx, "local chat folder", &|s, cx| {
+        s.active_context(cx).matches_local(&chat_root)
+            && s.workspace_root(cx).as_ref() == Some(&chat_root)
+    });
     let machine = Machine::remote(DEVICE);
     let chat = view.read_with(cx, |s, cx| {
         (
