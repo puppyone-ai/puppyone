@@ -283,8 +283,7 @@ async fn execute(
             cmd.env(key, v);
         }
     }
-    #[cfg(unix)]
-    cmd.env("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin");
+    process::set_app_path(&mut cmd);
     cmd.envs(req.env);
     if req.tty {
         return pty::run(reader, writer, cmd, req.interactive).await;

@@ -30,7 +30,6 @@ pub(super) async fn run(
             pixel_height: 0,
         })
         .map_err(unavailable)?;
-    #[cfg(unix)]
     if !interactive {
         po_platform::platform::terminal::suppress_pty_echo(&*pair.master)
             .map_err(|_| Error::Unavailable)?;

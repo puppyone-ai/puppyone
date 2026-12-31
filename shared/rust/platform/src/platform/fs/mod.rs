@@ -50,6 +50,25 @@ pub fn sync_dir(dir: &Dir) -> io::Result<()> {
     }
 }
 
+/// Confined files must not alias an object outside their assigned root.
+/// Treat missing link counts and Windows reparse points as untrusted.
+pub fn single_link_file(meta: &Metadata) -> bool {
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        cap_std::fs::MetadataExt::nlink(meta) == 1
+    }
+    #[cfg(windows)]
+    {
+        use cap_primitives::fs::_WindowsByHandle;
+        use ::windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        meta.number_of_links() == Some(1)
+            && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0
+    }
+}
+
 /// Opens a regular file for reading without following symlinks (`O_NOFOLLOW` on Unix).
 pub fn open_nofollow_read(dir: &Dir, name: &Path) -> io::Result<File> {
     #[cfg(unix)]

@@ -4,11 +4,7 @@ mod session;
 use super::{ServerConnections, Target};
 use crate::agent::contract::session_port::ComputerReference;
 use crate::platform::fs;
-#[cfg(not(all(unix, any(test, feature = "test-support"))))]
-use crate::platform::local_ipc;
-#[cfg(all(unix, any(test, feature = "test-support")))]
-#[path = "cli/test_ipc.rs"]
-mod local_ipc;
+use crate::platform::chat_ipc as local_ipc;
 use crate::server_access::connections::runtime;
 use futures_util::future::BoxFuture;
 pub use session::{ChatSession, Listing, Managed, managed, write_list};

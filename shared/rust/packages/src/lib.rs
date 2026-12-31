@@ -479,5 +479,5 @@ pub fn bundled_driver(bin: &Path, resources: &Path) -> Option<App> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/server/unit/po_packages/lib.rs"]
-mod unit_tests;
+#[path = "../../../../tests/regression/server/integration/po_packages/lib.rs"]
+mod integration_tests;

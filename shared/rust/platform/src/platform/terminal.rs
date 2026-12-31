@@ -37,6 +37,12 @@ pub fn suppress_pty_echo(master: &dyn portable_pty::MasterPty) -> std::io::Resul
     Ok(())
 }
 
+// ConPTY does not use a Unix terminal line discipline.
+#[cfg(windows)]
+pub fn suppress_pty_echo(_: &dyn portable_pty::MasterPty) -> std::io::Result<()> {
+    Ok(())
+}
+
 /// A process recipe passed directly to the PTY. An Agent session builds an
 /// interactive shell recipe from its verified executable and fixed arguments.
 #[derive(Clone, Debug, Default)]

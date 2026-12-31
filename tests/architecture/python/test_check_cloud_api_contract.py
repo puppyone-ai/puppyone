@@ -56,8 +56,11 @@ impl Client {
     def test_device_ssh_is_a_websocket_tunnel(self):
         with tempfile.TemporaryDirectory() as directory:
             file = Path(directory) / "remote.rs"
-            file.write_text('fn url() { format!("/api/v1/hosts/devices/{}/tunnel", id) }')
+            file.write_text('fn url() { format!("/api/v1/hosts/devices/{}/tunnel", id); '
+                            'format!("/api/v1/hosts/devices/{canonical}/apps") }')
             calls = CONTRACT.extract_from_rust_file(file, "remote.rs")
+            self.assertIn(("websocket", "/api/v1/hosts/devices/{param}/apps"),
+                          {(c.transport, c.path) for c in calls})
             self.assertIn(("websocket", "/api/v1/hosts/devices/{param}/tunnel"),
                           {(c.transport, c.path) for c in calls})
 

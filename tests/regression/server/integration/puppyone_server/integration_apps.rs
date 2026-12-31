@@ -252,7 +252,9 @@ async fn apps_run_native_streams_files_and_revocation_are_independent_of_exec() 
     );
     assert_eq!(err, b"stderr");
     out.clear();
+    fs::hard_link(&path, data.join("outside-link")).unwrap();
     for (id, args, code) in [
+        ("files", vec!["cat", "outside-link"], "permission_denied"),
         ("files", vec!["rm", "hello"], "permission_denied"),
         (
             "files",

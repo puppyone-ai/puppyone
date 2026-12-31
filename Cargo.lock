@@ -7570,6 +7570,7 @@ dependencies = [
  "cap-std",
  "po-contracts",
  "po-packages",
+ "po-platform",
  "po-server-ports",
  "serde",
  "serde_json",

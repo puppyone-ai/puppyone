@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 cap-std = "3.4"
 po-contracts = { path = "../../../shared/rust/contracts" }
+po-platform = { path = "../../../shared/rust/platform" }
 po-packages = { path = "../../../shared/rust/packages" }
 po-server-ports = { path = "../../runtime/ports" }
 serde = { version = "1", features = ["derive"] }

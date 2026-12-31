@@ -4,6 +4,7 @@ use cap_std::{
     fs::{Dir, OpenOptions},
 };
 use po_contracts::apps::{Error, Invocation};
+use po_platform::platform::fs::{open_nofollow_read, single_link_file};
 use po_server_ports::apps::Entry;
 use std::{
     io::{Read, Write},
@@ -42,8 +43,7 @@ fn resolve(dir: &Dir, raw: &str) -> Result<PathBuf, Error> {
         rel.push(part);
         match dir.symlink_metadata(&rel) {
             Ok(m) if !m.is_file() && !m.is_dir() => return Err(DENIED),
-            #[cfg(unix)]
-            Ok(m) if m.is_file() && cap_std::fs::MetadataExt::nlink(&m) != 1 => return Err(DENIED),
+            Ok(m) if m.is_file() && !single_link_file(&m) => return Err(DENIED),
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(DENIED),
             _ => {}
         }
@@ -99,9 +99,11 @@ pub fn prepare(req: &Invocation, root: &Path) -> Result<Entry, Error> {
                 if !dir.symlink_metadata(&rel).map_err(failed)?.is_file() {
                     return Err(DENIED);
                 }
-                dir.open(rel)
-                    .map_err(failed)?
-                    .take((LIMIT + 1) as u64)
+                let file = open_nofollow_read(&dir, &rel).map_err(failed)?;
+                if !single_link_file(&file.metadata().map_err(failed)?) {
+                    return Err(DENIED);
+                }
+                file.take((LIMIT + 1) as u64)
                     .read_to_end(&mut output)
                     .map_err(failed)?;
                 if output.len() > LIMIT {
