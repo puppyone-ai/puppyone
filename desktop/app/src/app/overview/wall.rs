@@ -493,7 +493,7 @@ impl Scene<'_> {
         let (width, height) = picture_size(look, rect);
         let preview = card.local_preview;
         let last = preview.and_then(|_| self.sidebar.read(cx).phone_last(cx));
-        let picture = backdrop::phone(width, height, card.system(), last, cx);
+        let picture = backdrop::attachment(width, height, card, last, cx);
         let end = last
             .and_then(|(_, at_ms)| AgentSidebar::compact_time(*at_ms))
             .map_or(End::Nothing, |time| End::Time(time.into()));
@@ -517,7 +517,7 @@ impl Scene<'_> {
                 chats: Vec::new(),
             },
             move |s, w, cx| {
-                if preview.is_some() && s.sidebar.read(cx).preview_id(cx) == preview {
+                if preview.is_some() && s.sidebar.read(cx).preview_target(cx) == preview {
                     s.look_at_phone(w, cx);
                 }
             },

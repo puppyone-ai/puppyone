@@ -1,19 +1,23 @@
 //! Presentation shared by the wall, compact tiles and Home. A catalog
 //! attachment cannot dispatch input to the viewing computer.
+mod owner;
+
 use super::RightSidebar;
 use crate::{
     features::computers,
     localization::{t, tf},
 };
 use gpui::App;
-use po_client::application::computers::attached_devices::{Adapter, Attachment, AttachmentId};
+pub(super) use owner::{AttachmentOwner, PreviewTarget};
+use po_client::application::computers::attached_devices::{Adapter, Attachment, Kind, Origin};
 
 pub(in crate::app) struct AttachedCard {
     pub key: String,
     pub name: String,
     pub note: String,
-    pub adapter: Adapter,
-    pub local_preview: Option<AttachmentId>,
+    pub kind: Kind,
+    adapter: Adapter,
+    pub local_preview: Option<PreviewTarget>,
 }
 
 impl AttachedCard {
@@ -27,6 +31,7 @@ impl AttachedCard {
             key: format!("attached-{host}-{}", item.id.0),
             name: item.name.clone(),
             note: tf("ade.computers.attachedOn", &[("name", label.into())]),
+            kind: item.kind,
             adapter: item.adapter,
             local_preview: None,
         }
@@ -34,50 +39,45 @@ impl AttachedCard {
 }
 
 impl RightSidebar {
-    pub(in crate::app) fn preview_id(&self, cx: &App) -> Option<AttachmentId> {
-        self.context_drawer.read(cx).phone_id(cx)
+    pub(in crate::app) fn preview_target(&self, cx: &App) -> Option<PreviewTarget> {
+        self.context_drawer.read(cx).phone_target(cx)
     }
 
     pub(in crate::app) fn attached_cards(&self, cx: &App) -> Vec<AttachedCard> {
         let mut cards = Vec::new();
-        if let Some(id) = self.preview_id(cx) {
+        // Only an actual local preview can activate the Apple slot. A saved
+        // row alone cannot create one, even after a reinstall or account switch.
+        if let Some(target) = self.preview_target(cx) {
             cards.push(AttachedCard {
                 key: "phone".into(),
                 name: "iPhone".into(),
                 note: t("ade.computers.phoneNote").into(),
+                kind: Kind::Phone,
                 adapter: Adapter::AppleMirroring,
-                local_preview: Some(id),
+                local_preview: Some(target),
             });
         }
-        let store = &self.preferences.read(cx).state;
-        let Some(scope) = self.context_drawer.read(cx).attachment_scope(cx) else {
+        let Some(owner) = AttachmentOwner::current(cx) else {
             return cards;
         };
-        let local = &store.attached_devices;
+        let directory = computers::current(cx);
+        let book = &self.preferences.read(cx).state.attached_devices;
         let label = computers::this_machine_label();
-        for item in local
-            .list(&scope)
-            .filter(|item| item.adapter != Adapter::AppleMirroring)
-        {
-            cards.push(AttachedCard::saved("local", label, item));
-        }
-        if let Some(directory) = computers::current(cx) {
-            // A Cloud entry is never an instruction to capture the local mirror.
-            for host in directory.others() {
-                for item in host.attachments.iter().flatten() {
-                    cards.push(AttachedCard::saved(
-                        &host.id,
-                        &directory.device_label(host),
-                        item,
-                    ));
-                }
-            }
-            if let Some(host) = directory.this_registration() {
-                for item in host.attachments.iter().flatten() {
-                    if item.adapter != Adapter::AppleMirroring
-                        && local.resolve(&scope, item.id).is_none()
-                    {
+        for entry in book.directory(&owner.storage_key(), directory.map(|d| d.registry())) {
+            let item = entry.item;
+            match entry.origin {
+                Origin::Local | Origin::LocalCatalog => {
+                    if item.adapter != Adapter::AppleMirroring {
                         cards.push(AttachedCard::saved("local", label, item));
+                    }
+                }
+                Origin::Peer(host) => {
+                    if let Some(directory) = directory {
+                        cards.push(AttachedCard::saved(
+                            &host.id,
+                            &directory.device_label(host),
+                            item,
+                        ));
                     }
                 }
             }

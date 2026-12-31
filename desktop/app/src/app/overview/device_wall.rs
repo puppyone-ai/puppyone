@@ -289,7 +289,7 @@ impl Scene<'_> {
                 d.on_click(activate(cx, move |shell, _, w, cx| {
                     if shell.agent.overview.open()
                         && !shell.modal(cx)
-                        && shell.sidebar.read(cx).preview_id(cx) == preview
+                        && shell.sidebar.read(cx).preview_target(cx) == preview
                     {
                         shell.dismiss_overview(cx);
                         shell.look_at_phone(w, cx);
@@ -496,7 +496,7 @@ pub(super) fn phone_picture(
     cx: &App,
 ) -> Div {
     if let Some(card) = added {
-        return backdrop::phone(width, width / ASPECT, card.system(), last, cx);
+        return backdrop::attachment(width, width / ASPECT, card, last, cx);
     }
     device_plate(cx.palette().accent).child(crate::app::right_sidebar::phone_mark(
         theme::screen_overlay_ink(),

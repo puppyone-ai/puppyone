@@ -3,7 +3,7 @@
 use super::*;
 use crate::features::screen::KeepIn;
 use crate::platform::iphone::TestPhone;
-use crate::platform::iphone_mirroring::{State, fixture_frame};
+use crate::platform::attached_devices::iphone_mirroring::{State, fixture_frame};
 
 fn sample(state: State) -> TestPhone {
     TestPhone(
@@ -983,6 +983,7 @@ fn iphone_card_follows_the_same_account_but_its_live_session_does_not(cx: &mut T
     assert_eq!(kept(home.path()), 1);
     assert!(view.read_with(cx, |s, cx| s.sidebar.read(cx).phone_last(cx).is_some()));
     click_drawer_control(cx, "inspector-device-iphone");
+    let previous = view.read_with(cx, |s, cx| s.sidebar.read(cx).preview_target(cx).unwrap());
     for (user, remembered) in [("bob", false), ("alice", true)] {
         sign_in_again(&broker, user);
         settle_cloud(&view, cx, "phone owner", &|_, cx| {
@@ -992,6 +993,9 @@ fn iphone_card_follows_the_same_account_but_its_live_session_does_not(cx: &mut T
         cx.run_until_parked();
         draw(cx);
         assert_local(&view, cx, remembered);
+        let current = view.read_with(cx, |s, cx| s.sidebar.read(cx).preview_target(cx));
+        assert_eq!(current.is_some(), remembered);
+        assert!(current != Some(previous), "queued clicks belong to the prior login");
         assert!(cx.debug_bounds("iphone-preview").is_none());
         assert!(view.read_with(cx, |s, cx| s.sidebar.read(cx).phone_last(cx).is_none()));
         assert_eq!(kept(home.path()), 0, "{user} finds no picture");
@@ -1080,13 +1084,15 @@ fn attached_devices_use_individual_cards_and_never_open_another_hosts_mirror(
     let apple = "bbbb0000-0000-4111-8111-000000000001";
     let a = "bbbb0000-0000-4111-8111-000000000002";
     let b = "bbbb0000-0000-4111-8111-000000000003";
+    let tablet = "bbbb0000-0000-4111-8111-000000000004";
     let catalog = serde_json::json!({"devices": [
         {"id":local, "name":"Local","platform":"darwin","state":"active","online":true},
         {"id":remote, "name":"Office","platform":"darwin","state":"active","online":false,
          "attachments":[
             {"id":apple,"adapter":"apple_mirroring","kind":"phone","name":"iPhone"},
             {"id":a,"adapter":"adb","kind":"phone","name":"Pixel"},
-            {"id":b,"adapter":"adb","kind":"phone","name":"Pixel"}]}
+            {"id":b,"adapter":"adb","kind":"phone","name":"Pixel"},
+            {"id":tablet,"adapter":"adb","kind":"tablet","name":"Pixel"}]}
     ]});
     cx.update(|_, cx| {
         cx.set_global(sample(State::Streaming));
@@ -1110,15 +1116,19 @@ fn attached_devices_use_individual_cards_and_never_open_another_hosts_mirror(
     cx.run_until_parked();
     command(&view, cx, Command::ToggleRightSidebar);
     draw(cx);
-    let ids = [apple, a, b]
+    let ids = [apple, a, b, tablet]
         .map(|id| &*Box::leak(format!("computers-panel-attached-{remote}-{id}").into_boxed_str()));
     let cards = ids.map(|id| cx.debug_bounds(id).unwrap());
     assert_ne!(cards[1], cards[2]);
+    assert_ne!(cards[2], cards[3]);
+    assert!(cx.debug_bounds("device-backdrop-tablet").is_some());
     assert!(cx.debug_bounds("computers-panel-phone").is_none());
-    cx.simulate_click(cards[0].center(), Modifiers::none());
-    cx.run_until_parked();
-    draw(cx);
-    assert!(cx.debug_bounds("iphone-preview").is_none());
-    assert!(cx.debug_bounds("add-device").is_none());
-    assert!(cx.debug_bounds("computers-panel-wall").is_some());
+    for card in cards {
+        cx.simulate_click(card.center(), Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("iphone-preview").is_none());
+        assert!(cx.debug_bounds("add-device").is_none());
+        assert!(cx.debug_bounds("computers-panel-wall").is_some());
+    }
 }

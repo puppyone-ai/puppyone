@@ -48,23 +48,13 @@ pub struct Device {
     #[serde(default, deserialize_with = "folders")]
     pub folders: Vec<Folder>,
     /// Absent on older deployments. An empty array means the host has no saved entries.
-    #[serde(default, deserialize_with = "attachments")]
+    #[serde(default, deserialize_with = "super::attached_devices::catalog::deserialize")]
     pub attachments: Option<Vec<super::attached_devices::Attachment>>,
     #[serde(default)]
     pub exec_grant: Option<String>,
     /// Deployment rollout narrows the catalog; never a grant.
     #[serde(default)]
     pub client_disabled: Vec<String>,
-}
-fn attachments<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<Option<Vec<super::attached_devices::Attachment>>, D::Error> {
-    Ok(Value::deserialize(d)?.as_array().map(|items| {
-        items
-            .iter()
-            .filter_map(|v| serde_json::from_value(v.clone()).ok())
-            .collect()
-    }))
 }
 
 /// A folder a computer offers, with what it allows.
@@ -283,19 +273,7 @@ pub fn parse_catalog(value: &Value) -> Result<Vec<Device>, ServerError> {
                 d.online &= !routes.is_empty();
             }
             d.name = d.name.trim().chars().take(120).collect();
-            if d.managed_by.is_some() {
-                d.attachments = None;
-            } else if let Some(items) = &mut d.attachments {
-                use super::attached_devices::Adapter;
-                let mut ids = std::collections::HashSet::new();
-                let mut apple = false;
-                items.retain(|a| {
-                    a.valid_on(&d.platform)
-                        && ids.insert(a.id)
-                        && (a.adapter != Adapter::AppleMirroring
-                            || !std::mem::replace(&mut apple, true))
-                });
-            }
+            super::attached_devices::catalog::normalize(&mut d);
             d.folders
                 .retain(|f| valid_id(&f.id) && !f.name.trim().is_empty());
             let personal_home =

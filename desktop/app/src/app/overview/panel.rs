@@ -527,7 +527,7 @@ impl Scene<'_> {
         )
         .when_some(preview, |button, id| {
             button.on_click(activate(cx, move |s, _, w, cx| {
-                if s.sidebar.read(cx).preview_id(cx) == Some(id) {
+                if s.sidebar.read(cx).preview_target(cx) == Some(id) {
                     s.look_at_phone(w, cx);
                 }
             }))
