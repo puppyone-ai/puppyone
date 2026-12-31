@@ -10,7 +10,7 @@ mod preview_bar;
 mod screen_activate;
 mod settings_navigation;
 
-pub(in crate::app) use devices::{phone_mark, PhonePreview};
+pub(in crate::app) use devices::{local_phone_saved, phone_mark, PhonePreview};
 pub(in crate::app) use panel::{PanelHeader, collapse_button, panel_button, panel_tab};
 
 use super::{

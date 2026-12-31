@@ -273,6 +273,7 @@ embedded! {
     "brand" / "puppy-dark-onboarding.svg",
     "brand" / "puppy-dark.svg",
     "brand" / "puppy-lite.svg",
+    "brand" / "puppy-menu-bar.svg",
     "home" / "add-android.svg",
     "home" / "add-cloud.svg",
     "home" / "add-empty-mac.svg",

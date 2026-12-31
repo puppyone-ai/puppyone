@@ -112,6 +112,7 @@ windows = { version = "=0.61.3", features = [
 desktop-tray = [
     "objc2-app-kit/objc2-core-foundation", "objc2-foundation/NSData",
     "objc2-app-kit/NSButton", "objc2-app-kit/NSCell", "objc2-app-kit/NSControl",
+    "objc2-app-kit/NSBitmapImageRep", "objc2-app-kit/NSFont", "objc2-app-kit/NSImageRep",
     "objc2-app-kit/NSMenu", "objc2-app-kit/NSMenuItem", "objc2-app-kit/NSStatusBar",
     "objc2-app-kit/NSStatusBarButton", "objc2-app-kit/NSStatusItem",
 ]

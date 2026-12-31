@@ -191,7 +191,7 @@ pub(super) fn unregister(handle: AnyWindowHandle, cx: &mut App) {
         cx.global_mut::<Registry>()
             .windows
             .retain(|(h, _)| *h != handle);
-        super::background::tasks_changed(cx);
+        super::background::changed(cx);
     }
 }
 fn live(cx: &App) -> Vec<(AnyWindowHandle, Entity<Shell>)> {
@@ -249,6 +249,16 @@ pub fn active(cx: &App) -> Option<(AnyWindowHandle, Entity<Shell>)> {
         .find(|(h, _)| Some(*h) == key)
         .or_else(|| windows.last())
         .cloned()
+}
+/// The windows that show chats and computers, the one in front first. A file
+/// window has neither.
+pub(super) fn projects(cx: &App) -> Vec<(AnyWindowHandle, Entity<Shell>)> {
+    let front = active(cx).map(|(handle, _)| handle);
+    let mut windows = live(cx);
+    windows.retain(|(_, shell)| !shell.read(cx).file_mode());
+    windows.reverse();
+    windows.sort_by_key(|(handle, _)| Some(*handle) != front);
+    windows
 }
 /// A restart goes through every window's ordinary quit barrier, not only
 /// the one whose update notice was opened.
@@ -860,21 +870,6 @@ pub fn second_instance(args: Vec<std::ffi::OsString>, cwd: PathBuf, cx: &mut App
         return;
     }
     reveal_or_create(cx);
-}
-
-pub(super) fn workspace_command(command: super::Command, cx: &mut App) {
-    let workspace = active(cx).filter(|(_, s)| !s.read(cx).file_mode()).or_else(|| {
-        live(cx).into_iter().rev().find(|(_, s)| !s.read(cx).file_mode())
-    });
-    let Some((handle, shell)) = workspace.or_else(|| {
-        let handle = open(last_active_project(cx), cx).ok()?;
-        live(cx).into_iter().find(|(h, _)| *h == handle)
-    }) else { return };
-    let _ = handle.update(cx, |_, window, cx| {
-        window.activate_window();
-        shell.update(cx, |s, cx| s.command(command, window, cx));
-    });
-    cx.activate(true);
 }
 
 /// `createOrRevealWindow`: the window last in front comes forward, or a new

@@ -85,6 +85,11 @@ impl AttachmentOwner {
     }
 }
 
+/// Whether this computer has an iPhone to show, with or without a window.
+pub(in crate::app) fn local_phone_saved(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
+    AttachmentOwner::saved(preferences, cx).is_some()
+}
+
 pub(super) struct Devices {
     owner: Option<(AttachmentOwner, AttachmentId)>,
     #[cfg(any(test, feature = "dev-capture"))]
