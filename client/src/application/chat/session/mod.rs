@@ -20,7 +20,7 @@ mod turn;
 
 pub use client::UnifiedSessionController;
 pub use computer::ComputerSelection;
-pub use controls::ReplyReceipts;
+pub use controls::{ReplyReceipts, ReplyTarget};
 pub use history::{HISTORY_LIMIT, HistoryLoad, PortHistory, history_row, history_state};
 pub use presentation::{ActivityRow, Delivery, Outgoing, SessionPresentation, SessionProgress};
 pub use references::{Adding, ReferencesAdded, WorkspaceEntry};

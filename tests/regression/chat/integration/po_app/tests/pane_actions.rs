@@ -4,6 +4,7 @@ use crate::agent::contract::session_port::{
     DisplayRead, DurableRun, QuestionAnswerEntry, RunEvent, RunEventKind, RunSessions, RunSource,
     SessionControlAction, SessionStatus, SessionSummary, SubmitTurn,
 };
+use crate::features::chat_session::session::ReplyTarget;
 use crate::features::session_ports::{MemoryExecutionMode, MemoryRunSink};
 use gpui::{Modifiers, VisualTestContext};
 
@@ -270,10 +271,34 @@ fn exercise_dock(
         draw(cx);
         std::thread::yield_now();
     }
-    ctrl.resolve_approval("turn-target", "replaced", "accept");
-    ctrl.resolve_approval("old-turn", "call-target", "accept");
-    ctrl.resolve_question("turn-target", "previous".into(), vec![], true);
-    ctrl.resolve_question("old-turn", "question-target".into(), vec![], true);
+    let (state, display) = ctrl.snapshot_with_display();
+    let requests = state.interactions(&display);
+    let seen = if approval {
+        let current = requests.primary_approval().unwrap();
+        let mut stale = current.clone();
+        stale.request_id = "replaced".into();
+        ctrl.resolve_approval(&ReplyTarget::from(&stale), "accept");
+        stale = current.clone();
+        stale.turn_id = "old-turn".into();
+        ctrl.resolve_approval(&ReplyTarget::from(&stale), "accept");
+        stale = current.clone();
+        stale.sequence += 1;
+        ctrl.resolve_approval(&ReplyTarget::from(&stale), "accept");
+        ReplyTarget::from(current)
+    } else {
+        let current = requests.primary_question().unwrap();
+        let mut stale = current.clone();
+        stale.request_id = "previous".into();
+        ctrl.resolve_question(&ReplyTarget::from(&stale), vec![], true);
+        stale = current.clone();
+        stale.turn_id = "old-turn".into();
+        ctrl.resolve_question(&ReplyTarget::from(&stale), vec![], true);
+        stale = current.clone();
+        stale.sequence += 1;
+        ctrl.resolve_question(&ReplyTarget::from(&stale), vec![], true);
+        ReplyTarget::from(current)
+    };
+    assert!(!ctrl.snapshot().resolving);
     ctrl.set_draft("keep my next message".into());
     if remote {
         // No local click or wake. Only the remote reader can observe this decision.
@@ -329,9 +354,9 @@ fn exercise_dock(
     assert!(cx.debug_bounds("agent-question:continue").is_none());
     // A second event that was queued just before the dock disappeared is stale.
     if approval {
-        ctrl.resolve_approval("turn-target", "call-target", "accept");
+        ctrl.resolve_approval(&seen, "accept");
     } else {
-        ctrl.resolve_question("turn-target", "question-target".into(), vec![], true);
+        ctrl.resolve_question(&seen, vec![], true);
     }
     assert!(!ctrl.snapshot().resolving);
     ctrl.close();

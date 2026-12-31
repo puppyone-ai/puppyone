@@ -438,7 +438,15 @@ mod live_chat_tests {
         let new = reordered.info.approval.unwrap();
         assert_ne!(new.action_id, a.action_id);
         chat.approve(a.action_id, ApprovalDecision::Once);
-        chat.approve(new.action_id, ApprovalDecision::Deny);
+        // A recycled request ID on this same turn is still a different action.
+        Arc::make_mut(&mut port.projection.lock().unwrap().approvals[1]).sequence += 1;
+        port.notify();
+        let renewed = chat.read_update(reordered.revision);
+        assert!(!renewed.reset && renewed.info.turns.is_empty());
+        let replacement = renewed.info.approval.unwrap();
+        assert_ne!(new.action_id, replacement.action_id);
+        chat.approve(new.action_id, ApprovalDecision::Once);
+        chat.approve(replacement.action_id, ApprovalDecision::Deny);
         assert!(events.wait_until(Duration::from_secs(5), || {
             !port.controls.lock().unwrap().is_empty()
         }));
@@ -457,7 +465,7 @@ mod live_chat_tests {
             Arc::make_mut(&mut display.turns[0]).status = "queued".into();
         }
         port.notify();
-        let deleted = chat.read_update(reordered.revision);
+        let deleted = chat.read_update(renewed.revision);
         assert_eq!(deleted.order, ["t1"]);
         assert_eq!(deleted.info.progress, ChatProgress::Queued);
         assert_eq!(deleted.info.activity_row_id.as_deref(), Some("t1"));

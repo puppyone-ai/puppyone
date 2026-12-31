@@ -4,7 +4,7 @@
 //! through its [`AgentSessionPort`](crate::agent::contract::session_port::AgentSessionPort);
 //! what it changed shows through the display the client follows.
 use super::client::UnifiedSessionController;
-use super::controls::ControlTarget;
+use super::controls::{ControlTarget, ReplyTarget};
 use super::references::InlineReferences;
 use super::state::UnifiedSessionState;
 use crate::agent::contract::session_port::{
@@ -61,12 +61,7 @@ impl UnifiedSessionController {
     }
 
     /// Answers the pending question as the dock resolved it.
-    pub fn resolve_question_with(
-        &self,
-        turn_id: &str,
-        request_id: String,
-        resolution: &QuestionResolution,
-    ) {
+    pub fn resolve_question_with(&self, seen: &ReplyTarget, resolution: &QuestionResolution) {
         let answers = resolution
             .answers
             .iter()
@@ -77,12 +72,7 @@ impl UnifiedSessionController {
                 answers: answers.clone(),
             })
             .collect();
-        self.resolve_question(
-            turn_id,
-            request_id,
-            answers,
-            resolution.rejected == Some(true),
-        );
+        self.resolve_question(seen, answers, resolution.rejected == Some(true));
     }
 
     pub fn dismiss_error(&self) {
@@ -367,20 +357,23 @@ impl UnifiedSessionController {
 
     /// A decision is bound to the turn and request the person actually saw.
     /// The Client owns the wire decision ID and allow flag on every surface.
-    pub fn resolve_approval(&self, turn_id: &str, call_id: &str, decision: &str) {
+    pub fn resolve_approval(&self, seen: &ReplyTarget, decision: &str) {
         let (snap, display) = self.snapshot_with_display();
         let Some(target) = Self::control_target(&snap) else {
             return;
         };
         let requests = snap.interactions(&display);
-        let Some(request) = requests.approval_for(turn_id, call_id, decision) else {
+        let Some(request) = requests
+            .approval_for(&seen.turn, &seen.id, decision)
+            .filter(|request| seen.matches_approval(request))
+        else {
             return;
         };
         self.send_control(
             target,
-            ControlTarget::Approval(request.into()),
+            ControlTarget::Approval(seen.clone()),
             SessionControlAction::ResolveApproval {
-                call_id: call_id.to_owned(),
+                call_id: request.request_id.clone(),
                 decision_id: uuid::Uuid::new_v4().to_string(),
                 allow: matches!(decision, "accept" | "acceptForSession"),
                 decision: Some(decision.to_owned()),
@@ -391,8 +384,7 @@ impl UnifiedSessionController {
     /// Answers the pending question; `rejected` declines it.
     pub fn resolve_question(
         &self,
-        turn_id: &str,
-        request_id: String,
+        seen: &ReplyTarget,
         answers: Vec<QuestionAnswerEntry>,
         rejected: bool,
     ) {
@@ -401,14 +393,17 @@ impl UnifiedSessionController {
             return;
         };
         let requests = snap.interactions(&display);
-        let Some(request) = requests.question_for(turn_id, &request_id) else {
+        let Some(request) = requests
+            .question_for(&seen.turn, &seen.id)
+            .filter(|request| seen.matches_question(request))
+        else {
             return;
         };
         self.send_control(
             target,
-            ControlTarget::Question(request.into()),
+            ControlTarget::Question(seen.clone()),
             SessionControlAction::ResolveQuestion {
-                request_id,
+                request_id: request.request_id.clone(),
                 answers,
                 rejected,
             },

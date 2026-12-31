@@ -6,6 +6,7 @@ use super::theme::AgentTheme;
 use crate::agent::contract::dto::{Approval, Question};
 use crate::features::chat_session::domain::session_controls::QuestionResolution;
 use crate::features::chat_session::domain::view_model::AgentChatViewModel;
+use crate::features::chat_session::session::ReplyTarget;
 use crate::theme::visuals;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -50,15 +51,12 @@ impl DocksInput {
 
 /// The person's decision.
 pub enum DockEvent {
-    /// `decision` (`accept`, `acceptForSession`, `decline`, …) on `request_id`.
     Approve {
-        turn_id: String,
-        request_id: String,
+        seen: ReplyTarget,
         decision: &'static str,
     },
     Answer {
-        turn_id: String,
-        request_id: String,
+        seen: ReplyTarget,
         resolution: QuestionResolution,
     },
 }
@@ -109,9 +107,11 @@ impl DocksView {
         // A different request or a revised command starts collapsed at the top.
         let current = self.data.approvals.get(self.approval_index);
         let index = current.and_then(|old| {
-            data.approvals
-                .iter()
-                .position(|new| old.turn_id == new.turn_id && old.request_id == new.request_id)
+            data.approvals.iter().position(|new| {
+                old.turn_id == new.turn_id
+                    && old.request_id == new.request_id
+                    && old.sequence == new.sequence
+            })
         });
         match (current, index) {
             (Some(old), Some(i))
@@ -134,6 +134,7 @@ impl DocksView {
             .is_some_and(|(old, new)| {
                 old.request_id == new.request_id
                     && old.turn_id == new.turn_id
+                    && old.sequence == new.sequence
                     && old.questions == new.questions
             });
         if !same_request && (self.data.question.is_some() || data.question.is_some()) {

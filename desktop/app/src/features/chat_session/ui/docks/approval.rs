@@ -5,7 +5,7 @@ mod summary;
 use self::summary::Summary;
 use super::super::elements::{ButtonTone, agent_button, detail_copy_button, detail_line_count};
 use super::super::theme::AgentTheme;
-use super::{DockEvent, DocksView};
+use super::{DockEvent, DocksView, ReplyTarget};
 use crate::agent::contract::dto::{Approval, RecordRef};
 use crate::features::chat_session::domain::interactions::{
     negative_decision, offers_decision, reply_in_flight,
@@ -345,14 +345,12 @@ impl DocksView {
         cx: &Context<Self>,
     ) -> Div {
         let resolve = |decision: &'static str| {
-            let request_id = approval.request_id.clone();
-            let turn_id = approval.turn_id.clone();
+            let seen = ReplyTarget::from(approval);
             cx.listener(move |s, _, _, cx| {
                 let Some(current) = s.data.approvals.get(s.approval_index) else {
                     return;
                 };
-                if current.request_id != request_id
-                    || current.turn_id != turn_id
+                if !seen.matches_approval(current)
                     || s.data.approval_resolving
                     || reply_in_flight(current.reply_status.as_deref())
                     || !offers_decision(current, decision)
@@ -360,8 +358,7 @@ impl DocksView {
                     return;
                 }
                 cx.emit(DockEvent::Approve {
-                    turn_id: turn_id.clone(),
-                    request_id: request_id.clone(),
+                    seen: seen.clone(),
                     decision,
                 });
             })

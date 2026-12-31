@@ -26,7 +26,7 @@
   ],
   "approval": {
     "turnId": "t0",
-    "actionId": "2:t0approve-1",
+    "actionId": "0:2:9:t0approve-1",
     "title": "Write report",
     "canAllowOnce": true,
     "canAllowAlways": false,

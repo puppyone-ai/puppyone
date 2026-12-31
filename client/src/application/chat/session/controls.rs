@@ -7,23 +7,25 @@ use crate::agent::contract::session_port::{SessionPortError, SessionPortErrorCod
 use crate::application::chat::domain::interactions::Interactions;
 use std::sync::Arc;
 
+/// The exact interaction displayed when a control was created. A runtime
+/// can reissue the same request ID within a turn, with a new sequence.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Request {
-    turn: String,
-    id: String,
+pub struct ReplyTarget {
+    pub(super) turn: String,
+    pub(super) id: String,
     sequence: i64,
     status: Option<String>,
 }
 
-impl Request {
-    fn matches_approval(&self, a: &Approval) -> bool {
+impl ReplyTarget {
+    pub fn matches_approval(&self, a: &Approval) -> bool {
         self.turn == a.turn_id
             && self.id == a.request_id
             && self.sequence == a.sequence
             && self.status == a.reply_status
     }
 
-    fn matches_question(&self, q: &Question) -> bool {
+    pub fn matches_question(&self, q: &Question) -> bool {
         self.turn == q.turn_id
             && self.id == q.request_id
             && self.sequence == q.sequence
@@ -31,7 +33,7 @@ impl Request {
     }
 }
 
-impl From<&Approval> for Request {
+impl From<&Approval> for ReplyTarget {
     fn from(a: &Approval) -> Self {
         Self {
             turn: a.turn_id.clone(),
@@ -42,7 +44,7 @@ impl From<&Approval> for Request {
     }
 }
 
-impl From<&Question> for Request {
+impl From<&Question> for ReplyTarget {
     fn from(q: &Question) -> Self {
         Self {
             turn: q.turn_id.clone(),
@@ -56,8 +58,8 @@ impl From<&Question> for Request {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ControlTarget {
     Stop(String),
-    Approval(Request),
-    Question(Request),
+    Approval(ReplyTarget),
+    Question(ReplyTarget),
     Takeover(String),
 }
 

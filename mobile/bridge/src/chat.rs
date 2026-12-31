@@ -111,8 +111,12 @@ pub struct ApprovalInfo {
 }
 
 fn action_id(request: &Approval) -> String {
-    // Prefix the UTF-8 byte length so separators in either ID cannot collide.
-    format!("{}:{}{}", request.turn_id.len(), request.turn_id, request.request_id)
+    // Lengths keep opaque IDs unambiguous. A replacement in the same turn
+    // and an explicit rejection each require a new tap on the refreshed card.
+    format!(
+        "{}:{}:{}:{}{}{}", request.sequence, request.turn_id.len(), request.request_id.len(),
+        request.turn_id, request.request_id, request.reply_status.as_deref().unwrap_or_default()
+    )
 }
 
 #[derive(uniffi::Enum, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -560,7 +564,7 @@ impl LiveChat {
                 id
             }
         };
-        self.controller.resolve_approval(&request.turn_id, &request.request_id, id);
+        self.controller.resolve_approval(&request.into(), id);
     }
 
     pub fn dismiss_error(&self) {

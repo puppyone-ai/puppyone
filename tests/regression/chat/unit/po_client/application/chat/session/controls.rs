@@ -82,3 +82,30 @@ fn a_late_question_receipt_cannot_close_a_replacement_with_the_same_request_id()
             .is_some()
     );
 }
+
+#[test]
+fn callbacks_require_the_original_issue_and_reply_status_even_if_ids_are_reused() {
+    let mut approval = Approval {
+        turn_id: "t".into(),
+        request_id: "call".into(),
+        sequence: 9,
+        ..Default::default()
+    };
+    let seen = ReplyTarget::from(&approval);
+    assert!(seen.matches_approval(&approval));
+    approval.reply_status = Some("rejected".into());
+    assert!(!seen.matches_approval(&approval));
+    approval.reply_status = None;
+    approval.sequence = 10;
+    assert!(!seen.matches_approval(&approval));
+    let mut question = Question {
+        turn_id: "t".into(),
+        request_id: "ask".into(),
+        sequence: 2,
+        ..Default::default()
+    };
+    let seen = ReplyTarget::from(&question);
+    assert!(seen.matches_question(&question));
+    question.sequence = 3;
+    assert!(!seen.matches_question(&question));
+}
