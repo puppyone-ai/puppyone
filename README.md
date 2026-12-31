@@ -27,7 +27,12 @@ So we built puppyone.
 
 This repository contains the desktop, web, and mobile apps, the CLI, and the service that runs agents on each computer. [puppyone Cloud](https://github.com/puppyone-ai/puppyone-cloud) connects your devices, checks permissions, and manages cloud computers for teams.
 
-![Claude Code on a Windows PC is waiting for a reply, Codex is running tests on a MacBook, and OpenCode has finished the release notes on a cloud computer.](assets/readme/agent-panel.svg)
+<picture>
+  <source media="(max-width: 759px) and (prefers-color-scheme: dark)" srcset="assets/readme/agent-panel-mobile-dark.png">
+  <source media="(max-width: 759px)" srcset="assets/readme/agent-panel-mobile-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/agent-panel-dark.png">
+  <img src="assets/readme/agent-panel-light.png" alt="puppyone shows an agent saving invoices from an iPhone and entering them on the accounting PC, alongside live previews of connected devices." width="100%">
+</picture>
 
 ## Get started
 
