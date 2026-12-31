@@ -61,12 +61,12 @@ extension ChatDirectory {
                 chatId: ask.id,
                 agent: ask.agent,
                 chatTitle: ask.t,
-                approvalCommand: ask.turns.last?.ask?.cmd,
+                approvalCommand: ask.activityTurn?.ask?.cmd,
                 canDecideApproval: canDecideNow
             )
         }
         if let work = mine.first(where: { $0.st == .working }) {
-            let step = work.turns.last?.steps.last.map { "\($0.v) \($0.o)" } ?? work.t
+            let step = work.activityTurn?.steps.last.map { "\($0.v) \($0.o)" } ?? work.t
             return Presence(
                 tone: .live,
                 text: String(localized: "\(work.agent.name) is working"),

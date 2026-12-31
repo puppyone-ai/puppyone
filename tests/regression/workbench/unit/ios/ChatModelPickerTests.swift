@@ -11,11 +11,10 @@ private final class ModelCatalog: ServerAgentCatalog, @unchecked Sendable {
         return [("pi", "Pi"), ("codex", "Codex"), ("antigravity", "Antigravity"), ("puppyone-agent", "Built-in Agent")]
             .map { ServerAgent(id: $0.0, label: $0.1, iconKey: nil, state: .ready, models: models, modes: []) }
     }
-    override func draftDefault() -> ServerAgentChoice? {
-        ServerAgentChoice(provider: "pi", model: "b", effort: "low", mode: nil)
-    }
-    override func selection(previous: ServerAgentChoice?, allowDefault: Bool) -> ServerAgentChoice? {
-        previous?.model == "a" ? nil : previous
+    override func reconcile(draft: ServerDraft, preference: StarterPreference) -> ServerDraft {
+        if draft.choice?.model == "a" { return ServerDraft(choice: nil, needsSelection: true) }
+        let choice = draft.choice ?? ServerAgentChoice(provider: "pi", model: "b", effort: "low", mode: nil)
+        return ServerDraft(choice: choice, needsSelection: false)
     }
 }
 
@@ -49,7 +48,7 @@ private final class ModelHandle: ChatHandle, ChatSelection {
 
 @MainActor
 final class ChatModelPickerTests: XCTestCase {
-    private let computer = Computer(id: "device:1", name: "CNM", shape: "macbook", color: "#000000", kind: "local",
+    private let computer = Computer(id: "device:1", name: "CNM", shape: "macbook", color: "#000000", kind: "device",
                                     status: .online, folders: ["home"], folderLabels: ["home": "Home"], registration: "one")
     private var place: Place { Place(cid: computer.id, folder: "home") }
 
@@ -94,7 +93,8 @@ final class ChatModelPickerTests: XCTestCase {
     }
 
     private func load(_ picker: ServerAgentPicker, _ feed: ModelFeed) async {
-        picker.follow(at: place, registration: computer.registration) { feed }
+        guard let location = AgentLocation(computer, folder: place.folder) else { return XCTFail("Missing grant") }
+        picker.follow(at: location) { feed }
         feed.publish()
         let deadline = ContinuousClock.now + .seconds(2)
         while picker.loading && ContinuousClock.now < deadline { await Task.yield() }
@@ -122,7 +122,6 @@ final class ChatModelPickerTests: XCTestCase {
 
     func testReplyUsesOriginalProviderWithoutChangingStarterOrSending() async throws {
         let store = AppStore.sample()
-        store.signedIn = true
         store.directory.computers = [computer]
         let picker = store.workspace(computer.id).chats.draft.picker
         await load(picker, ModelFeed())

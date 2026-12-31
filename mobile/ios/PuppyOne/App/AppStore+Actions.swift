@@ -26,10 +26,10 @@ extension AppStore {
     }
 
     func agentsInfo(for cid: String) -> ComputerAgentsInfo? {
-        computerAgents[cid] ?? backend.agents?.agentsInfo(
-            computerId: cid,
-            computerName: directory.computer(cid)?.name ?? "Cloud Computer"
-        )
+        guard signedIn, !signingOut, let computer = directory.computer(cid),
+              let target = computer.target, target.kind == .cloud else { return nil }
+        if let cached = computerAgents[cid], cached.target == target { return cached }
+        return backend.agents?.agentsInfo(target: target, computerName: computer.name)
     }
 
     func deleteComputer(_ cid: String) {
@@ -68,13 +68,22 @@ extension AppStore {
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
     }
 
+    /// Stop network readers and input before the push withdrawal can suspend.
+    /// Keep drafts and navigation while restoring the same login.
+    func pauseAccount() {
+        backend.agents?.disconnectAgents()
+        workspaces.values.forEach { $0.stopReaders() }
+        deviceAccess?.reset()
+        pushRevision += 1
+        pushReady = false
+        ActivityTokens.reset()
+    }
+
     func signOut() {
         guard !signingOut else { return }
         signingOut = true
-        pushRevision += 1
+        pauseAccount()
         let revision = pushRevision
-        pushReady = false
-        ActivityTokens.reset()
         guard let token = pushToken, let service = backend as? any PushRegistration else {
             backend.account.signOut()
             return
@@ -126,15 +135,12 @@ extension AppStore {
 
     // MARK: New computers (`capabilities.createComputer`)
 
-    var requiresCreationOrganization: Bool { !(backend is SampleBackend) }
+    var requiresCreationOrganization: Bool { backend.provisioning?.requiresOrganization ?? false }
 
-    /// Makes a new cloud computer and returns its id. `operation` stays the same across retries of one tap.
-    func createComputer(name: String, shape: String, color: String, size: String, region: String,
-                        organizationId: String?,
-                        operation: String) async throws -> String {
+    func createComputer(_ intent: CreationIntent) async throws -> String {
         guard let provisioning = backend.provisioning else { throw MobileError.Configuration }
-        return try await provisioning.createComputer(name: name, shape: shape, color: color, size: size,
-                                                     region: region, organizationId: organizationId, operation: operation)
+        guard signedIn, !signingOut else { throw CancellationError() }
+        return try await provisioning.createComputer(intent)
     }
 
     /// Whether a new computer's size and region can be chosen.
@@ -149,8 +155,11 @@ extension AppStore {
 
     /// Starts (or rejoins) the live screen of a cloud computer. Opening a screen wakes a sleeping
     /// computer, so only call this when the user asked to see it.
-    func attachScreen(_ cid: String) {
-        guard let service = backend.screen else { return }
-        ensureScreen(cid).attach(service)
+    func attachScreen(_ target: MachineTarget) -> ScreenFeed? {
+        guard signedIn, !signingOut, let service = backend.screen,
+              directory.computer(target.id)?.target == target else { return nil }
+        let feed = ensureScreen(target.id)
+        feed.attach(service, target: target)
+        return feed
     }
 }

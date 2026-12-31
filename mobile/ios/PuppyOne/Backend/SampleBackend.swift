@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import Synchronization
 
 /// Offline preview & screenshot backend powered by bundled `sample-data.json` and a small script simulator.
 @MainActor @Observable
@@ -17,7 +18,7 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
     var chats: any ChatService { self }
     var files: (any FileBrowser)? { nil }
     var screen: (any ScreenService)? { nil }
-    var agents: (any PersonalAgents)? { nil }
+    var agents: (any CloudAgentService)? { nil }
     var admin: (any ComputerAdmin)? { onlyRealServices ? nil : self }
     var provisioning: (any ComputerProvisioning)? { onlyRealServices ? nil : self }
     var chatEditing: (any ChatEditing)? { onlyRealServices ? nil : self }
@@ -73,7 +74,7 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
         if environment["PUPPYONE_SAMPLE_HOST_CHATS"] == "1" {
             let grants = environment["PUPPYONE_SAMPLE_PROJECTS"] == "1" ? ["one"] : ["one", "two"]
             machines.insert(Computer(id: "device:pc", name: "Office PC", shape: "thinkpad", color: "#667780",
-                                     kind: "local", status: .online, folders: grants,
+                                     kind: "device", status: .online, folders: grants,
                                      folderLabels: ["one": "One", "two": "Two", "read-only": "Files"],
                                      registration: "preview"), at: 0)
         }
@@ -87,6 +88,8 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
         let names = Dictionary(uniqueKeysWithValues: d.computers.map { ($0.id, $0.name) })
         let models = d.chats.map { raw -> ChatModel in
             let model = ChatModel(chat: raw, computerName: names[raw.c])
+            // The bundled archive contains saved sample conversations, with no network identity.
+            if model.st != .draft { model.sessionId = "sample-session-" + raw.id }
             if model.st == .approval && model.approvalId == nil {
                 model.approvalId = "sample-approval-\(model.id)"
             }
@@ -104,7 +107,6 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
             foldedComputers: ["p44", "issues"],
             shapes: d.shapes,
             shapeOrder: d.shapeOrder,
-            pickerOrder: d.pickerOrder,
             quietColors: d.quietColors
         )
         #if DEBUG
@@ -139,15 +141,13 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
 
     func signIn() {
         sink?.backendDidUpdateAccount(
-            AccountInfo(state: .signedIn, email: sampleUser.email, error: nil),
-            signedIn: true
+            AccountInfo(state: .signedIn, login: "preview", email: sampleUser.email, error: nil)
         )
     }
 
     func signOut() {
         sink?.backendDidUpdateAccount(
-            AccountInfo(state: .signedOut, email: sampleUser.email, error: nil),
-            signedIn: false
+            AccountInfo(state: .signedOut, login: nil, email: sampleUser.email, error: nil)
         )
     }
 
@@ -323,20 +323,21 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
 
     var choosesSizeAndRegion: Bool { true }
 
-    func createComputer(name: String, shape: String, color: String, size: String, region: String,
-                        organizationId: String?,
-                        operation: String) async throws -> String {
+    var requiresOrganization: Bool { false }
+
+    func createComputer(_ intent: CreationIntent) async throws -> String {
         #if DEBUG
-        // Environment `PuppyOneCreateFails=<reason>`: the cloud says no (UI tests of the new-computer page; an
-        // environment value, as launch arguments arrive shell-escaped).
-        if let reason = ProcessInfo.processInfo.environment["PuppyOneCreateFails"], !reason.isEmpty {
-            try? await Task.sleep(for: .milliseconds(600))
-            throw MobileError.Failed(reason: reason)
+        let environment = ProcessInfo.processInfo.environment
+        if let reason = environment["PuppyOneCreateFails"], !reason.isEmpty {
+            try await Task.sleep(for: .milliseconds(600))
+            let problem: CreationProblem = environment["PuppyOneCreateProblem"] == "project-limit"
+                ? .projectLimitReached : .other
+            throw MobileError.Creation(problem: problem, reason: reason)
         }
         #endif
         let id = nextId("m")
-        computers.append(Computer(id: id, name: name, shape: shape, color: color, kind: "cloud", status: .creating,
-                                  size: size, region: region, hw: nil, seen: nil, folders: ["workspace"]))
+        computers.append(Computer(id: id, name: intent.name, shape: intent.shape, color: intent.color, kind: "cloud", status: .creating,
+                                  size: "Small · 2 vCPU · 4 GB", region: "Singapore", hw: nil, seen: nil, folders: ["workspace"]))
         fs[id] = [FileNode(n: "workspace", d: "Now", sz: nil, kids: [])]
         createProgressByComputer[id] = 0
         publishComputers()
@@ -377,10 +378,43 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
 }
 
 #if DEBUG
+private final class SampleHistory: ServerHistoryFeedProtocol {
+    private let updates: Mutex<ArraySlice<PersonalHistoryUpdate>>
+
+    init(_ updates: [PersonalHistoryUpdate]) {
+        self.updates = Mutex(updates[...])
+    }
+
+    func nextHistory() async throws -> PersonalHistoryUpdate? {
+        updates.withLock { $0.popFirst() }
+    }
+
+    func stopHistory() {
+        updates.withLock { $0.removeAll() }
+    }
+}
+
 extension SampleBackend: PersonalHistory {
     func refreshPersonal() {}
 
-    func personalHistory(computer: String, folder: String) async throws -> PersonalHistoryPage {
+    func historyFeed(for locations: [AgentLocation]) throws -> any ServerHistoryFeedProtocol {
+        var issue: String?
+        return SampleHistory(locations.enumerated().map { index, location in
+            let change: PersonalHistoryChange
+            do {
+                change = .available(page: try sampleHistory(at: location))
+            } catch {
+                issue = (error as? MobileError)?.text ?? error.localizedDescription
+                change = .unavailable
+            }
+            return PersonalHistoryUpdate(folder: location.folder, admission: location.admission,
+                                         change: change, loading: index + 1 < locations.count, issue: issue)
+        })
+    }
+
+    private func sampleHistory(at location: AgentLocation) throws -> PersonalHistoryPage {
+        let computer = location.computer
+        let folder = location.folder
         guard computer == "device:pc", self.computer(computer)?.canSend(in: folder) == true else {
             throw AppStore.ServiceUnavailable()
         }

@@ -2,6 +2,19 @@ use super::*;
 use std::sync::Mutex;
 use tokio::sync::watch;
 
+#[test]
+fn a_directory_retries_independently_and_recovers_its_own_refresh_policy() {
+    let mut first = DirectoryRefresh::default();
+    let mut other = DirectoryRefresh::default();
+    assert_eq!(first.loaded(false), None);
+    assert_eq!(first.loaded(true), Some(Duration::from_secs(30)));
+    let waits: Vec<_> = (0..8).map(|_| first.retry().as_secs()).collect();
+    assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30, 30]);
+    assert_eq!(other.retry(), Duration::from_secs(1));
+    assert_eq!(first.loaded(false), None);
+    assert_eq!(first.retry(), Duration::from_secs(1));
+}
+
 #[derive(Default)]
 struct Port(Mutex<Vec<&'static str>>);
 

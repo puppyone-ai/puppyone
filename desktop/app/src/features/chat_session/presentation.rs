@@ -180,7 +180,7 @@ pub(crate) fn chat_view(
     policy: &ChatPolicy<'_>,
     reveal_loading: bool,
 ) -> AgentChatViewModel {
-    let mut view = chat_view_model(agent, policy);
+    let mut view = chat_view_model(agent, policy, snapshot.interactions(&agent.projection));
     if snapshot.reconnecting
         || snapshot.error.is_some()
         || snapshot.diagnostic.is_some()
@@ -214,18 +214,6 @@ pub(crate) fn chat_view(
     view.queue_available = snapshot.capabilities.supports_queue;
     view.working = view.running || snapshot.submitting;
     view.presentation.running = view.running;
-    if !snapshot.waiting_approval() {
-        view.approval = None;
-    }
-    if !snapshot.waiting_question() {
-        view.question = None;
-    }
-    view.approval_resolving |= snapshot.resolving;
-    view.question_resolving |= snapshot.resolving;
-    if snapshot.stopping || snapshot.is_teammate_readonly() {
-        view.approval = None;
-        view.question = None;
-    }
     view
 }
 

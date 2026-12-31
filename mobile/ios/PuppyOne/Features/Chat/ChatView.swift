@@ -46,7 +46,7 @@ struct ChatView: View {
                         // Nothing to hang the error on: it stands where the chat would be.
                         StoppedLine(text: error, action: "Try Again") { store.chats(for: ch.id)?.reopenChat(ch.id) }
                             .padding(.horizontal, 20).padding(.top, 150)
-                    } else if ch.turns.isEmpty && store.syncsRemoteHistory && !ch.id.hasPrefix("new-")
+                    } else if ch.turns.isEmpty && store.syncsRemoteHistory && ch.sessionId != nil
                                 && !ch.historyLoaded {
                         Ring(size: 18).frame(maxWidth: .infinity).padding(.top, 180)
                     } else if ch.turns.isEmpty {
@@ -57,7 +57,13 @@ struct ChatView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             turnView(ch, c, ti, turn, last: last)
                             if last, let error = ch.error {
-                                StoppedLine(text: error, action: "Retry") { store.send(ch.id, text: turn.u) }
+                                if let retry = turn.retryId, !ch.readOnly {
+                                    StoppedLine(text: error, action: "Retry") {
+                                        store.chats(for: ch.id)?.retryRefused(ch, requestId: retry)
+                                    }
+                                } else {
+                                    StoppedLine(text: error, action: "Refresh") { store.chats(for: ch.id)?.refreshHistory() }
+                                }
                             }
                         }
                         // The margins sit on each turn, so the scroll targets span the width (no sideways offset).
@@ -151,11 +157,16 @@ struct ChatView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
                     StatusBanner(computer: c)
-                    if ch.agent != .puppy, let status = store.agentsInfo(for: c.id)?.status {
-                        AgentSetupCard(computerId: c.id, status: status)
-                            .padding(.horizontal, 12)
+                    if ch.agent != .puppy, let card = AgentSetupCard(store.agentsInfo(for: c.id), agent: ch.agent) {
+                        card.padding(.horizontal, 12)
                     }
-                    if asks {
+                    if ch.needsAnswer {
+                        Text("Open this chat on your computer to answer the Agent’s question.")
+                            .font(PO.text).foregroundStyle(PO.muted).padding(.horizontal, 16)
+                    }
+                    if ch.readOnly {
+                        Text("This chat is read-only.").font(PO.text).foregroundStyle(PO.muted).padding()
+                    } else if asks {
                         ApprovalCard(chat: ch)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
@@ -175,7 +186,7 @@ struct ChatView: View {
                 switch s {
                 case .agent:
                     if c.isPersonalComputer {
-                        ServerReplyPicker(chat: ch, registration: c.registration)
+                        ServerReplyPicker(chat: ch)
                     } else {
                         AgentPicker(chatId: id).presentationDetents([.medium, .large])
                     }
@@ -214,7 +225,7 @@ struct ChatView: View {
     }
 
     private func turnView(_ ch: ChatModel, _ c: Computer, _ ti: Int, _ turn: Turn, last: Bool) -> some View {
-        let live = ch.st == .working && !turn.queued && (turn.live != nil || last && ch.activityTurn?.id == turn.id)
+        let live = ch.st == .working && !ch.directoryOnly && ch.activityRowId == turn.id
         return TurnView(
             turn: turn,
             index: ti,
@@ -229,7 +240,7 @@ struct ChatView: View {
             expandedSteps: ch.expandedKeys(forTurn: ti),
             onToggleStep: { key in ch.toggleStep(key) },
             onOpenDiff: { cid, commit, path in store.navigator.path.append(.diff(cid, commit, path)) },
-            onRetry: ch.teammate ? nil : { @MainActor in store.send(ch.id, text: turn.u) }
+            onRetry: ch.readOnly || turn.delivery == .unknown ? nil : { @MainActor in store.send(ch.id, text: turn.u) }
         )
         .equatable()
     }
@@ -276,9 +287,6 @@ struct ChatView: View {
             } label: { Label("Show in Files", systemImage: "folder") }
             if c.isCloud {
                 Button { withAnimation(.spring(duration: 0.45)) { store.navigator.islandExpanded = true } } label: { Label("Show Screen", systemImage: "display") }
-            }
-            if !c.isPersonalComputer {
-                Button { UIPasteboard.general.string = "https://puppyone.ai/c/\(ch.id)" } label: { Label("Copy Link", systemImage: "link") }
             }
             if store.capabilities.chatEdits {
                 Divider()

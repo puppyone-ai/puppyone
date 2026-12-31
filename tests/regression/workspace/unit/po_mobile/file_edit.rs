@@ -3,10 +3,17 @@ use crate::{MarkKind, file_markup};
 
 #[test]
 fn registry_does_not_grant_writes_for_unknown_or_office_files() {
+    use po_client::application::workspace::testing::Memory;
+    let provider = Memory::new("memory://editor-registry/test/");
+    let ws = Workspace::from_provider(Arc::new(provider)).unwrap();
     for file in [
         "a.mdx", "a.docx", "a.xlsx", "a.nope", "a.html", "a.pdf", "a.png",
     ] {
-        assert_eq!(editor(file), FileEditorKind::Preview, "{file}");
+        assert_eq!(
+            ws.mobile_editor(file).kind(),
+            FileEditorKind::Preview,
+            "{file}"
+        );
     }
     for (file, kind) in [
         ("a.md", FileEditorKind::Markdown),
@@ -15,7 +22,7 @@ fn registry_does_not_grant_writes_for_unknown_or_office_files() {
         ("a.json", FileEditorKind::Text),
         ("a.txt", FileEditorKind::Text),
     ] {
-        assert_eq!(editor(file), kind);
+        assert_eq!(ws.mobile_editor(file).kind(), kind);
     }
 }
 

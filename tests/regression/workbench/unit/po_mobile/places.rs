@@ -4,6 +4,28 @@ use po_contracts::agent::contract::session_port::SessionSummary;
 use po_client::application::computers::cloud::directory::rows;
 use po_client::cloud_access::catalog;
 
+impl State {
+    pub(crate) fn admit_fixture(&mut self, id: &str) -> MachineTarget {
+        let target = MachineTarget::cloud(id.into(), self.cloud.admission(id).unwrap());
+        if !self.contains_project(&target) {
+            self.computers.push(ComputerInfo {
+                compute: Default::default(),
+                compute_issue: None,
+                target: target.clone(),
+                name: "Test".into(),
+                shape: String::new(),
+                color: String::new(),
+                space_id: None,
+                space_name: None,
+                updated_ms: None,
+                can_rename: false,
+                can_delete: false,
+            });
+        }
+        target
+    }
+}
+
 #[test]
 fn directory_hints_follow_the_history_fold_without_granting_approval() {
     for state in ["waiting_approval", "needs_approval", "needs_answer"] {
@@ -90,23 +112,44 @@ fn screen_route_uses_current_registration_not_the_stable_computer_id() {
 }
 
 #[test]
-fn creation_errors_read_like_desktops() {
-    assert_eq!(
-        create_error(&services::Error::ProjectLimitReached),
-        "Your plan has no room for another cloud computer."
-    );
-    assert_eq!(
-        create_error(&services::Error::Status(401)),
-        "Sign in again to make a cloud computer."
-    );
-    assert_eq!(
-        create_error(&services::Error::Status(403)),
-        "You cannot create cloud computers in this organization."
-    );
-    assert_eq!(
-        create_error(&services::Error::Status(500)),
-        "Couldn't make the cloud computer. Try again."
-    );
+fn creation_errors_keep_the_machine_readable_problem_and_the_translated_message() {
+    use po_client::cloud_access::services::Error;
+    for (source, expected) in [
+        (Error::ProjectLimitReached, CreationProblem::ProjectLimitReached),
+        (Error::Status(401), CreationProblem::SignInRequired),
+        (Error::Status(403), CreationProblem::PermissionDenied),
+        (Error::Status(500), CreationProblem::Unavailable),
+        (Error::Invalid("membership"), CreationProblem::ScopeChanged),
+        (Error::Unknown, CreationProblem::OutcomeUnknown),
+        (Error::Invalid("response"), CreationProblem::Other),
+    ] {
+        let crate::MobileError::Creation { problem, reason } = CreationProblem::from(&source).into()
+            else { panic!("lost creation problem") };
+        assert_eq!(problem, expected);
+        assert_eq!(reason, po_platform::localization::t(expected.message_key()));
+        assert!(!reason.is_empty());
+        assert_ne!(reason, expected.message_key());
+    }
+}
+
+#[test]
+fn creation_is_never_offered_for_an_ambiguous_or_invalid_organization() {
+    let membership = |id: &str| organizations::OrganizationMembership {
+        id: id.into(),
+        can_create_projects: true,
+        ..Default::default()
+    };
+    let list = [membership("a"), membership("a"), membership(" "), membership("b")];
+    let options = spaces_from_organizations(&list, true);
+    assert_eq!(options.iter().filter(|s| s.can_create_projects)
+        .map(|s| s.id.as_str()).collect::<Vec<_>>(), ["b"]);
+    let stale = spaces_from_organizations(&list, false);
+    assert!(stale.iter().all(|s| !s.can_create_projects));
+    assert!(crate::creation_options(stale, None).choices.is_empty());
+    let fresh = crate::creation_options(options.clone(), None);
+    assert_eq!(fresh.choices.len(), 1);
+    assert_eq!(fresh.selected.unwrap().id, "b");
+    assert!(crate::creation_options(options, Some("a".into())).selected.is_none());
 }
 
 #[test]
@@ -142,15 +185,15 @@ fn build_computers_sorts_latest_first_and_attaches_space_metadata() {
             appearance: None,
         },
     ];
-    let computers = build_computers(rows(&entries, &machines));
+    let computers = build_computers(rows(&entries, &machines), &mut CloudDirectory::new(None));
     assert_eq!(computers.len(), 2);
-    assert_eq!(computers[0].id, "proj-new");
-    assert_eq!(computers[0].kind, ComputerKind::Cloud);
+    assert_eq!(computers[0].target.id, "proj-new");
+    assert_eq!(computers[0].target.kind, ComputerKind::Cloud);
     assert_eq!(computers[0].space_id.as_deref(), Some("org-1"));
     assert_eq!(computers[0].space_name.as_deref(), Some("Personal"));
     assert!(computers[0].color.starts_with('#'));
     assert!(!computers[0].shape.is_empty());
-    assert_eq!(computers[1].id, "proj-old");
+    assert_eq!(computers[1].target.id, "proj-old");
     assert!(!computers[1].can_delete);
 }
 
@@ -175,7 +218,7 @@ fn server_session_info_maps_agents_falls_back_title_and_filters_unknown_provider
     assert!(server_session_info("comp-1", &unknown).is_none());
     let info = server_session_info("comp-1", &built_in_chat).expect("built-in session");
     assert_eq!(info.title, "New chat");
-    assert_eq!(info.agent_id, built_in_agent());
+    assert_eq!(info.agent_id, "puppy");
     assert_eq!(info.computer_id, "comp-1");
 
     let cli_chat = SessionSummary {
@@ -188,6 +231,33 @@ fn server_session_info_maps_agents_falls_back_title_and_filters_unknown_provider
     let cli_info = server_session_info("comp-1", &cli_chat).expect("codex session");
     assert_eq!(cli_info.title, "Fix tests");
     assert_eq!(cli_info.agent_id, "codex");
+
+    for (provider, picker_id) in [
+        ("cloud-pi", "puppy"),
+        ("puppyone-agent", "puppy"),
+        ("github-copilot", "copilot"),
+        ("copilot", "copilot"),
+        ("claude-code", "claude"),
+        ("CODEX", "codex"),
+    ] {
+        let row = SessionSummary {
+            provider_id: Some(provider.into()),
+            ..cli_chat.clone()
+        };
+        let cloud = server_session_info("cloud", &row).expect(provider);
+        assert_eq!(cloud.agent_id, picker_id);
+        let personal = session_info("personal", &row, provider.into()).unwrap();
+        assert_eq!(personal.agent_id, provider);
+    }
+
+    // An artwork alias is not authority to use a managed provider.
+    let mark = SessionSummary {
+        provider_id: Some("cloud_pi".into()),
+        ..cli_chat.clone()
+    };
+    assert!(server_session_info("cloud", &mark).is_none());
+    let personal = session_info("personal", &mark, "cloud_pi".into()).unwrap();
+    assert_eq!(personal.agent_id, "cloud_pi");
 
     let unknown_chat = SessionSummary {
         id: "s-3".into(),
@@ -209,5 +279,5 @@ fn a_named_owner_requires_current_membership_and_cannot_be_replaced_by_the_defau
         is_default: true,
         ..Default::default()
     };
-    assert!(build_computers(rows(&[entry], &[current])).is_empty());
+    assert!(build_computers(rows(&[entry], &[current]), &mut CloudDirectory::new(None)).is_empty());
 }

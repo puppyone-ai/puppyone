@@ -15,7 +15,10 @@
 
 mod account;
 mod agents;
+mod appearance;
 mod chat;
+mod creation;
+mod directory;
 mod files;
 mod file_edit;
 mod file_markup;
@@ -33,30 +36,44 @@ use std::sync::{Arc, Mutex};
 use po_client::application::computers::cloud::Pace;
 use po_client::cloud_access::{account as auth, account::Broker};
 
-pub use account::{AccountState, AccountInfo};
+pub use account::{AccountInfo, AccountState, AccountTransition, account_transition};
+pub use appearance::{
+    AppearanceInUse, AppearanceSuggestions, ComputerMarkInfo, ComputerMarks, computer_marks,
+    suggest_appearance,
+};
+pub use creation::{CreationIntent, CreationOptions, CreationProblem, creation_options, prepare_cloud_creation};
+pub use directory::{
+    DirectoryStatus, ListedSession, MachineTarget, SessionAnchor, SessionPlacement,
+    reconcile_chat_directory,
+};
 pub use agents::{
-    AgentModelInfo, AgentStatusAction, AgentStatusInfo, AgentStatusTone, AgentsEvents,
+    AgentModelInfo, AgentStatusInfo, AgentStatusTone, AgentsEvents,
     CliAgentInfo, ComputerAgentsInfo, MobileAgents, debug_demo_agents,
 };
 pub use chat::{
-    ApprovalDecision, ApprovalInfo, ChatEvents, ChatInfo, ChatUpdate, LiveChat, StepInfo, StepLane, TurnInfo,
+    ApprovalDecision, ApprovalInfo, ChatEvents, ChatInfo, ChatProgress, ChatUpdate, LiveChat,
+    MessageDelivery, OutgoingInfo, StepInfo, StepLane, TurnInfo,
 };
 pub use file_edit::{FileEditorKind, FileSaveResult, MobileFileEdit, MobileFilePreview, MobileFileWatch, OpenFileEdit};
 pub use file_markup::{FileMark, MarkKind, file_markup};
-pub use files::{ChangeKind, ChangedFile, FileContent, FileEntry, FilesState, VersionInfo, VersionList};
+pub use files::{
+    ChangeKind, ChangedFile, FileContent, FileEntry, FilesState, VersionInfo, VersionList,
+    file_display_kind,
+};
 pub use markdown::{
     MdAlign, MdBlockInfo, MdCellInfo, MdFileKind, MdSpanInfo, MdSpanKind, MdTableRowInfo,
     parse_markdown,
 };
 pub use clients::AccessDevice;
-pub use server_catalog::{ServerAgent, ServerAgentCatalog, ServerAgentChoice, ServerAgentFeed, ServerAgentState};
+pub use server_catalog::{ServerAgent, ServerAgentCatalog, ServerAgentChoice, ServerAgentFeed, ServerAgentState, ServerDraft, StarterPreference};
 pub use personal::{
     MachineSnapshot, PersonalChatProject, PersonalComputerInfo, PersonalHistoryPage, PersonalIssue,
+    PersonalHistoryChange, PersonalHistoryUpdate, ServerHistoryFeed, follow_personal_history,
     SharedFolder, SharedFolderInfo,
 };
-pub use places::{ComputerKind, ComputerInfo, ComputeStatus, LoadState, SessionActivity, SessionInfo, SpaceInfo};
+pub use places::{CloudSessionPage, ComputerKind, ComputerInfo, ComputeStatus, LoadState, SessionActivity, SessionInfo, SpaceInfo};
 pub use screen::{
-    DisplayChoice, LiveScreen, ScreenEvents, ScreenImage, ScreenState, VideoOutput, VideoSize,
+    DisplayChoice, LiveScreen, ScreenControl, ScreenEvents, ScreenImage, ScreenState, VideoOutput, VideoSize,
 };
 
 uniffi::setup_scaffolding!();
@@ -64,8 +81,8 @@ uniffi::setup_scaffolding!();
 /// What changed; the app reads the new state with the matching getter.
 #[derive(uniffi::Enum, Clone, Debug)]
 pub enum Change {
-    /// Clear native handles even if a following sign-in has already completed.
-    AccountReset,
+    /// Read the latest snapshot and reconcile it against the previous login.
+    /// Repeated or coalesced notifications have the same effect.
     Account,
     /// Open this sign-in page (in-app browser); the core answers its loopback.
     OpenUrl { url: String },
@@ -95,13 +112,16 @@ pub enum MobileError {
     Failed { reason: String },
     /// Do not keep cached project names visible for this grant.
     DirectoryDenied { reason: String },
+    /// Decisions use `problem`. Only the label uses the translated `reason`.
+    Creation { problem: CreationProblem, reason: String },
 }
 impl std::fmt::Display for MobileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Configuration => f.write_str("cloud configuration is missing or invalid"),
             Self::SecureStorage => f.write_str("no secure storage for the sign-in"),
-            Self::Failed { reason } | Self::DirectoryDenied { reason } => f.write_str(reason),
+            Self::Failed { reason } | Self::DirectoryDenied { reason }
+            | Self::Creation { reason, .. } => f.write_str(reason),
         }
     }
 }
@@ -243,28 +263,25 @@ impl Mobile {
         blocking(move || places::create_computer(&s, &name, &shape, &color, &operation, None)).await
     }
     /// Pin the user's selected organization to the retryable create intent.
-    pub async fn create_computer_in_organization(
-        &self,
-        organization_id: String,
-        name: String,
-        shape: String,
-        color: String,
-        operation: String,
-    ) -> Result<String, MobileError> {
+    pub async fn create_cloud_computer(&self, intent: CreationIntent) -> Result<String, MobileError> {
+        if !intent.valid_operation() {
+            return Err(CreationProblem::Other.into());
+        }
+        let organization = intent.organization_id.ok_or(CreationProblem::ScopeChanged)?;
         let s = self.shared.clone();
         blocking(move || places::create_computer(
-            &s, &name, &shape, &color, &operation, Some(&organization_id),
+            &s, &intent.name, &intent.shape, &intent.color, &intent.operation, Some(&organization),
         )).await
     }
     /// Loads (or reloads) the sessions on one computer.
-    pub fn load_sessions(&self, computer_id: String) {
-        places::load_sessions(&self.shared, computer_id);
+    pub fn load_sessions(&self, target: MachineTarget) {
+        places::load_sessions(&self.shared, target);
     }
     pub fn sessions_loading(&self, computer_id: String) -> bool {
         places::sessions_loading(&self.shared, &computer_id)
     }
-    pub fn sessions(&self, computer_id: String) -> Vec<SessionInfo> {
-        places::sessions(&self.shared, &computer_id)
+    pub fn session_page(&self, target: MachineTarget) -> Option<CloudSessionPage> {
+        places::session_page(&self.shared, &target)
     }
 
     // MARK: the cloud computers' own CLIs
@@ -283,14 +300,14 @@ impl Mobile {
     /// `CloudComputerSessionPort`).
     pub fn open_chat(
         &self,
-        computer_id: String,
+        target: MachineTarget,
         session_id: Option<String>,
         cli_id: Option<String>,
         model: Option<String>,
         effort: Option<String>,
         events: Arc<dyn ChatEvents>,
     ) -> Result<Arc<LiveChat>, MobileError> {
-        chat::open(&self.shared, computer_id, session_id, cli_id, model, effort, events)
+        chat::open(&self.shared, target, session_id, cli_id, model, effort, events)
     }
 
     // MARK: files and saved versions
@@ -298,37 +315,37 @@ impl Mobile {
     /// Opens the computer's files (may wake it, as opening it on desktop
     /// does); `again` reopens files that are already open. Progress arrives as
     /// [`Change::Files`].
-    pub fn open_files(&self, computer_id: String, again: bool) {
+    pub fn open_files(&self, target: MachineTarget, again: bool) {
         files::open(
             &self.shared,
-            computer_id,
+            target,
             po_client::application::account::wake_policy::ComputeSurface::Files.wake_reason(),
             again,
         );
     }
-    pub fn files_state(&self, computer_id: String) -> FilesState {
-        files::state(&self.shared, &computer_id)
+    pub fn files_state(&self, target: MachineTarget) -> FilesState {
+        files::state(&self.shared, &target)
     }
     /// One folder of an open computer (`""` is its root).
-    pub async fn list_files(&self, computer_id: String, path: String) -> Result<Vec<FileEntry>, MobileError> {
+    pub async fn list_files(&self, target: MachineTarget, path: String) -> Result<Vec<FileEntry>, MobileError> {
         let s = self.shared.clone();
-        blocking(move || files::list(&s, &computer_id, &path)).await
+        blocking(move || files::list(&s, &target, &path)).await
     }
-    pub async fn read_file(&self, computer_id: String, path: String) -> Result<FileContent, MobileError> {
+    pub async fn read_file(&self, target: MachineTarget, path: String) -> Result<FileContent, MobileError> {
         let s = self.shared.clone();
-        blocking(move || files::read(&s, &computer_id, &path)).await
+        blocking(move || files::read(&s, &target, &path)).await
     }
     /// Saved versions, newest first: the first page, or one more when `more`.
-    pub async fn versions(&self, computer_id: String, more: bool) -> Result<VersionList, MobileError> {
+    pub async fn versions(&self, target: MachineTarget, more: bool) -> Result<VersionList, MobileError> {
         let s = self.shared.clone();
-        let project = files::history_project(&s, &computer_id)?;
-        blocking(move || files::versions_for(&s, &computer_id, more, project)).await
+        let project = files::history_project(&s, &target)?;
+        blocking(move || files::versions_for(&s, &target, more, project)).await
     }
     /// One saved version with the files it changed.
-    pub async fn version(&self, computer_id: String, version_id: String) -> Result<VersionInfo, MobileError> {
+    pub async fn version(&self, target: MachineTarget, version_id: String) -> Result<VersionInfo, MobileError> {
         let s = self.shared.clone();
-        let project = files::history_project(&s, &computer_id)?;
-        blocking(move || files::version_for(&s, &computer_id, &version_id, project)).await
+        let project = files::history_project(&s, &target)?;
+        blocking(move || files::version_for(&s, &target, &version_id, project)).await
     }
 
     // MARK: screen
@@ -337,12 +354,12 @@ impl Mobile {
     /// displays and Cloud Computers. Only a Cloud ticket can authorize raw frames.
     pub fn open_screen(
         &self,
-        computer_id: String,
+        target: MachineTarget,
         rgba: bool,
         events: Arc<dyn ScreenEvents>,
         output: Option<Arc<dyn VideoOutput>>,
     ) -> Result<Arc<LiveScreen>, MobileError> {
-        screen::open(&self.shared, computer_id, rgba, events, output)
+        screen::open(&self.shared, target, rgba, events, output)
     }
 }
 

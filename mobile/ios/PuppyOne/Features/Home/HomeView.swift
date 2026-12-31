@@ -170,7 +170,8 @@ private struct AskCard: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("ask-\(chat.id)")
-            if store.canDecide(chat.id), let request = chat.approvalId {
+            if store.canDecide(chat.id), chat.approvalActions?.permits(.once) == true,
+               let request = chat.approvalId {
                 Button { store.decide(chat.id, .once, requestId: request) } label: {
                     Text("Allow").font(PO.note.weight(.semibold)).foregroundStyle(PO.canvas)
                         .padding(.horizontal, 16).frame(height: 36)

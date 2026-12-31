@@ -10,6 +10,7 @@ extension SampleBackend {
         if handle.turns.isEmpty || handle.title == "New chat" { handle.title = String(text.prefix(28)) }
         if c.status == .offline {
             turn.queued = true
+            turn.waitingForComputer = true
             turn.startedAt = nil
             handle.turns.append(turn)
             handle.state = .queued
@@ -35,6 +36,7 @@ extension SampleBackend {
                 } else {
                     try? await Task.sleep(for: .seconds(4))
                 }
+                guard handle.state == .working, handle.turns.last?.id == turn.id else { return }
                 handle.reaching = .connecting
                 self.sink?.backendDidChangeChat(handle.id, immediate: true)
                 if steps != nil {
@@ -42,8 +44,13 @@ extension SampleBackend {
                 } else {
                     try? await Task.sleep(for: .seconds(2))
                 }
+                guard handle.state == .working, let last = handle.turns.indices.last,
+                      handle.turns[last].id == turn.id else { return }
                 handle.reaching = nil
                 if noServer {
+                    // The sample never handed this request to a Host. Only this row can be retried.
+                    handle.turns[last].delivery = .refused
+                    handle.turns[last].retryId = turn.id
                     handle.error = "This cloud computer was set up before Agents could run on it. Get a new cloud computer to use Agents there."
                     handle.state = .done
                     self.sink?.backendDidChangeChat(handle.id, immediate: true)
@@ -92,6 +99,7 @@ extension SampleBackend {
         t.a.append(Block(t: "note", text: "Stopped."))
         t.worked = elapsed(t)
         handle.turns[handle.turns.count - 1] = t
+        handle.reaching = nil
         handle.state = .done
         handle.timeLabel = nowLabel
         running.remove(handle.id)
@@ -220,7 +228,7 @@ extension SampleBackend {
 }
 
 @MainActor
-final class SampleChatHandle: ChatHandle {
+final class SampleChatHandle: ChatSubmissionRetry {
     let id: String
     let computerId: String
     var folder: String?
@@ -258,13 +266,23 @@ final class SampleChatHandle: ChatHandle {
     func snapshot() async -> ChatSnapshot {
         ChatSnapshot(
             turns: turns, state: state, sessionId: nil, title: title, timeLabel: timeLabel,
-            approvalId: state == .approval ? "sample-approval-\(id)" : nil, canAllowAlways: true, teammate: false, error: error,
-            reaching: reaching
+            approvalId: state == .approval ? "sample-approval-\(id)" : nil, readOnly: false, error: error,
+            reaching: reaching, activityRowId: turns.last?.id
         )
     }
 
     func send(text: String, attachments: [String]) throws {
         backend?.sendMessage(handle: self, text: text, attachments: attachments)
+    }
+
+    func retryRefused(requestId: String) throws {
+        guard let backend, backend.computer(computerId) != nil, state == .done,
+              let failed = turns.last, failed.delivery == .refused,
+              failed.retryId == requestId, failed.id == requestId else { return }
+        // Consume this attempt before creating its replacement with the original content.
+        turns.removeLast()
+        error = nil
+        backend.sendMessage(handle: self, text: failed.u, attachments: failed.attachments)
     }
 
     func stop() { backend?.stopChat(handle: self) }

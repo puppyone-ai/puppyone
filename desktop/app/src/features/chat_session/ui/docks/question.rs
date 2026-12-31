@@ -2,7 +2,7 @@
 //! answers, Skip and Continue.
 use super::super::elements::{ButtonTone, agent_button};
 use super::super::theme::AgentTheme;
-use super::{DockEvent, DocksView};
+use super::{DockEvent, DocksView, ReplyTarget};
 use crate::agent::contract::dto::Question;
 use crate::features::chat_session::domain::session_controls::QuestionResolution;
 use crate::localization::{Arg, t, tf};
@@ -16,6 +16,15 @@ use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
 
 impl DocksView {
+    fn accepting_answer(&self, seen: &ReplyTarget) -> bool {
+        !self.data.question_resolving
+            && self
+                .data
+                .question
+                .as_ref()
+                .is_some_and(|current| seen.matches_question(current))
+    }
+
     // Presets and free text are different input sources. In particular the
     // first letter of a typed answer may itself be an option label.
     fn answer_values(&self, request: &str, index: usize, cx: &App) -> Vec<String> {
@@ -46,6 +55,7 @@ impl DocksView {
         let a = AgentTheme::new(&t_);
         let m = theme::ty();
         let resolving = self.data.question_resolving;
+        let seen = ReplyTarget::from(request);
         let request_id = request.request_id.clone();
         let questions = request.questions.clone();
         let answers = self
@@ -128,6 +138,7 @@ impl DocksView {
                 let label = option.label.clone();
                 let checked = selected.contains(&label);
                 let description = Some(option.description.clone()).filter(|d| !d.is_empty());
+                let option_target = seen.clone();
                 let (request, value) = (request_id.clone(), label.clone());
                 fieldset = fieldset.child(
                     h_flex()
@@ -146,7 +157,7 @@ impl DocksView {
                                 .hover(move |s| s.bg(a.row_hover))
                         })
                         .on_click(cx.listener(move |s, _, _, cx| {
-                            if resolving {
+                            if resolving || !s.accepting_answer(&option_target) {
                                 return;
                             }
                             let answers = s.question_answers.entry(request.clone()).or_default();
@@ -250,8 +261,7 @@ impl DocksView {
             }
             card = card.child(fieldset);
         }
-        let skip_request = request_id.clone();
-        let answer_request = request_id.clone();
+        let skip_target = seen.clone();
         let count = questions.len();
         card.child(
             h_flex()
@@ -267,9 +277,12 @@ impl DocksView {
                         &a,
                     )
                     .debug_selector(|| "agent-question:skip".into())
-                    .on_click(cx.listener(move |_, _, _, cx| {
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if !s.accepting_answer(&skip_target) {
+                            return;
+                        }
                         cx.emit(DockEvent::Answer {
-                            request_id: skip_request.clone(),
+                            seen: skip_target.clone(),
                             resolution: QuestionResolution {
                                 rejected: Some(true),
                                 ..QuestionResolution::default()
@@ -287,11 +300,14 @@ impl DocksView {
                     )
                     .debug_selector(|| "agent-question:continue".into())
                     .on_click(cx.listener(move |s, _, _, cx| {
+                        if !s.accepting_answer(&seen) {
+                            return;
+                        }
                         let values: Vec<Vec<String>> = (0..count)
-                            .map(|index| s.answer_values(&answer_request, index, cx))
+                            .map(|index| s.answer_values(&request_id, index, cx))
                             .collect();
                         cx.emit(DockEvent::Answer {
-                            request_id: answer_request.clone(),
+                            seen: seen.clone(),
                             resolution: QuestionResolution {
                                 answers: Some(values),
                                 ..QuestionResolution::default()

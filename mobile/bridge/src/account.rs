@@ -9,6 +9,8 @@ use po_platform::platform::unsupported::Availability;
 use po_platform::platform::os::Os;
 use po_client::cloud_access::account::{self as auth, BrowserEvent, Status};
 
+use sha2::{Digest, Sha256};
+
 use crate::{Change, SecureStore, Shared};
 
 #[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
@@ -27,9 +29,45 @@ pub enum AccountState {
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct AccountInfo {
     pub state: AccountState,
+    /// Opaque, process-local identity of an established binding. Never
+    /// persist this or use it as a credential, user id, or file owner key.
+    pub login: Option<String>,
     pub email: Option<String>,
     /// A short, fixed reason when the last attempt failed.
     pub error: Option<String>,
+}
+
+/// Native caches belong to one login, even while restoration temporarily
+/// suspends access. A missed intermediate notification must not let the
+/// next login inherit that cache, even when the email is unchanged.
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct AccountTransition {
+    /// Pass this value as previous on the next notification.
+    pub login: Option<String>,
+    /// Whether the native app may activate account-scoped features.
+    pub signed_in: bool,
+    /// Discard the previous login's resources before applying this snapshot.
+    pub reset: bool,
+}
+
+#[uniffi::export]
+pub fn account_transition(previous: Option<String>, account: AccountInfo) -> AccountTransition {
+    if account.state == AccountState::Restoring {
+        return AccountTransition {
+            login: previous,
+            signed_in: false,
+            reset: false,
+        };
+    }
+    let login = match account.state {
+        AccountState::SignedIn | AccountState::Offline => account.login.filter(|id| !id.is_empty()),
+        _ => None,
+    };
+    AccountTransition {
+        reset: previous.is_some() && previous != login,
+        signed_in: login.is_some(),
+        login,
+    }
 }
 
 pub(crate) fn view(shared: &Shared) -> AccountInfo {
@@ -44,7 +82,25 @@ pub(crate) fn view(shared: &Shared) -> AccountInfo {
         #[allow(unreachable_patterns)]
         _ => AccountState::SignedOut,
     };
-    AccountInfo { state, email: s.account.map(|a| a.email), error: s.error.map(|e| auth::error_message(e, Some(s.status), Os::Other).to_owned()) }
+    // Include the broker instance and epoch as well as the owner. A token
+    // refresh can replace the owner while the broker advances its epoch.
+    let login = s.signed_in_binding().map(|binding| {
+        hex::encode(Sha256::digest(format!(
+            "{}\0{}\0{}\0{}",
+            binding.instance,
+            binding.epoch,
+            binding.environment.api(),
+            binding.user,
+        )))
+    });
+    AccountInfo {
+        state,
+        login,
+        email: s.account.map(|a| a.email),
+        error: s
+            .error
+            .map(|e| auth::error_message(e, Some(s.status), Os::Other).to_owned()),
+    }
 }
 
 /// Pull-to-refresh interrupts the Application timer. The deployment feed
@@ -90,7 +146,6 @@ pub(crate) fn start(shared: &Arc<Shared>, browser: async_channel::Receiver<Brows
                     s.personal_connections.lock().unwrap().clear();
                     crate::files::account_changed(&s);
                     s.agents.clear_all();
-                    s.events.changed(Change::AccountReset);
                 }
                 s.events.changed(Change::Account);
             }

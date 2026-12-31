@@ -46,8 +46,8 @@ final class WorkspaceFiles {
     var ready: Bool { backend.files == nil || state == .ready }
 
     func open(again: Bool = false) {
-        guard let files = backend.files else { return }
-        state = files.openFiles(computerId: cid, again: again)
+        guard let files = backend.files, let target = directory.computer(cid)?.target else { return }
+        state = files.openFiles(target: target, again: again)
     }
 
     func refresh() {
@@ -69,10 +69,12 @@ final class WorkspaceFiles {
 
     func rows(_ path: [String]) async throws -> [FileItem] {
         let visit = cache
+        let selection = FileLocation(directory.computer(cid), path: path)
         let rows = try await visit.folderReads.read(path) { [self] in
             if let files = backend.files {
-                let root = path.isEmpty && directory.computer(cid)?.isPersonalComputer == true
-                return try await files.listFiles(computerId: cid, path: path.joined(separator: "/")).map { entry in
+                guard let selection else { throw AppStore.ServiceUnavailable() }
+                let root = path.isEmpty && selection.target.kind == .device
+                return try await files.listFiles(selection).map { entry in
                     var item = FileItem(core: entry)
                     if root { item.grant = entry.path }
                     return item
@@ -94,10 +96,11 @@ final class WorkspaceFiles {
     }
 
     func preview(_ path: [String]) async throws -> FileContent {
-        guard let files = backend.files else { throw AppStore.ServiceUnavailable() }
+        guard let files = backend.files, let selection = FileLocation(directory.computer(cid), path: path)
+        else { throw AppStore.ServiceUnavailable() }
         let visit = cache
-        let content = try await visit.fileReads.read(path) { [cid] in
-            try await files.readFile(computerId: cid, path: path.joined(separator: "/"))
+        let content = try await visit.fileReads.read(path) {
+            try await files.readFile(selection)
         }
         guard cache === visit else { throw CancellationError() }
         visit.remember(content, on: cid, path: path)

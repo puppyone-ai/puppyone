@@ -1,7 +1,7 @@
 import Foundation
 
 @MainActor protocol ServerAgentDirectory {
-    func agentFeed(_ cid: String, folder: String, refresh: Bool) throws -> ServerAgentFeed
+    func agentFeed(at location: AgentLocation, refresh: Bool) throws -> ServerAgentFeed
 }
 
 @MainActor protocol MachineDirectorySink: AnyObject {
@@ -22,19 +22,6 @@ extension AppStore: MachineDirectorySink {
 
 /// Where the person is: the computer they were in last time, and what waits for them on the others.
 extension AppStore {
-    func agentFeed(at place: Place, refresh: Bool) throws -> ServerAgentFeed {
-        guard let source = backend as? any ServerAgentDirectory, let folder = place.folder,
-              directory.computer(place.cid)?.canSend(in: folder) == true else { throw ServiceUnavailable() }
-        return try source.agentFeed(place.cid, folder: folder, refresh: refresh)
-    }
-
-    var hasAccessDevices: Bool { backend is any AccessDirectory }
-
-    func accessDevices() async throws -> [AccessDevice] {
-        guard let service = backend as? any AccessDirectory else { throw ServiceUnavailable() }
-        return try await service.accessDevices()
-    }
-
     /// Cloud projects and personal ServerConnections may arrive in either order. Never replace populated tiles.
     var loadingFirstComputers: Bool {
         guard directory.computers.isEmpty, account?.state != .offline else { return false }
@@ -47,12 +34,13 @@ extension AppStore {
     /// on the computer's chats: opening the app never opens a Files or Screen that would wake it.
     func restorePlace() {
         guard !navigator.restoredPlace, signedIn, loadState == .ready else { return }
-        if preferences.lastComputer?.hasPrefix("device:") == true && !directory.personalLoaded { return }
+        if let id = preferences.lastComputer, directory.computer(id) == nil,
+           syncsRemoteHistory, backend is any PersonalHistory, !directory.personalLoaded { return }
         navigator.restoredPlace = true
         guard navigator.path.isEmpty, let cid = preferences.lastComputer else { return }
         if directory.computer(cid) != nil {
             navigator.openComputer(cid)
-        } else if !cid.hasPrefix("device:") || directory.personalIssue == nil {
+        } else if directory.personalIssue == nil {
             preferences.lastComputer = nil
         }
     }

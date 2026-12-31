@@ -104,7 +104,7 @@ struct HomeAndPlacesTests {
 
         store.navigator.path = [.computer("todo")]
         store.rememberPlace()
-        store.backendDidUpdateAccount(AccountInfo(state: .signedOut, email: nil, error: nil), signedIn: false)
+        store.backendDidUpdateAccount(AccountInfo(state: .signedOut, login: nil, email: nil, error: nil))
         #expect(Preferences(defaults: defaults).lastComputer == nil)
     }
 

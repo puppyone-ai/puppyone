@@ -1,5 +1,6 @@
 //! [`LazyRemoteAgentSessionPort`]: a chat on another computer that opens
 //! before the computer answers, unified over [`AgentClient::remote_ssh`].
+use super::RemoteSelection;
 use crate::agent::contract::session_port::{
     AgentCatalogMode, AgentSessionPort, DisplayRead, DurableRun, MachineCapabilities, RunEvent,
     RunSource, SessionCommand, SessionCommandOutcome, SessionControlAction, SessionPortError,
@@ -25,80 +26,6 @@ pub struct LazyRemoteAgentSessionPort {
     discovery: Arc<Mutex<Discovery>>,
     draft: Option<RemoteSelection>,
     reply: Arc<Mutex<Option<RemoteSelection>>>,
-}
-
-/// IDs are opaque Server values. Never derive an execution target from a display label.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RemoteSelection {
-    pub provider: String,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    pub mode: Option<String>,
-}
-
-impl RemoteSelection {
-    /// Only a fresh draft may take an unambiguous default. A disappearing
-    /// selection is not a request to run a different Agent.
-    pub fn sole_default(caps: &MachineCapabilities) -> Option<Self> {
-        let [provider] = caps.providers.as_slice() else {
-            return None;
-        };
-        let model = provider
-            .resolved_models()
-            .into_iter()
-            .find(|m| m.is_default);
-        Some(Self {
-            provider: provider.id.clone(),
-            effort: model
-                .as_ref()
-                .and_then(|m| m.effective_default_effort().map(str::to_owned)),
-            model: model.map(|m| m.id),
-            mode: None,
-        })
-    }
-
-    pub fn validate(&self, caps: &MachineCapabilities) -> Result<(), SessionPortError> {
-        let provider = caps
-            .providers
-            .iter()
-            .find(|p| p.id == self.provider)
-            .ok_or_else(|| {
-                SessionPortError::invalid_input(
-                    "This Agent is no longer available. Choose an Agent again.",
-                )
-            })?;
-        if self
-            .mode
-            .as_ref()
-            .is_some_and(|mode| !provider.modes.contains(mode))
-        {
-            return Err(SessionPortError::invalid_input(
-                "Choose a supported Agent mode.",
-            ));
-        }
-        if let Some(model) = &self.model {
-            let models = provider.resolved_models();
-            let selected = models.iter().find(|m| &m.id == model).ok_or_else(|| {
-                SessionPortError::invalid_input(
-                    "This model is no longer available. Choose another model.",
-                )
-            })?;
-            if self
-                .effort
-                .as_ref()
-                .is_some_and(|e| !selected.reasoning_efforts.contains(e))
-            {
-                return Err(SessionPortError::invalid_input(
-                    "Choose a supported reasoning effort.",
-                ));
-            }
-        } else if self.effort.is_some() {
-            return Err(SessionPortError::invalid_input(
-                "Choose a model before setting reasoning effort.",
-            ));
-        }
-        Ok(())
-    }
 }
 
 #[derive(Default)]

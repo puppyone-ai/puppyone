@@ -54,6 +54,15 @@ pub enum ScreenState {
     },
 }
 
+/// A view can miss an intermediate reconnect notification. Report the current
+/// run's input lease as well as the ability to acquire one.
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenControl {
+    Unavailable,
+    Available,
+    Enabled,
+}
+
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct ScreenImage {
     pub generation: u64,
@@ -80,7 +89,7 @@ struct Inner {
     project: Cancellation,
     input_enabled: AtomicBool,
     personal: Option<personal::Personal>,
-    computer_id: String,
+    target: crate::MachineTarget,
     rgba: bool,
     events: Arc<dyn ScreenEvents>,
     state: Mutex<ScreenState>,
@@ -205,13 +214,13 @@ pub struct LiveScreen {
 
 pub(crate) fn open(
     shared: &Arc<Shared>,
-    computer_id: String,
+    target: crate::MachineTarget,
     rgba: bool,
     events: Arc<dyn ScreenEvents>,
     output: Option<Arc<dyn VideoOutput>>,
 ) -> Result<Arc<LiveScreen>, MobileError> {
     let flags = shared.capabilities();
-    let personal = if computer_id.starts_with("device:") {
+    let personal = if target.kind == crate::ComputerKind::Device {
         if !flags.personal_computers || !flags.screen_relay {
             return Err(MobileError::Failed {
                 reason: "Personal screen relay is disabled.".into(),
@@ -220,7 +229,7 @@ pub(crate) fn open(
         if output.is_none() {
             return Err(MobileError::Configuration);
         }
-        Some(personal::Personal::new(shared, &computer_id)?)
+        Some(personal::Personal::new(shared, &target)?)
     } else {
         if !flags.cloud_screen {
             return Err(MobileError::Failed {
@@ -237,7 +246,7 @@ pub(crate) fn open(
     let project = if personal.is_some() {
         Cancellation::default()
     } else {
-        shared.project_lease_for(login.binding(), &computer_id).ok_or_else(|| MobileError::Failed {
+        shared.selected_project(login.binding(), &target).ok_or_else(|| MobileError::Failed {
             reason: "Cloud computer access was withdrawn.".into(),
         })?
     };
@@ -246,7 +255,7 @@ pub(crate) fn open(
         input_enabled: AtomicBool::new(false),
         personal,
         shared: shared.clone(),
-        computer_id,
+        target,
         rgba,
         events,
         state: Mutex::new(ScreenState::Opening {
@@ -336,11 +345,10 @@ async fn workspace_target(
     reason: Option<WakeReason>,
     reopen: bool,
 ) -> Option<SandboxTarget> {
-    let id = inner.computer_id.clone();
     files::open_for(
         &inner.shared,
         inner.login.binding(),
-        id.clone(),
+        inner.target.clone(),
         reason,
         reopen,
     );
@@ -348,7 +356,7 @@ async fn workspace_target(
         if !inner.current(run) {
             return None;
         }
-        match files::state(&inner.shared, &id) {
+        match files::state(&inner.shared, &inner.target) {
             FilesState::Ready => break,
             FilesState::Failed { message } => {
                 inner.set(run, ScreenState::Failed { message });
@@ -363,7 +371,7 @@ async fn workspace_target(
                 files::open_for(
                     &inner.shared,
                     inner.login.binding(),
-                    id.clone(),
+                    inner.target.clone(),
                     reason,
                     false,
                 );
@@ -371,7 +379,7 @@ async fn workspace_target(
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    let target = files::workspace_handle(&inner.shared, &id)
+    let target = files::workspace_handle(&inner.shared, &inner.target)
         .and_then(|w| w.sandbox_target())
         .filter(|target| target.binding() == inner.login.binding());
     if target.is_none() {
@@ -469,14 +477,17 @@ impl LiveScreen {
         self.inner.accepts_frame(generation)
     }
 
-    pub fn can_control(&self) -> bool {
-        self.inner
-            .commands
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|tx| !tx.is_closed())
-            && self.inner.may_control()
+    pub fn control_state(&self) -> ScreenControl {
+        // Retiring a run and enabling control also hold this lock. A caller
+        // must never see the old lease paired with a new command channel.
+        let commands = self.inner.commands.lock().unwrap();
+        if commands.as_ref().is_none_or(|tx| tx.is_closed()) || !self.inner.may_control() {
+            ScreenControl::Unavailable
+        } else if self.inner.input_enabled.load(Ordering::Acquire) {
+            ScreenControl::Enabled
+        } else {
+            ScreenControl::Available
+        }
     }
 
     pub fn enable_input(&self, enabled: bool) -> bool {

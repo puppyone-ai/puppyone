@@ -14,8 +14,8 @@ struct AgentPicker: View {
         let cli = ch.flatMap { ch in ch.agent == .puppy ? nil : info?.clis.first { $0.id == ch.a } }
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if let cid, let status = info?.status, ch?.agent != .puppy {
-                    AgentSetupCard(computerId: cid, status: status).padding(.bottom, 12)
+                if let ch, let card = AgentSetupCard(info, agent: ch.agent) {
+                    card.padding(.bottom, 12)
                 }
                 SheetLabel("Agent")
                 ForEach(agentChoices(ch, cid, info), id: \.id) { choice in
@@ -49,7 +49,7 @@ struct AgentPicker: View {
     // MARK: what there is to pick
 
     private func agentChoices(_ ch: ChatModel?, _ cid: String?, _ info: ComputerAgentsInfo?) -> [AgentChoice] {
-        if !store.capabilities.personalAgents {
+        if !store.capabilities.cloudAgents {
             return store.agents(on: cid).map { k in
                 AgentChoice(id: k.rawValue, kind: k, name: k.name, note: nil, chosen: ch?.agent == k) {
                     store.chats(for: chatId)?.setAgent(chatId, k, model: k.models.first)
@@ -69,20 +69,20 @@ struct AgentPicker: View {
                 }
             }
         }
-        if let ch, ch.sessionId != nil || !ch.id.hasPrefix("new-") || !ch.turns.isEmpty {
+        if let ch, ch.sessionId != nil || !ch.turns.isEmpty {
             return all.filter(\.chosen)
         }
         return all
     }
 
     private func modelChoices(_ ch: ChatModel, _ cli: CliAgentInfo?) -> [ModelSwitch.Option] {
-        if !store.capabilities.personalAgents { return ch.agent.models.map { .init(id: $0, label: $0) } }
+        if !store.capabilities.cloudAgents { return ch.agent.models.map { .init(id: $0, label: $0) } }
         guard let cli, cli.loggedIn else { return [] }
         return cli.models.map { .init(id: $0.id, label: $0.label) }
     }
 
     private func selectedModel(_ ch: ChatModel, _ cli: CliAgentInfo?) -> String? {
-        if !store.capabilities.personalAgents { return ch.model ?? ch.agent.models.first }
+        if !store.capabilities.cloudAgents { return ch.model ?? ch.agent.models.first }
         return ch.model ?? cli?.selectedModel
     }
 

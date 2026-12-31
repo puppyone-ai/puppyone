@@ -31,8 +31,12 @@ final class Navigator {
         return navigationRevision
     }
 
+    func ownsCreation(_ operation: String, revision: UInt64) -> Bool {
+        creation == operation && navigationRevision == revision
+    }
+
     func finishCreation(_ id: String, operation: String, revision: UInt64) {
-        guard creation == operation, navigationRevision == revision, path.last == .newComputer else { return }
+        guard ownsCreation(operation, revision: revision), path.last == .newComputer else { return }
         creation = nil
         path.removeLast()
         if path.last == .computers { path.removeLast() }

@@ -34,13 +34,11 @@ private struct WhoMark: View {
 struct CoreHistoryTab: View {
     @Environment(AppStore.self) private var store
     var c: Computer
-    @State private var list: VersionList?
-    @State private var error: String?
-    @State private var loadingMore = false
+    @State private var page = PageRead<MachineTarget, VersionList>()
 
     var body: some View {
         Group {
-            if let list {
+            if page.key == c.target, let list = page.value {
                 if list.versions.isEmpty {
                     Notice(title: "No versions yet", text: "Every time an Agent finishes, a version is saved here.")
                 } else {
@@ -50,37 +48,27 @@ struct CoreHistoryTab: View {
                                       meta: v.time.isEmpty ? v.who : "\(v.who) · \(v.time)", route: .commit(c.id, v.id))
                     }) {
                         if list.hasMore {
-                            Button { Task { await load(more: true) } } label: {
+                            if let problem = page.problem { Text(problem).foregroundStyle(.secondary) }
+                            Button { store.loadVersions(page, on: c, more: true) } label: {
                                 HStack(spacing: 10) {
-                                    if loadingMore { Ring() }
+                                    if page.loading { Ring() }
                                     Text("Show Older Versions")
                                 }
                             }
                             .buttonStyle(QuietButtonStyle())
-                            .disabled(loadingMore)
+                            .disabled(page.loading)
                             .padding(.leading, 34)
                         }
                     }
                 }
-            } else if let error {
-                Notice(title: "Couldn’t read versions", text: error, retry: { Task { await load(more: false) } })
+            } else if let error = page.problem {
+                Notice(title: "Couldn’t read versions", text: error, retry: { store.loadVersions(page, on: c) })
             } else {
                 Ring().frame(maxWidth: .infinity).padding(.top, 160)
             }
         }
-        .task(id: c.id) { await load(more: false) }
-    }
-
-    private func load(more: Bool) async {
-        guard store.capabilities.remoteFiles else { return }
-        loadingMore = more
-        defer { loadingMore = false }
-        do {
-            list = try await store.versions(c.id, more: more)
-            error = nil
-        } catch {
-            if !more { self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription }
-        }
+        .onChange(of: c.target, initial: true) { _, _ in store.loadVersions(page, on: c) }
+        .onDisappear { page.clear() }
     }
 }
 
@@ -89,12 +77,12 @@ struct CoreVersionView: View {
     @Environment(AppStore.self) private var store
     var cid: String
     var id: String
-    @State private var v: VersionInfo?
-    @State private var error: String?
+    @State private var page = PageRead<AppStore.VersionKey, VersionInfo>()
 
     var body: some View {
+        let selection = store.directory.computer(cid)?.target.map { AppStore.VersionKey(target: $0, id: id) }
         Group {
-            if let v {
+            if page.key == selection, let v = page.value {
                 List {
                     Section {
                         VStack(alignment: .leading, spacing: 8) {
@@ -117,18 +105,15 @@ struct CoreVersionView: View {
                     }
                 }
                 .navigationTitle(v.time)
-            } else if let error {
+            } else if let error = page.problem {
                 ContentUnavailableView("Couldn’t Read This Version", systemImage: "exclamationmark.triangle", description: Text(error))
             } else {
                 ProgressView()
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: id) {
-            guard store.capabilities.remoteFiles else { return }
-            do { v = try await store.version(cid, id: id) }
-            catch { self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription }
-        }
+        .onChange(of: selection, initial: true) { _, next in store.loadVersion(page, for: next) }
+        .onDisappear { page.clear() }
     }
 }
 

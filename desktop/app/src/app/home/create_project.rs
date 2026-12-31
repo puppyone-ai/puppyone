@@ -20,7 +20,10 @@ use crate::{
     },
 };
 use po_client::application::computers::cloud::{
-    creation::{CreateProject as CloudProject, Destination as CloudDestination, SetupError as CloudCreateError},
+    creation::{
+        CreateProject as CloudProject, CreationIntent, CreationProblem,
+        Destination as CloudDestination, SetupError as CloudCreateError,
+    },
     projects::creatable_organizations as creatable_teams,
 };
 use std::path::Path;
@@ -51,9 +54,8 @@ pub(in crate::app) struct CreateProject {
     pub(in crate::app) audience: Audience,
     /// The team chosen among several; the first one otherwise.
     pub(in crate::app) team: Option<String>,
-    /// `cloudOperationRef`: `(space and name, operation)`; a retry of the
-    /// same project repeats its operation, so the Cloud makes it once.
-    pub(in crate::app) cloud_operation: Option<(String, String)>,
+    /// An unchanged project keeps the operation across explicit retries.
+    pub(in crate::app) cloud_operation: Option<CreationIntent>,
     pub(in crate::app) submitting: bool,
     /// The hidden settings under a Cloud project's space are shown.
     pub(in crate::app) advanced_open: bool,
@@ -116,18 +118,6 @@ fn operation(current: &mut Option<(String, String)>, space: &str, name: &str) ->
         .map(|(_, id)| id.clone())
         .unwrap_or_default()
 }
-/// What the server's answer means to the person creating it.
-fn create_error(error: &po_client::cloud_access::services::Error) -> String {
-    use po_client::cloud_access::services::Error;
-    match error {
-        Error::Status(401) => tr("cloud.auth.signInRequired").into(),
-        Error::ProjectLimitReached => tr("cloud.catalog.projectLimitReached").into(),
-        Error::Status(403) => tr("cloud.initialize.permissionDenied").into(),
-        Error::Unavailable => tr("cloud.message.connection-unreachable").into(),
-        _ => tr("cloud.catalog.createFailed").into(),
-    }
-}
-
 /// `requireProjectName`.
 fn validate_name(value: &str) -> Result<&str, String> {
     templates::require_project_name(value)
@@ -514,7 +504,11 @@ impl Homepage {
                 cx.notify();
                 return;
             };
-            let id = operation(&mut create.cloud_operation, &space, &name);
+            let intent = CreationIntent::prepare(
+                create.cloud_operation.as_ref(), Some(&space), &name, "", "",
+            );
+            let id = intent.operation.clone();
+            create.cloud_operation = Some(intent);
             let Some(creation) =
                 crate::features::cloud::current_memberships(cx).and_then(|store| {
                     CloudProject::prepare(
@@ -531,7 +525,7 @@ impl Homepage {
                 cx.notify();
                 return;
             };
-            let submitted = id.clone();
+            let submitted = id;
             let destination = creation.scope();
             let scope = crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b);
             let selected = space.clone();
@@ -552,7 +546,7 @@ impl Homepage {
                     if !create
                         .cloud_operation
                         .as_ref()
-                        .is_some_and(|(_, id)| id == &submitted)
+                        .is_some_and(|intent| intent.operation == submitted)
                     {
                         return;
                     }
@@ -586,11 +580,9 @@ impl Homepage {
                             }
                         }
                         Err(CloudCreateError::Project(error)) => {
-                            create.error = Some(create_error(&error));
-                            if matches!(
-                                error,
-                                po_client::cloud_access::services::Error::ProjectLimitReached
-                            ) {
+                            let problem = CreationProblem::from(&error);
+                            create.error = Some(tr(problem.message_key()).into());
+                            if problem == CreationProblem::ProjectLimitReached {
                                 cx.emit(HomeEvent::ProjectLimit(selected));
                             }
                         }

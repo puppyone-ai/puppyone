@@ -130,12 +130,12 @@ impl SharedFolder {
 impl Mobile {
     pub async fn watch_file(
         &self,
-        computer_id: String,
+        target: crate::MachineTarget,
         path: String,
     ) -> Result<Arc<MobileFileWatch>, MobileError> {
         let shared = self.shared.clone();
         blocking(move || {
-            let (origin, ws) = cloud(&shared, computer_id)?;
+            let (origin, ws) = cloud(&shared, target)?;
             observe(origin, ws, path)
         })
         .await

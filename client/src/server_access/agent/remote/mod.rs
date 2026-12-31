@@ -4,6 +4,8 @@
 //! These ports adapt it to chat, opening a connection on demand.
 mod lazy;
 mod port;
+mod selection;
 
-pub use lazy::{LazyRemoteAgentSessionPort, RemoteSelection};
+pub use lazy::LazyRemoteAgentSessionPort;
 pub use port::RemoteAgentSessionPort;
+pub use selection::{RemoteSelection, ServerDraft, StarterPreference};

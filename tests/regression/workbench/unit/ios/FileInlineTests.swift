@@ -75,6 +75,32 @@ final class FileInlineTests: XCTestCase {
         XCTAssertTrue(store.cachedPreview(cid, path: path) === returned)
     }
 
+    func testRepeatedProjectIDDoesNotAdoptThePreviousEditorOrItsPendingPreview() async throws {
+        let backend = InlineWorkspace(writable: true)
+        let store = AppStore(backend: backend, preferences: Preferences.ephemeral())
+        var computer = try XCTUnwrap(store.directory.computers.first(where: { $0.isCloud }))
+        let path = ["notes.md"]
+        let cid = computer.id
+        store.workspace(cid).files.state = .ready
+        let old = try await store.previewSession(cid, path: path)
+        await old.start { try await store.fileWriter(cid, path: path, for: old) }
+        old.change("draft")
+        let gate = AsyncStream<Void>.makeStream()
+        backend.gate = gate.stream
+        let pending = Task { try await store.previewSession(cid, path: ["other.md"]) }
+        try await waitFor { backend.previewCount == 2 }
+        computer.target = MachineTarget(id: cid, kind: .cloud, admission: "replacement")
+        store.backendDidUpdateComputers([computer], spaces: [], loadState: .ready)
+        gate.continuation.finish()
+        let stale = try? await pending.value
+        XCTAssertNil(stale)
+        XCTAssertTrue(old.revoked)
+        await old.save()
+        XCTAssertEqual(backend.writes, 0)
+        XCTAssertNil(store.cachedPreview(cid, path: path))
+        XCTAssertNil(store.cachedPreview(cid, path: ["other.md"]))
+    }
+
     func testFileOpensInlineAndDockReturnsAfterTyping() async throws {
         try await exerciseFile(writable: true)
     }
@@ -191,13 +217,20 @@ private final class InlineWorkspace: Backend, FileBrowser {
     let fileAccount: String? = UUID().uuidString
 
     init(writable: Bool) { self.writable = writable }
-    var initialState: BackendInitialState { sample.initialState }
+    var initialState: BackendInitialState {
+        var state = sample.initialState
+        for index in state.computers.indices where state.computers[index].isCloud {
+            let id = state.computers[index].id
+            state.computers[index].target = MachineTarget(id: id, kind: .cloud, admission: "inline")
+        }
+        return state
+    }
     var account: any AccountService { sample }
     var directory: any ComputerDirectory { sample }
     var chats: any ChatService { sample }
     var files: (any FileBrowser)? { self }
     var screen: (any ScreenService)? { nil }
-    var agents: (any PersonalAgents)? { nil }
+    var agents: (any CloudAgentService)? { nil }
     var admin: (any ComputerAdmin)? { nil }
     var provisioning: (any ComputerProvisioning)? { nil }
     var chatEditing: (any ChatEditing)? { nil }
@@ -205,31 +238,30 @@ private final class InlineWorkspace: Backend, FileBrowser {
     var localContent: (any LocalContent)? { nil }
     func attach(sink: any BackendSink) { sample.attach(sink: sink) }
     func start() {}
-    func fileGrants() -> (read: Set<String>, write: Set<String>) { ([], []) }
-    func openFiles(computerId: String, again: Bool) -> FilesState { .ready }
-    func listFiles(computerId: String, path: String) async throws -> [FileEntry] { [] }
-    func readFile(computerId: String, path: String) async throws -> FileContent { throw AppStore.ServiceUnavailable() }
-    func versions(computerId: String, more: Bool) async throws -> VersionList { throw AppStore.ServiceUnavailable() }
-    func version(computerId: String, versionId: String) async throws -> VersionInfo { throw AppStore.ServiceUnavailable() }
+    func openFiles(target: MachineTarget, again: Bool) -> FilesState { .ready }
+    func listFiles(_ file: FileLocation) async throws -> [FileEntry] { [] }
+    func readFile(_ file: FileLocation) async throws -> FileContent { throw AppStore.ServiceUnavailable() }
+    func versions(target: MachineTarget, more: Bool) async throws -> VersionList { throw AppStore.ServiceUnavailable() }
+    func version(target: MachineTarget, versionId: String) async throws -> VersionInfo { throw AppStore.ServiceUnavailable() }
 
-    func preview(computerId: String, path: [String]) async throws -> MobileFilePreview {
+    func preview(_ file: FileLocation) async throws -> MobileFilePreview {
         previewCount += 1
         if let gate { for await _ in gate { break } }
-        return MobileFilePreview(content: .text(text: text, kind: "markdown", language: nil), editor: .markdown,
+        return MobileFilePreview(content: .text(text: text, kind: "markdown", language: nil), editor: .markdown, maxBytes: 4096,
                           readOnlyReason: writable ? nil : "Read only")
     }
 
-    func watchFile(computerId: String, path: [String]) async throws -> any FileWatch {
+    func watchFile(_ file: FileLocation) async throws -> any FileWatch {
         let current = InlineWatch()
         if watch != nil { current.signal() }
         watch = current
         return current
     }
 
-    func edit(computerId: String, path: [String]) async throws -> FileWriter {
+    func edit(_ file: FileLocation) async throws -> FileWriter {
         opens += 1
         guard writable else { throw AppStore.ServiceUnavailable() }
-        return FileWriter(base: text) { base, next in
+        return FileWriter(base: text, maxBytes: 4096) { base, next in
             guard self.text == base else { return .conflict(current: self.text) }
             self.writes += 1
             self.text = next

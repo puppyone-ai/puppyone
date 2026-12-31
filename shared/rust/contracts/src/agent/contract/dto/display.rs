@@ -276,6 +276,28 @@ pub struct Turn {
     pub recovery: Option<TurnRecovery>,
 }
 
+impl Turn {
+    /// Partial and legacy frames can report the outcome before the end cursor.
+    pub fn is_terminal(&self) -> bool {
+        self.completed_at_sequence.is_some()
+            || matches!(
+                self.status.as_str(),
+                "completed"
+                    | "failed"
+                    | "interrupted"
+                    | "cancelled"
+                    | "canceled"
+                    | "stopped"
+                    | "succeeded"
+                    | "outcome-unknown"
+            )
+    }
+
+    pub fn is_queued(&self) -> bool {
+        self.status == "queued" && !self.is_terminal()
+    }
+}
+
 /// The fields every part has (`AgentPartBase`) and those its kind adds.
 /// `kind` says which apply: `user` and `assistant` carry text; the
 /// activity kinds carry an [`Activity`]; `turn-summary` a duration and
@@ -627,18 +649,7 @@ impl AgentProjection {
             .as_deref()
             .filter(|id| !id.is_empty())?;
         if let Some(turn) = self.turns.iter().rev().find(|t| t.id == id)
-            && (turn.completed_at_sequence.is_some()
-                || matches!(
-                    turn.status.as_str(),
-                    "completed"
-                        | "failed"
-                        | "interrupted"
-                        | "cancelled"
-                        | "canceled"
-                        | "stopped"
-                        | "succeeded"
-                        | "outcome-unknown"
-                ))
+            && turn.is_terminal()
         {
             return None;
         }

@@ -1,10 +1,36 @@
 //! Chat directory rules shared by native clients. The Server enforces the
 //! real grant. Presentation uses the confirmed folder label, never a path.
+mod reconcile;
+pub use reconcile::{DirectoryStatus, SessionAnchor, SessionPlacement, reconcile};
+
 use crate::agent::contract::{
     chat_directory::{ChatKey, DirectoryChanges, ProjectDirectory, ProjectEdit},
     session_port::SessionPortError,
 };
+use std::time::Duration;
 use tokio::sync::watch::Receiver;
+
+/// Each grant follows its own clock. A whole-computer subscription wakes
+/// on a project change. A single folder never observes other projects, so
+/// it also needs a bounded refresh while it is visible.
+#[derive(Default)]
+pub struct DirectoryRefresh {
+    delay: Duration,
+}
+
+impl DirectoryRefresh {
+    const MAX_WAIT: Duration = Duration::from_secs(30);
+
+    pub fn loaded(&mut self, single_folder: bool) -> Option<Duration> {
+        self.delay = Duration::ZERO;
+        single_folder.then_some(Self::MAX_WAIT)
+    }
+
+    pub fn retry(&mut self) -> Duration {
+        self.delay = (self.delay * 2).clamp(Duration::from_secs(1), Self::MAX_WAIT);
+        self.delay
+    }
+}
 
 /// The directory is available before any chat has been mounted. Keep the
 /// small read/change contract separate from an active conversation's port.

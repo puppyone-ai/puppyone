@@ -6,6 +6,7 @@ use po_client::server_access::screen::ScreenClient;
 pub(super) struct Personal {
     account: Binding,
     device: String,
+    admission: String,
     client: ScreenClient,
     pub(super) display: Mutex<Option<String>>,
     pub(super) displays: Mutex<Vec<String>>,
@@ -13,9 +14,9 @@ pub(super) struct Personal {
 }
 
 impl Personal {
-    pub(super) fn new(shared: &Shared, id: &str) -> Result<Self, MobileError> {
-        let device = id
-            .strip_prefix("device:")
+    pub(super) fn new(shared: &Shared, target: &crate::MachineTarget) -> Result<Self, MobileError> {
+        let device = target
+            .device_id()
             .ok_or(MobileError::Configuration)?
             .to_owned();
         let account = shared
@@ -33,6 +34,7 @@ impl Personal {
         let peer = Self {
             account,
             device,
+            admission: target.admission.clone(),
             client,
             display: Mutex::default(),
             displays: Mutex::default(),
@@ -56,9 +58,10 @@ impl Personal {
     }
 
     pub(super) fn current(&self, shared: &Shared) -> bool {
-        shared.broker.signed_in_binding().as_ref() == Some(&self.account)
-            && shared
-                .places()
+        let state = shared.places();
+        state.belongs_to(&self.account)
+            && state.peers.admission(&self.device) == Some(&self.admission)
+            && state
                 .peers
                 .peer(&self.device)
                 .is_some_and(|p| ScreenClient::for_device(p.device).as_ref() == Some(&self.client))

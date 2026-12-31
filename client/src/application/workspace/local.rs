@@ -357,7 +357,7 @@ pub(crate) fn encode_with_roundtrip_guard(
     bom: bool,
     line_ending: LineEnding,
 ) -> Result<Vec<u8>> {
-    if text.len() > MAX_TEXT_BYTES || text.contains(['\0', '\r']) {
+    if !super::editor::accepts_text(text, MAX_TEXT_BYTES) {
         return Err(crate::localization::t("native.workspace.invalidText").into());
     }
     if encoding.is_lossy() {

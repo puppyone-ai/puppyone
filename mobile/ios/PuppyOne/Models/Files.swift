@@ -7,10 +7,38 @@ struct FileNode: Decodable, Hashable, Identifiable {
     var kids: [FileNode]?
     var id: String { n }
     var isFolder: Bool { kids != nil }
-    var ext: String { n.contains(".") ? String(n.split(separator: ".").last!).lowercased() : "" }
     var itemCount: String {
         let c = kids?.count ?? 0
         return "\(c) item\(c == 1 ? "" : "s")"
+    }
+}
+
+func pathComponents(_ path: String) -> [String] { path.split(separator: "/").map(String.init) }
+
+/// One file or folder as Explore lists it.
+struct FileItem: Hashable, Identifiable {
+    var name: String
+    /// The tile: `folder`, `folder-empty`, or the format registry's kind.
+    var kind: String
+    var folder: Bool
+    var when: String
+    var grant: String? = nil
+    var id: String { grant ?? name }
+}
+
+extension FileItem {
+    init(core e: FileEntry) {
+        name = e.name
+        folder = e.folder
+        kind = e.folder ? (e.empty == true ? "folder-empty" : "folder") : e.kind
+        when = e.modifiedText
+    }
+
+    init(sample n: FileNode) {
+        name = n.n
+        folder = n.isFolder
+        kind = n.isFolder ? ((n.kids ?? []).isEmpty ? "folder-empty" : "folder") : fileDisplayKind(name: n.n)
+        when = n.d
     }
 }
 
@@ -69,4 +97,24 @@ struct FileBody: Decodable, Hashable {
     var kind: String           // html, md, code
     var blocks: [Block]?
     var lines: [String]?
+}
+
+/// Selected before dispatch, including the folder admissions displayed by
+/// the directory. Only the provider-facing path drops the personal grant ID.
+struct FileLocation: Equatable, Sendable {
+    let target: MachineTarget
+    let path: [String]
+    let read: String?
+    let write: String?
+
+    init?(_ computer: Computer?, path: [String]) {
+        guard let computer, let target = computer.target else { return nil }
+        self.target = target
+        self.path = path
+        read = path.first.flatMap { computer.readAdmissions[$0] }
+        write = path.first.flatMap { computer.writeAdmissions[$0] }
+        if target.kind == .device, !path.isEmpty, read == nil { return nil }
+    }
+
+    var relativePath: String { path.dropFirst(target.kind == .device ? 1 : 0).joined(separator: "/") }
 }

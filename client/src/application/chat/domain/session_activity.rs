@@ -1,6 +1,7 @@
 //! Resolve one session observation before deriving badges, controls or waits.
 //! A status-only port can lead the display during admission. A named Server
 //! outcome, unlike a coarse idle hint, can retire a stale matching cursor.
+use super::interactions::InteractionTurn;
 use crate::agent::contract::dto::AgentProjection;
 use crate::agent::contract::session_port::SessionStatus;
 
@@ -24,19 +25,17 @@ impl<'a> SessionActivity<'a> {
             _ if displayed.is_some() => (true, displayed),
             _ => (status.running, None),
         };
-        let same_turn = |id: &str| {
-            run_id.is_none_or(|active| id == active || (id.is_empty() && displayed == run_id))
-        };
+        let scope = InteractionTurn::resolve(display, run_id);
         let retiring = status.observed_run.is_some() && !running;
         Self {
             running,
             run_id,
             approval: !retiring
                 && (status.waiting_approval
-                    || display.approvals.iter().any(|a| same_turn(&a.turn_id))),
+                    || display.approvals.iter().any(|a| scope.includes(&a.turn_id))),
             question: !retiring
                 && (status.waiting_question
-                    || display.questions.iter().any(|q| same_turn(&q.turn_id))),
+                    || display.questions.iter().any(|q| scope.includes(&q.turn_id))),
         }
     }
 }

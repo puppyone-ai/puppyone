@@ -47,8 +47,8 @@ struct SettingsView: View {
             Section {
                 Picker("Appearance", selection: $preferences.appearance) { ForEach(Appearance.allCases, id: \.self) { Text($0.rawValue) } }
                 NavigationLink(value: Route.computers) { LabeledContent("Computers", value: "\(store.directory.computers.count)") }
-                if store.hasAccessDevices {
-                    NavigationLink("Device Access") { AccessDevicesView() }
+                if let access = store.deviceAccess {
+                    NavigationLink("Device Access") { AccessDevicesView(access: access) }
                         .accessibilityIdentifier("device-access")
                 }
             }

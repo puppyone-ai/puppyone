@@ -85,12 +85,15 @@ fn turns_apply_core_visibility_tool_folding_and_markdown_parsing() {
     projection.rows = rows;
 
     let mut cache = TurnCache::default();
-    let (result, initial) = cache.project(&projection, true);
+    let (result, initial) = cache.project(None, &projection, true);
     assert_eq!(initial.len(), result.len());
-    let (same, diff) = cache.project(&projection, false);
+    let (same, diff) = cache.project(None, &projection, false);
     assert!(diff.is_empty());
     assert!(Arc::ptr_eq(&same[0], &result[0]));
-    assert_eq!(cache.project(&projection, true).1.len(), initial.len());
+    assert_eq!(
+        cache.project(None, &projection, true).1.len(),
+        initial.len()
+    );
     assert_eq!(result.len(), 1);
     let t = &result[0];
     assert_eq!(t.prompt, "Inspect files and run tests");
@@ -112,21 +115,6 @@ fn turns_apply_core_visibility_tool_folding_and_markdown_parsing() {
             .iter()
             .any(|b| matches!(b, MdBlockInfo::Table { .. }))
     );
-}
-
-fn turn_asking(prompt: &str) -> TurnInfo {
-    TurnInfo {
-        id: format!("t-{prompt}"),
-        prompt: prompt.into(),
-        sender: None,
-        steps: Vec::new(),
-        answer: String::new(),
-        answer_blocks: Vec::new(),
-        running: true,
-        status: "running".into(),
-        started_at_ms: None,
-        duration_ms: None,
-    }
 }
 
 /// A failed turn tells the phone why, in the same words desktop uses;
@@ -151,62 +139,6 @@ fn a_failed_turn_tells_the_phone_why() {
     );
     state.exceptional_state = None;
     assert_eq!(turn_ending(&state), None);
-}
-
-fn sent(text: &str, after: usize) -> Option<Sent> {
-    Some(Sent {
-        text: text.into(),
-        after,
-        error: None,
-    })
-}
-
-#[test]
-fn a_sent_message_shows_until_its_turn_arrives() {
-    let earlier = vec![turn_asking("hi")];
-    let mut slot = sent("hi", 1);
-    // Waking the computer: only the earlier "hi" is there.
-    assert_eq!(
-        settle_sent(&mut slot, true, false, &earlier),
-        (Some("hi".into()), None)
-    );
-    // The machine has it: its own turn, asking the same.
-    let arrived = vec![turn_asking("hi"), turn_asking(" hi ")];
-    assert_eq!(settle_sent(&mut slot, true, false, &arrived), (None, None));
-    assert!(slot.is_none());
-}
-
-#[test]
-fn a_message_that_could_not_go_stays_with_why() {
-    let mut slot = sent("fix the build", 0);
-    // The computer's Host never came: the client holds the error.
-    assert_eq!(
-        settle_sent(&mut slot, false, true, &[] as &[TurnInfo]),
-        (Some("fix the build".into()), None)
-    );
-    // Refused before it went out: the message carries its own error.
-    slot.as_mut().unwrap().error = Some("Not signed in.".into());
-    assert_eq!(
-        settle_sent(&mut slot, false, false, &[] as &[TurnInfo]),
-        (Some("fix the build".into()), Some("Not signed in.".into()))
-    );
-    assert!(slot.is_some());
-}
-
-#[test]
-fn a_turn_worded_differently_still_replaces_the_message_once_sent() {
-    let mut slot = sent("make it faster", 0);
-    let reworded = vec![turn_asking("[Phone] make it faster")];
-    // Still sending: it may not be ours yet.
-    assert_eq!(
-        settle_sent(&mut slot, true, false, &reworded).0.as_deref(),
-        Some("make it faster")
-    );
-    // Sent, nothing failed, and the display grew: that turn is it.
-    assert_eq!(
-        settle_sent(&mut slot, false, false, &reworded),
-        (None, None)
-    );
 }
 
 mod live_chat_tests {
@@ -420,10 +352,131 @@ mod live_chat_tests {
             cache: Mutex::default(),
             controller,
             closed,
-            sent: Mutex::new(None),
             reach: Arc::new(Mutex::new(None)),
         };
         (chat, forward)
+    }
+
+    #[test]
+    fn an_approval_patch_tracks_its_turn_through_queueing_reordering_and_reused_ids() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/mobile-chat.json")).unwrap();
+        let port = FakeSessionPort::new();
+        let source = po_contracts::agent::contract::display_types::AgentDisplay::from_value(
+            &fixture["display"],
+        )
+        .unwrap();
+        *port.projection.lock().unwrap() = AgentProjection::project(&source, None).unwrap();
+        {
+            let mut status = port.status.lock().unwrap();
+            status.running = true;
+            status.pending_request_id = Some(fixture["pending"]["id"].as_str().unwrap().into());
+            status.pending_prompt = Some(fixture["pending"]["prompt"].as_str().unwrap().into());
+        }
+        let events = CountingChatEvents::new();
+        let (chat, forward) = make_live_chat(port.clone(), events.clone());
+        assert!(events.wait_until(Duration::from_secs(5), || chat.info().approval.is_some()));
+        let full = chat.read_update(0);
+        assert_eq!(full.info.progress, ChatProgress::Approval);
+        assert_eq!(
+            full.info.activity_row_id.as_deref(),
+            fixture["activityRowId"].as_str()
+        );
+        let a = full.info.approval.unwrap();
+        assert_eq!(
+            serde_json::json!({
+                "turnId": a.turn_id, "actionId": a.action_id, "title": a.title,
+                "canAllowOnce": a.can_allow_once, "canAllowAlways": a.can_allow_always,
+                "canDeny": a.can_deny, "resolving": a.resolving
+            }),
+            fixture["approval"]
+        );
+        let rows: Vec<_> = full
+            .info
+            .turns
+            .iter()
+            .map(|t| {
+                serde_json::json!({
+                    "id":t.id, "prompt":t.prompt, "running":t.running, "queued":t.queued
+                })
+            })
+            .collect();
+        assert_eq!(serde_json::json!(rows), fixture["turns"]);
+        let out = full.info.outgoing.unwrap();
+        assert_eq!(
+            serde_json::json!({"id":out.id,"prompt":out.prompt}),
+            fixture["outgoing"]
+        );
+        assert_eq!(out.delivery, MessageDelivery::Sending);
+        chat.approve(a.action_id.clone(), ApprovalDecision::Always);
+        {
+            let mut projection = port.projection.lock().unwrap();
+            Arc::make_mut(&mut projection.approvals[1]).reply_status =
+                Some("outcome-unknown".into());
+        }
+        port.notify();
+        let patch = chat.read_update(full.revision);
+        assert!(!patch.reset && patch.info.turns.is_empty());
+        assert!(patch.info.approval.unwrap().resolving);
+        chat.approve(a.action_id.clone(), ApprovalDecision::Once);
+        {
+            let mut display = port.projection.lock().unwrap();
+            display.turns.reverse();
+            display.running_turn_id = Some("t1".into());
+            Arc::make_mut(&mut display.turns[0]).status = "running".into();
+            Arc::make_mut(&mut display.turns[1]).status = "completed".into();
+            Arc::make_mut(&mut display.parts[1]).submission_id = Some("second".into());
+            let request = Arc::make_mut(&mut display.approvals[1]);
+            request.reply_status = None;
+            request.turn_id = "t1".into();
+        }
+        port.notify();
+        let reordered = chat.read_update(patch.revision);
+        assert_eq!(reordered.order, ["t1", "t0"]);
+        assert_eq!(reordered.info.activity_row_id.as_deref(), Some("t1"));
+        assert!(!reordered.reset && reordered.info.outgoing.is_none());
+        let new = reordered.info.approval.unwrap();
+        assert_ne!(new.action_id, a.action_id);
+        chat.approve(a.action_id, ApprovalDecision::Once);
+        // A recycled request ID on this same turn is still a different action.
+        Arc::make_mut(&mut port.projection.lock().unwrap().approvals[1]).sequence += 1;
+        port.notify();
+        let renewed = chat.read_update(reordered.revision);
+        assert!(!renewed.reset && renewed.info.turns.is_empty());
+        let replacement = renewed.info.approval.unwrap();
+        assert_ne!(new.action_id, replacement.action_id);
+        chat.approve(new.action_id, ApprovalDecision::Once);
+        chat.approve(replacement.action_id, ApprovalDecision::Deny);
+        assert!(events.wait_until(Duration::from_secs(5), || {
+            !port.controls.lock().unwrap().is_empty()
+        }));
+        {
+            let controls = port.controls.lock().unwrap();
+            assert_eq!(controls.len(), 1);
+            assert_eq!(controls[0].0, "t1");
+            assert!(matches!(&controls[0].1,
+                SessionControlAction::ResolveApproval { decision: Some(id), allow: false, .. } if id == "cancel"));
+        }
+        {
+            let mut display = port.projection.lock().unwrap();
+            display.turns.pop();
+            display.approvals.clear();
+            display.running_turn_id = None;
+            Arc::make_mut(&mut display.turns[0]).status = "queued".into();
+        }
+        port.notify();
+        let deleted = chat.read_update(renewed.revision);
+        assert_eq!(deleted.order, ["t1"]);
+        assert_eq!(deleted.info.progress, ChatProgress::Queued);
+        assert_eq!(deleted.info.activity_row_id.as_deref(), Some("t1"));
+        assert!(deleted.info.approval.is_none());
+        let reset = chat.read_update(full.revision);
+        assert!(reset.reset);
+        assert_eq!(reset.order, deleted.order);
+        assert_eq!(reset.info.turns.len(), 1);
+        chat.leave();
+        drop(chat);
+        forward.join().unwrap();
     }
 
     #[test]
@@ -470,11 +523,18 @@ mod live_chat_tests {
         let info = chat.info();
         assert_eq!(info.session_id.as_deref(), Some("sess-1"));
         assert_eq!(info.title.as_deref(), Some("Bridge chat"));
-        assert_eq!(info.pending_prompt.as_deref(), Some("Check status"));
+        assert_eq!(
+            info.outgoing.as_ref().map(|m| m.prompt.as_str()),
+            Some("Check status")
+        );
         assert!(info.running);
-        assert!(info.teammate, "owner != current_user should mark teammate");
+        assert!(
+            !info.read_only,
+            "a port without takeover does not imply read-only"
+        );
         let approval = info.approval.expect("projected approval");
-        assert_eq!(approval.request_id, "req-1");
+        assert_eq!(approval.turn_id, "turn-live");
+        assert_eq!(info.progress, ChatProgress::Approval);
         assert_eq!(approval.title, "Run deploy");
         assert_eq!(approval.command.as_deref(), Some("cargo test"));
         assert!(approval.can_allow_always);
@@ -488,7 +548,7 @@ mod live_chat_tests {
         let lost = chat.read_update(initial.revision);
         assert!(lost.reset);
         assert_eq!(lost.info.turns[0].id, "turn-live");
-        chat.approve("req-1".into(), ApprovalDecision::Once);
+        chat.approve(approval.action_id, ApprovalDecision::Once);
         assert!(
             port.controls.lock().unwrap().is_empty(),
             "queued decisions cannot be replayed"
@@ -531,12 +591,14 @@ mod live_chat_tests {
             assert!(events.wait_until(Duration::from_secs(5), || {
                 let info = chat.info();
                 !info.stopping
-                    && info
-                        .approval
-                        .is_some_and(|a| a.request_id == request_id && !a.resolving)
+                    && info.approval.is_some_and(|a| {
+                        a.action_id == action_id(&port.projection.lock().unwrap().approvals[0])
+                            && !a.resolving
+                    })
             }));
             chat.approve("stale-request".into(), decision);
-            chat.approve(request_id.into(), decision);
+            let action = chat.info().approval.unwrap().action_id;
+            chat.approve(action, decision);
             assert!(events.wait_until(Duration::from_secs(5), || {
                 port.controls.lock().unwrap().iter().any(|(_, action)| {
                     matches!(action, SessionControlAction::ResolveApproval { call_id, .. }
@@ -544,6 +606,14 @@ mod live_chat_tests {
                 })
             }));
         }
+        // An accepted transport receipt must cover the gap before the next
+        // display. A second tap on the unchanged card must not dispatch.
+        assert!(events.wait_until(Duration::from_secs(5), || {
+            !chat.controller.snapshot().resolving
+        }));
+        let waiting = chat.info().approval.unwrap();
+        assert!(waiting.resolving);
+        chat.approve(waiting.action_id, ApprovalDecision::Once);
         let decisions: Vec<(String, bool, Option<String>)> = port
             .controls
             .lock()
@@ -570,13 +640,50 @@ mod live_chat_tests {
         assert!(events.wait_until(Duration::from_secs(5), || {
             chat.info().error.as_deref() == Some("submit rejected")
         }));
+        let failed = chat.info().outgoing.unwrap();
+        assert_eq!(failed.prompt, "Will fail");
+        assert_eq!(failed.delivery, MessageDelivery::Refused);
+        let old = failed.retry_id.unwrap();
         chat.dismiss_error();
         assert_eq!(chat.info().error, None);
+        assert!(chat.retry_refused(old.clone()).is_err());
+
+        // Retry preserves the structured reference and consumes only this
+        // refusal. Never send the rendered "@..." preview as the new draft.
+        chat.send_workspace_files("Review".into(), vec!["Docs/My File.md".into()])
+            .unwrap();
+        assert!(events.wait_until(Duration::from_secs(5), || {
+            chat.info()
+                .outgoing
+                .is_some_and(|item| item.retry_id.is_some())
+        }));
+        let retry = chat.info().outgoing.unwrap().retry_id.unwrap();
+        assert!(chat.retry_refused(old).is_err());
+        port.fail_submit.store(false, Ordering::SeqCst);
+        let count = port.submitted.lock().unwrap().len();
+        chat.retry_refused(retry.clone()).unwrap();
+        assert!(chat.retry_refused(retry).is_err());
+        assert!(events.wait_until(Duration::from_secs(5), || {
+            port.submitted.lock().unwrap().len() == count + 1
+        }));
+        {
+            let sent = port.submitted.lock().unwrap();
+            assert_eq!(sent[count].workspace_mentions(), vec!["Docs/My File.md"]);
+            assert_eq!(
+                sent[count].parts[0],
+                InputPart::Text {
+                    text: "Review".into()
+                }
+            );
+        }
 
         // leave() marks closed, unsubscribes wake, closes the port session, and stops forwarding events.
         assert!(port.wake.lock().unwrap().is_some());
         chat.leave();
         assert!(chat.closed.load(Ordering::SeqCst));
+        let retired = chat.info();
+        assert!(retired.read_only);
+        assert!(retired.activity_row_id.is_none() && retired.approval.is_none());
         assert!(port.wake_unsubscribed.load(Ordering::SeqCst));
         assert!(port.session_closed.load(Ordering::SeqCst));
         let invocations_after_leave = port.wake_invocations.load(Ordering::SeqCst);

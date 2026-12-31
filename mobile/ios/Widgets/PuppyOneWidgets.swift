@@ -36,10 +36,14 @@ struct AgentLiveActivity: Widget {
                             Text("\(ctx.attributes.agentName) wants to run").font(.headline)
                             Text(s.command ?? "").font(.system(.footnote, design: .monospaced)).foregroundStyle(.white.opacity(0.62)).lineLimit(1)
                             HStack(spacing: 10) {
-                                Button(intent: DenyIntent(chatId: ctx.attributes.chatId, requestId: request)) { Text("Deny").frame(maxWidth: .infinity) }
-                                    .tint(.white.opacity(0.16))
-                                Button(intent: AllowIntent(chatId: ctx.attributes.chatId, requestId: request)) { Text("Allow Once").frame(maxWidth: .infinity) }
-                                    .tint(.blue)
+                                if s.canDeny == true {
+                                    Button(intent: DenyIntent(chatId: ctx.attributes.chatId, requestId: request)) { Text("Deny").frame(maxWidth: .infinity) }
+                                        .tint(.white.opacity(0.16))
+                                }
+                                if s.canAllowOnce == true {
+                                    Button(intent: AllowIntent(chatId: ctx.attributes.chatId, requestId: request)) { Text("Allow Once").frame(maxWidth: .infinity) }
+                                        .tint(.blue)
+                                }
                             }
                             .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
                             .padding(.top, 10)
@@ -88,8 +92,12 @@ private struct LockScreenView: View {
             if s.state == "approval", let request = s.requestId {
                 Text(s.command ?? "").font(.system(.footnote, design: .monospaced)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                 HStack(spacing: 10) {
-                    Button(intent: DenyIntent(chatId: ctx.attributes.chatId, requestId: request)) { Text("Deny").frame(maxWidth: .infinity) }.tint(.white.opacity(0.16))
-                    Button(intent: AllowIntent(chatId: ctx.attributes.chatId, requestId: request)) { Text("Allow Once").frame(maxWidth: .infinity) }.tint(.blue)
+                    if s.canDeny == true {
+                        Button(intent: DenyIntent(chatId: ctx.attributes.chatId, requestId: request)) { Text("Deny").frame(maxWidth: .infinity) }.tint(.white.opacity(0.16))
+                    }
+                    if s.canAllowOnce == true {
+                        Button(intent: AllowIntent(chatId: ctx.attributes.chatId, requestId: request)) { Text("Allow Once").frame(maxWidth: .infinity) }.tint(.blue)
+                    }
                 }
                 .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
             } else {

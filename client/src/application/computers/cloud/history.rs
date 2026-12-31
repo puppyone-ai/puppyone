@@ -25,6 +25,8 @@ pub struct SessionList {
     pub registration: Option<Option<String>>,
     /// A failure to finish paging cannot publish a partial directory.
     pub rows: Option<Vec<ServerChatSessionRecord>>,
+    /// An access refusal must withdraw cached data, including open rows.
+    pub denied: bool,
 }
 
 /// Read status and paginated history without waking compute or probing CLIs.
@@ -66,6 +68,7 @@ pub fn list_sessions(
         rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
         Ok(rows)
     });
+    let refused = result.as_ref().err().is_some_and(denied);
     let rows = match result {
         Ok(rows) => Some(rows),
         Err(error) if denied(&error) => Some(vec![]),
@@ -76,6 +79,7 @@ pub fn list_sessions(
         observation,
         registration,
         rows,
+        denied: refused,
     }
 }
 

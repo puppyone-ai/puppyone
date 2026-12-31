@@ -2,7 +2,6 @@ package ai.puppyone.mobile.ui
 
 import ai.puppyone.mobile.R
 import ai.puppyone.mobile.model.Agent
-import ai.puppyone.mobile.model.agentKey
 import ai.puppyone.mobile.model.Chat
 import ai.puppyone.mobile.model.ChatState
 import ai.puppyone.mobile.model.Computer
@@ -15,7 +14,6 @@ import ai.puppyone.mobile.model.Store
 import ai.puppyone.mobile.model.Turn
 import ai.puppyone.mobile.model.clock
 import ai.puppyone.mobile.model.fmtSeconds
-import android.content.ClipData
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -78,10 +76,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,8 +85,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -98,7 +92,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -110,22 +103,23 @@ fun ChatScreen(store: Store, id: String) {
     }
     val ch = store.chat(id) ?: return
     val c = store.computer(ch.c) ?: return
+    LaunchedEffect(c.id, c.target, store.cloudAgents.connected) { store.cloudAgents.refresh(c.id) }
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var agentSheet by remember { mutableStateOf(false) }
     var attachSheet by remember { mutableStateOf(false) }
     var timeline by remember { mutableStateOf<Turn?>(null) }
-    var approvalDismissed by remember(ch.turns.lastOrNull()?.ask) { mutableStateOf(false) }
-    var draft by rememberSaveable(id) { mutableStateOf("") }
-    val attachments = remember(id) { mutableStateListOf<String>() }
-    val clipboard = LocalClipboard.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val activity = ch.activityTurn
+    var approvalDismissed by remember(ch.approvalId, activity?.ask?.cmd) { mutableStateOf(false) }
+    val reply = remember(store, id) { store.replyDraft(id) }
+    var draft by reply.text
+    val attachments = reply.attachments
     val list = rememberLazyListState()
     val expanded = store.screenExpanded && store.screenChat?.id == id
     val panel = panelHeight(LocalConfiguration.current.screenWidthDp.dp)
 
-    LaunchedEffect(ch.turns.size, ch.turns.lastOrNull()?.steps?.size, ch.turns.lastOrNull()?.a?.size) {
+    LaunchedEffect(ch.turns.size, activity?.id, activity?.steps?.size, activity?.a?.size) {
         if (ch.turns.isNotEmpty()) list.animateScrollToItem(ch.turns.size)
     }
 
@@ -156,10 +150,6 @@ fun ChatScreen(store: Store, id: String) {
                         }, leadingIcon = { Sym(R.drawable.ms_folder_filled) })
                         if (c.isCloud) DropdownMenuItem({ Text("Show screen") }, { menu = false; store.screenExpanded = true },
                             leadingIcon = { Sym(R.drawable.ms_screenshot_monitor) })
-                        DropdownMenuItem({ Text("Copy link") }, {
-                            menu = false
-                            scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("chat", "https://puppyone.ai/c/${ch.id}"))) }
-                        }, leadingIcon = { Sym(R.drawable.ms_link) })
                         if (store.capabilities.chatEditing) HorizontalDivider()
                         if (store.capabilities.chatEditing) DropdownMenuItem({ Text("Delete") }, { menu = false; deleting = true }, leadingIcon = { Sym(R.drawable.ms_delete) })
                     }
@@ -168,25 +158,30 @@ fun ChatScreen(store: Store, id: String) {
         )
         Box(Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp)) {
-                if (ch.turns.isEmpty() && !store.isSample && !ch.id.startsWith("new-")) item {
+                if (ch.turns.isEmpty() && store.capabilities.remoteContent && ch.sessionId != null) item {
                     Box(Modifier.fillMaxWidth().padding(top = 160.dp), contentAlignment = Alignment.Center) { Spinner(28.dp) }
                 } else if (ch.turns.isEmpty()) item { EmptyChat(ch, c) }
                 items(ch.turns, key = { it.id }) { t ->
-                    TurnView(store, ch, c, t, last = t === ch.turns.last(), openTimeline = { timeline = t })
+                    TurnView(store, ch, c, t, active = t.id == activity?.id, openTimeline = { timeline = t })
                 }
                 item { Spacer(Modifier.height(1.dp)) }
             }
         }
         Column(Modifier.navigationBarsPadding().imePadding()) {
             StatusBanner(store, ch, c)
-            if (!store.isSample && ch.agent != Agent.PUPPY) {
-                store.agentsInfo(c.id)?.status?.let { status ->
-                    AgentSetupCard(store, c.id, status, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            if (store.cloudAgents.connected && ch.agent != Agent.PUPPY) {
+                AgentSetupCard(store, store.cloudAgents.info(c.id), ch.a, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            }
+            ch.error?.let { error ->
+                Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3, modifier = Modifier.weight(1f))
+                    ch.turns.firstNotNullOfOrNull { it.retryId }?.let { retry ->
+                        TextButton({ store.retryRefused(ch.id, retry) }) { Text("Retry") }
+                    }
                 }
             }
-            ch.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 3, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
-            if (ch.st == ChatState.APPROVAL && approvalDismissed) {
+            if (ch.approvalActions != null && approvalDismissed) {
                 Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().clickable { approvalDismissed = false }) {
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -196,7 +191,13 @@ fun ChatScreen(store: Store, id: String) {
                     }
                 }
             }
-            Composer(store, ch, draft, { draft = it }, attachments, pickAgent = { agentSheet = true }, attach = { attachSheet = true }) {
+            if (ch.needsAnswer) {
+                Text("Open this chat on your computer to answer the Agent’s question.",
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp))
+            }
+            if (ch.readOnly) {
+                Text("This chat is read-only.", modifier = Modifier.padding(16.dp))
+            } else Composer(store, ch, draft, { draft = it }, attachments, pickAgent = { agentSheet = true }, attach = { attachSheet = true }) {
                 if (store.send(ch.id, draft.trim(), attachments.toList())) {
                     draft = ""
                     attachments.clear()
@@ -205,7 +206,7 @@ fun ChatScreen(store: Store, id: String) {
         }
     }
 
-    if (ch.st == ChatState.APPROVAL && !approvalDismissed) ch.turns.lastOrNull()?.ask?.let { ask ->
+    if (ch.approvalActions != null && !approvalDismissed) activity?.ask?.let { ask ->
         val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet({ approvalDismissed = true }, sheetState = sheet) {
             Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
@@ -217,11 +218,22 @@ fun ChatScreen(store: Store, id: String) {
                     modifier = Modifier.padding(vertical = 16.dp).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp)).padding(14.dp))
                 Text(ask.d, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(24.dp))
-                Button({ store.decide(ch.id, Decision.ONCE, ch.approvalId) }, Modifier.fillMaxWidth().height(48.dp)) { Text("Allow once") }
-                Spacer(Modifier.height(8.dp))
-                if (ch.canAllowAlways) OutlinedButton({ store.decide(ch.id, Decision.ALWAYS, ch.approvalId) }, Modifier.fillMaxWidth().height(48.dp)) { Text("Always allow") }
-                Spacer(Modifier.height(8.dp))
-                TextButton({ store.decide(ch.id, Decision.DENY, ch.approvalId) }, Modifier.fillMaxWidth().height(48.dp)) { Text("Deny") }
+                val actions = ch.approvalActions ?: return@Column
+                if (actions.resolving) Text("Waiting for confirmation…")
+                if (actions.once) {
+                    Button({ store.decide(ch.id, Decision.ONCE, ch.approvalId) },
+                        Modifier.fillMaxWidth().height(48.dp), enabled = !actions.resolving) { Text("Allow once") }
+                }
+                if (actions.always) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton({ store.decide(ch.id, Decision.ALWAYS, ch.approvalId) },
+                        Modifier.fillMaxWidth().height(48.dp), enabled = !actions.resolving) { Text("Always allow") }
+                }
+                if (actions.deny) {
+                    Spacer(Modifier.height(8.dp))
+                    TextButton({ store.decide(ch.id, Decision.DENY, ch.approvalId) },
+                        Modifier.fillMaxWidth().height(48.dp), enabled = !actions.resolving) { Text("Deny") }
+                }
             }
         }
     }
@@ -242,8 +254,8 @@ private fun EmptyChat(ch: Chat, c: Computer) {
 }
 
 @Composable
-private fun TurnView(store: Store, ch: Chat, c: Computer, t: Turn, last: Boolean, openTimeline: () -> Unit) {
-    val working = last && ch.st == ChatState.WORKING
+private fun TurnView(store: Store, ch: Chat, c: Computer, t: Turn, active: Boolean, openTimeline: () -> Unit) {
+    val working = active && ch.st == ChatState.WORKING
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         // what you asked
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
@@ -381,23 +393,20 @@ private fun StatusBanner(store: Store, ch: Chat, c: Computer) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AgentSheet(store: Store, ch: Chat, dismiss: () -> Unit) {
-    LaunchedEffect(ch.c) {
-        if (!store.isSample) store.probeAgents(ch.c)
-    }
-    val info = if (!store.isSample) store.agentsInfo(ch.c) else null
+    val target = store.computer(ch.c)?.target?.takeIf { it.admission == ch.admission }
+    LaunchedEffect(target) { target?.let(store.cloudAgents::probe) }
+    val info = store.cloudAgents.info(ch.c)
     val selectedCli = if (ch.agent != Agent.PUPPY) info?.clis?.firstOrNull { it.id == ch.a } else null
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(bottom = 24.dp)) {
-            if (!store.isSample && ch.agent != Agent.PUPPY) {
-                info?.status?.let { status ->
-                    AgentSetupCard(store, ch.c, status, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-                }
+            if (store.cloudAgents.connected && ch.agent != Agent.PUPPY) {
+                AgentSetupCard(store, info, ch.a, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             }
             GroupHeader("Agent")
             if (store.computer(ch.c)?.personal == true) {
                 ListItem(headlineContent = { Text(ch.agent.label) }, leadingContent = { AgentMark(ch.agent, 24.dp) })
-            } else if (store.isSample) {
-                store.agents(ch.c).forEach { a ->
+            } else if (store.capabilities.localAgents.isNotEmpty()) {
+                store.capabilities.localAgents.forEach { a ->
                     ListItem(
                         headlineContent = { Text(a.label) },
                         leadingContent = { AgentMark(a, 24.dp) },
@@ -414,7 +423,7 @@ private fun AgentSheet(store: Store, ch: Chat, dismiss: () -> Unit) {
                     }
                 }
             } else {
-                val pinned = ch.sessionId != null || !ch.id.startsWith("new-") || ch.turns.isNotEmpty()
+                val pinned = ch.sessionId != null || ch.turns.isNotEmpty()
                 if (!pinned || ch.agent == Agent.PUPPY) ListItem(
                     headlineContent = { Text(Agent.PUPPY.label) },
                     leadingContent = { AgentMark(Agent.PUPPY, 24.dp) },
@@ -423,7 +432,7 @@ private fun AgentSheet(store: Store, ch: Chat, dismiss: () -> Unit) {
                 )
                 if (info != null && !info.unsupported) {
                     info.clis.forEach { cli ->
-                        val a = Agent.of(agentKey(cli.id))
+                        val a = Agent.of(cli.id)
                         if (pinned && a != ch.agent) return@forEach
                         ListItem(
                             headlineContent = { Text(cli.label) },

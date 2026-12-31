@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use po_contracts::agent::contract::activity_semantics::is_tool_activity;
-use po_contracts::agent::contract::dto::{AgentProjection, Part, Turn as SourceTurn};
+use po_contracts::agent::contract::dto::{AgentProjection, Approval, Part, Turn as SourceTurn};
 use po_contracts::agent::contract::reference_identity::normalize_agent_workspace_relative_path;
 #[cfg(test)]
 use po_contracts::agent::contract::session_port::AgentSessionPort;
@@ -25,13 +25,16 @@ use po_client::application::chat::domain::agent_tool_steps::{
     AgentToolStepSegment, agent_tool_step_segments_with, is_active_tool_status,
 };
 use po_client::application::chat::domain::error_presentation::present_turn_ending;
+use po_client::application::chat::domain::interactions::{negative_decision, offers_decision};
 use po_client::application::chat::domain::folding_policy::{FoldingPolicy, StepGroupKind};
 use po_client::application::chat::domain::stream_presentation::{
     heal_streaming_markdown_tail, split_streaming_blocks,
 };
 use po_client::application::chat::domain::transcript_rows::{STANDARD_CONTROL_SIZE, build_agent_timeline};
 use po_client::application::chat::domain::turn_timeline::{TimelineLane, classify_part_lane};
-use po_client::application::chat::session::{UnifiedSessionController, UnifiedSessionState};
+use po_client::application::chat::session::{
+    ActivityRow, Delivery, SessionProgress, UnifiedSessionController, UnifiedSessionState,
+};
 use po_client::application::computers::cloud::{
     AgentChoice, CloudComputerSessionPort, SERVER_PHASE, built_in_agent, cloud_agent,
 };
@@ -84,6 +87,7 @@ pub struct TurnInfo {
     /// The Agent's answer parsed by core's Markdown engine (`domain::markdown`).
     pub answer_blocks: Vec<MdBlockInfo>,
     pub running: bool,
+    pub queued: bool,
     /// `completed`, `failed`, `stopped`, … as the Cloud reports it.
     pub status: String,
     pub started_at_ms: Option<f64>,
@@ -92,14 +96,64 @@ pub struct TurnInfo {
 
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct ApprovalInfo {
-    pub request_id: String,
+    pub turn_id: String,
+    /// Opaque callback identity. Includes the turn even if the runtime reuses a request ID.
+    pub action_id: String,
     pub title: String,
     pub command: Option<String>,
     pub cwd: Option<String>,
     pub reason: Option<String>,
+    pub can_allow_once: bool,
+    pub can_deny: bool,
     /// The Agent offers "allow for this session".
     pub can_allow_always: bool,
     pub resolving: bool,
+}
+
+fn action_id(request: &Approval) -> String {
+    // Lengths keep opaque IDs unambiguous. A replacement in the same turn
+    // and an explicit rejection each require a new tap on the refreshed card.
+    format!(
+        "{}:{}:{}:{}{}{}", request.sequence, request.turn_id.len(), request.request_id.len(),
+        request.turn_id, request.request_id, request.reply_status.as_deref().unwrap_or_default()
+    )
+}
+
+#[derive(uniffi::Enum, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChatProgress {
+    #[default]
+    Idle,
+    Working,
+    Queued,
+    Approval,
+    Question,
+}
+
+impl From<SessionProgress> for ChatProgress {
+    fn from(progress: SessionProgress) -> Self {
+        match progress {
+            SessionProgress::Idle => Self::Idle,
+            SessionProgress::Working => Self::Working,
+            SessionProgress::Queued => Self::Queued,
+            SessionProgress::Approval => Self::Approval,
+            SessionProgress::Question => Self::Question,
+        }
+    }
+}
+
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageDelivery {
+    Sending,
+    Refused,
+    Unknown,
+}
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct OutgoingInfo {
+    pub id: String,
+    pub prompt: String,
+    pub delivery: MessageDelivery,
+    pub retry_id: Option<String>,
 }
 
 #[derive(uniffi::Enum, Clone, Copy, Debug)]
@@ -126,7 +180,11 @@ pub struct ChatInfo {
     pub turns: Vec<TurnInfo>,
     /// The message on its way out, before the Cloud shows its turn; it stays,
     /// with `error`, when sending it failed.
-    pub pending_prompt: Option<String>,
+    pub outgoing: Option<OutgoingInfo>,
+    pub progress: ChatProgress,
+    /// Stable identity of the row to present on compact surfaces. An
+    /// absent cursor must not be replaced with the last transcript row.
+    pub activity_row_id: Option<String>,
     /// While that message waits for the computer: waking it, then its Server.
     pub reach: Option<ChatReach>,
     pub loading: bool,
@@ -137,8 +195,8 @@ pub struct ChatInfo {
     /// Why the chat stopped: the message could not go, or the last turn
     /// ended badly (with the reason the computer gave).
     pub error: Option<String>,
-    /// Owned by someone else in a shared Project: read-only here.
-    pub teammate: bool,
+    /// Includes ownership and the session capability.
+    pub read_only: bool,
 }
 
 /// `info.turns` contains only changed rows. `order` is authoritative for
@@ -189,25 +247,13 @@ pub struct LiveChat {
     cache: Mutex<TurnCache>,
     controller: UnifiedSessionController,
     closed: Arc<AtomicBool>,
-    /// The message sent here, shown until its turn appears.
-    sent: Mutex<Option<Sent>>,
     /// Where reaching the computer for a turn is.
     reach: Arc<Mutex<Option<ChatReach>>>,
 }
 
-/// A message sent from this chat: shown at once, until the display has its
-/// turn, or with why it could not go.
-struct Sent {
-    text: String,
-    /// The display's turns when it was sent: its own turn comes after them.
-    after: usize,
-    /// Sending it failed before the machine had it.
-    error: Option<String>,
-}
-
 pub(crate) fn open(
     shared: &Arc<Shared>,
-    computer_id: String,
+    target: crate::MachineTarget,
     session_id: Option<String>,
     cli_id: Option<String>,
     model: Option<String>,
@@ -220,9 +266,10 @@ pub(crate) fn open(
         .ok_or(MobileError::Failed {
             reason: "Not signed in.".into(),
         })?;
-    let lease = shared.project_lease_for(&binding, &computer_id).ok_or_else(|| MobileError::Failed {
+    let lease = shared.selected_project(&binding, &target).ok_or_else(|| MobileError::Failed {
         reason: "Cloud computer access was withdrawn.".into(),
     })?;
+    let computer_id = target.id;
     let agent = match cli_id.as_deref() {
         Some(id) => cloud_agent(id).ok_or_else(|| MobileError::Failed { reason: "Unknown Agent.".into() })?,
         None => built_in_agent(),
@@ -305,18 +352,8 @@ fn attach(
         cache: Mutex::default(),
         controller,
         closed,
-        sent: Mutex::new(None),
         reach,
     })
-}
-
-fn uuid_like() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    format!("new-{nanos:x}")
 }
 
 impl LiveChat {
@@ -363,36 +400,51 @@ impl LiveChat {
             cache.revision = cache.revision.saturating_add(1);
             return ChatUpdate {
                 revision: cache.revision, reset: true, order: vec![],
-                info: ChatInfo { error: Some("Chat is no longer open.".into()), ..Default::default() },
+                info: ChatInfo { error: Some("Chat is no longer open.".into()), read_only: true, ..Default::default() },
             };
         }
         let (state, projection) = self.controller.snapshot_with_display();
-        let approval = projection.approvals.first().map(|a| ApprovalInfo {
-            request_id: a.request_id.clone(),
+        let presentation = state.presentation(&projection);
+        let requests = &presentation.interactions;
+        let approval = requests.primary_approval().map(|a| ApprovalInfo {
+            turn_id: a.turn_id.clone(),
+            action_id: action_id(a),
             title: a.title.trim().to_owned(),
             command: a.command.clone().filter(|c| !c.is_empty()),
             cwd: a.cwd.clone().filter(|c| !c.is_empty()),
             reason: a.reason.clone().filter(|r| !r.is_empty()),
-            can_allow_always: a.available_decisions.iter().any(|d| d == "acceptForSession"),
-            resolving: state.resolving
-                || matches!(a.reply_status.as_deref(), Some("queued" | "sending" | "sent" | "accepted")),
+            can_allow_once: offers_decision(a, "accept"),
+            can_allow_always: offers_decision(a, "acceptForSession"),
+            can_deny: negative_decision(a).is_some(),
+            resolving: requests.approval_pending(a),
         });
-        let teammate = match (&state.owner_user_id, &state.current_user_id) {
-            (Some(owner), Some(me)) => !owner.is_empty() && owner != me,
-            _ => false,
-        };
+        let outgoing = presentation.outgoing.map(|item| OutgoingInfo {
+            id: item.request_id.map(|id| format!("pending:{id}"))
+                .unwrap_or_else(|| "pending:".into()),
+            prompt: item.prompt.to_owned(),
+            retry_id: item.retry_id.map(str::to_owned),
+            delivery: match item.delivery {
+                Delivery::Sending => MessageDelivery::Sending,
+                Delivery::Refused => MessageDelivery::Refused,
+                Delivery::Unknown => MessageDelivery::Unknown,
+            },
+        });
         let reset = after == 0 || after != cache.revision;
-        let (rows, turns) = cache.project(&projection, reset);
-        let (sent, sent_error) = self.pending(&state, &rows);
-        // How the last turn ended, once nothing new is on its way.
-        let ending = (sent.is_none() && !state.submitting && !state.is_running)
+        let (rows, turns) = cache.project(presentation.running_turn_id, &projection, reset);
+        let ending = (outgoing.is_none() && presentation.progress == SessionProgress::Idle)
             .then(|| turn_ending(&state))
             .flatten();
         let info = ChatInfo {
             session_id: state.session_id.clone(),
             title: state.record_title.clone().filter(|t| !t.trim().is_empty()),
             turns,
-            pending_prompt: state.pending_prompt.clone().filter(|p| !p.trim().is_empty()).or(sent),
+            activity_row_id: match presentation.activity {
+                Some(ActivityRow::Turn(id)) => Some(id.to_owned()),
+                Some(ActivityRow::Outgoing) => outgoing.as_ref().map(|o| o.id.clone()),
+                None => None,
+            },
+            outgoing,
+            progress: presentation.progress.into(),
             reach: if state.submitting { *self.reach.lock().unwrap() } else { None },
             loading: state.loading,
             running: state.is_running,
@@ -410,9 +462,8 @@ impl LiveChat {
                         .filter(|d| d.blocking)
                         .map(|d| d.summary.clone())
                 })
-                .or(sent_error)
                 .or(ending),
-            teammate,
+            read_only: presentation.read_only,
         };
         ChatUpdate { revision: cache.revision, reset, order: rows.iter().map(|t| t.id.clone()).collect(), info }
     }
@@ -424,7 +475,7 @@ impl LiveChat {
             let Some(provider) = cli_id else { return false };
             let state = self.controller.snapshot();
             if self.closed.load(Ordering::SeqCst) || !self.active() || state.session_id.is_none()
-                || state.submitting || state.running() || state.is_teammate_readonly()
+                || state.submitting || state.running() || state.is_read_only()
             { return false; }
             return port.choose_reply(RemoteSelection { provider, model, effort, mode: None });
         }
@@ -432,7 +483,7 @@ impl LiveChat {
         let Some(shared) = target.shared.upgrade() else { return false };
         let mut port = target.port.lock().unwrap();
         let state = self.controller.snapshot();
-        if !self.active() || state.submitting || state.running() || state.is_teammate_readonly()
+        if !self.active() || state.submitting || state.running() || state.is_read_only()
         { return false; }
         let agent = match cli_id {
             None => built_in_agent(),
@@ -475,50 +526,48 @@ impl LiveChat {
                 turn.parts.push(InputPart::WorkspaceMention { relative_path, display_name: None });
             }
         }
-        let after = self.controller.projection().turns.len();
-        *self.sent.lock().unwrap() = Some(Sent {
-            text: if turn.parts.is_empty() { text.clone() } else { turn.prompt_text() },
-            after,
-            error: None,
-        });
         self.controller.set_draft(text);
         let result = if turn.parts.is_empty() {
             self.controller.submit_draft()
         } else {
             self.controller.submit(turn.parts)
         };
-        result.map(|_| ()).map_err(|e| {
-            if let Some(sent) = self.sent.lock().unwrap().as_mut() {
-                sent.error = Some(e.message.clone());
-            }
-            MobileError::Failed { reason: e.message }
-        })
+        result.map(|_| ()).map_err(|e| MobileError::Failed { reason: e.message })
+    }
+
+    pub fn retry_refused(&self, request_id: String) -> Result<(), MobileError> {
+        let _selection = match &self.target {
+            Some(Target::Cloud(target)) => Some(target.port.lock().unwrap()),
+            _ => None,
+        };
+        if !self.active() { return Err(MobileError::Failed { reason: "Chat is no longer open.".into() }); }
+        self.controller.retry_refused(&request_id)
+            .map(|_| ()).map_err(|e| MobileError::Failed { reason: e.message })
     }
 
     pub fn stop(&self) {
         if self.active() { self.controller.stop(); }
     }
 
-    pub fn approve(&self, request_id: String, decision: ApprovalDecision) {
+    pub fn approve(&self, action: String, decision: ApprovalDecision) {
         if !self.active() { return; }
-        let (allow, id) = match decision {
-            ApprovalDecision::Once => (true, "accept"),
-            ApprovalDecision::Always => (true, "acceptForSession"),
-            ApprovalDecision::Deny => (false, "decline"),
+        let (state, display) = self.controller.snapshot_with_display();
+        let requests = state.interactions(&display);
+        let Some(request) = requests.primary_approval().filter(|a| action_id(a) == action) else {
+            return;
         };
-        let display = self.controller.projection();
-        let Some(request) = display.approvals.first().filter(|r| r.request_id == request_id) else { return };
-        if matches!(request.reply_status.as_deref(), Some("queued" | "sending" | "sent" | "accepted"))
-            || (!request.available_decisions.is_empty() && !request.available_decisions.iter().any(|d| d == id))
-            || (matches!(decision, ApprovalDecision::Always) && request.available_decisions.is_empty())
-        { return; }
-        self.controller.resolve_approval(request_id, uuid_like(), allow, Some(id.into()));
+        let id = match decision {
+            ApprovalDecision::Once => "accept",
+            ApprovalDecision::Always => "acceptForSession",
+            ApprovalDecision::Deny => {
+                let Some(id) = negative_decision(request) else { return };
+                id
+            }
+        };
+        self.controller.resolve_approval(&request.into(), id);
     }
 
     pub fn dismiss_error(&self) {
-        if let Some(sent) = self.sent.lock().unwrap().as_mut() {
-            sent.error = None;
-        }
         self.controller.dismiss_error();
     }
 
@@ -528,19 +577,6 @@ impl LiveChat {
             if let Some(Target::Cloud(target)) = &self.target { target.lease.cancel(); }
             self.controller.close();
         }
-    }
-}
-
-impl LiveChat {
-    /// The message sent here while its turn has not arrived, and why it
-    /// could not go; forgotten once the display has its turn.
-    fn pending(&self, state: &UnifiedSessionState, turns: &[Arc<TurnInfo>]) -> (Option<String>, Option<String>) {
-        settle_sent(
-            &mut self.sent.lock().unwrap(),
-            state.submitting || state.loading,
-            state.error.is_some(),
-            turns,
-        )
     }
 }
 
@@ -557,35 +593,12 @@ fn turn_ending(state: &UnifiedSessionState) -> Option<String> {
     Some(words.line())
 }
 
-/// What `slot`'s message shows as now: the message (and why it failed) until
-/// the display has its turn, then nothing. `busy` is the client still sending
-/// or loading; `failed` it holds an error.
-fn settle_sent(
-    slot: &mut Option<Sent>,
-    busy: bool,
-    failed: bool,
-    turns: &[impl std::borrow::Borrow<TurnInfo>],
-) -> (Option<String>, Option<String>) {
-    let Some(sent) = slot.as_ref() else {
-        return (None, None);
-    };
-    let want = sent.text.trim();
-    let arrived = turns.iter().skip(sent.after).any(|t| t.borrow().prompt.trim() == want)
-        // A machine that words the prompt its own way: the send went
-        // through and the display has grown since.
-        || (!busy && !failed && sent.error.is_none() && turns.len() > sent.after);
-    if arrived {
-        *slot = None;
-        return (None, None);
-    }
-    (Some(sent.text.clone()), sent.error.clone())
-}
-
 /// Projects `AgentProjection` into turns using core's `transcript_rows`,
 /// `agent_tool_steps`, `folding_policy`, and `domain::markdown`.
 impl TurnCache {
     fn project(
         &mut self,
+        running_turn_id: Option<&str>,
         projection: &AgentProjection,
         reset: bool,
     ) -> (Vec<Arc<TurnInfo>>, Vec<TurnInfo>) {
@@ -594,7 +607,6 @@ impl TurnCache {
         let mut changed = Vec::new();
         let timeline = build_agent_timeline(projection, STANDARD_CONTROL_SIZE, None);
         let visible_ids: HashSet<&str> = timeline.rows.iter().map(|r| r.part_id.as_str()).collect();
-        let running_turn = projection.running_turn();
 
         let rows = projection.turns.iter().map(|turn| {
             let mut prompt = String::new();
@@ -618,7 +630,7 @@ impl TurnCache {
                     .collect()
             };
 
-            let running = turn.status == "running" || running_turn == Some(turn.id.as_str());
+            let running = running_turn_id == Some(turn.id.as_str());
             if let Some(old) = previous.remove(&turn.id)
                 && old.source == *turn && old.parts == turn_parts && old.view.running == running
             {
@@ -691,6 +703,7 @@ impl TurnCache {
                 answer,
                 answer_blocks,
                 running,
+                queued: turn.is_queued(),
                 status: turn.status.clone(),
                 started_at_ms: turn.started_at_ms,
                 duration_ms: turn.duration_ms,
