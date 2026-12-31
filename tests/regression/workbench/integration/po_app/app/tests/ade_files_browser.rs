@@ -17,6 +17,29 @@ fn afterglow_drawer_controls_keep_the_same_navigation_and_preview(cx: &mut TestA
     check_drawer_navigation(cx, true);
 }
 
+// Folder listings arrive on the I/O worker. Parking GPUI alone does not
+// guarantee that the shell has received and painted the next directory.
+fn wait_for_file_tile(
+    view: &Entity<Shell>,
+    cx: &mut VisualTestContext,
+    target: &'static str,
+) -> gpui::Point<gpui::Pixels> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        view.update_in(cx, |s, w, cx| s.receive(w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        if let Some(bounds) = cx.debug_bounds(target) {
+            return bounds.center();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "missing file tile: {target}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
     let (view, cx) = setup(cx);
     if custom {
@@ -251,23 +274,7 @@ fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
         .unwrap()
         .center();
     cx.simulate_click(folder_tile, Modifiers::none());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        view.update_in(cx, |s, w, cx| s.receive(w, cx));
-        cx.run_until_parked();
-        draw(cx);
-        if cx
-            .debug_bounds("ade-files-item:dashboard/dashboard.html")
-            .is_some()
-        {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "subfolder `dashboard` children did not load"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    wait_for_file_tile(&view, cx, "ade-files-item:dashboard/dashboard.html");
     assert!(cx.debug_bounds("ade-files-crumb:dashboard").is_some());
 
     // Back returns to root and Forward returns to `dashboard`.
@@ -401,7 +408,7 @@ fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
             "ade-files-item:dashboard/reports",
             "ade-files-item:dashboard/reports/weekly-report-with-a-very-long-filename.md",
         ] {
-            let pos = cx.debug_bounds(target).unwrap().center();
+            let pos = wait_for_file_tile(&view, cx, target);
             cx.simulate_click(pos, Modifiers::none());
             cx.run_until_parked();
             draw(cx);
