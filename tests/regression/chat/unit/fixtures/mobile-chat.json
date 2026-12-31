@@ -1,4 +1,25 @@
 {
+  "display": {
+    "runningTurnId": "t0",
+    "messages": [], "activities": [], "questions": [],
+    "turns": [
+      { "id": "t0", "status": "running", "partIds": ["prompt:t0"] },
+      { "id": "t1", "status": "queued", "partIds": ["prompt:t1"] }
+    ],
+    "parts": [
+      { "id": "prompt:t0", "turnId": "t0", "kind": "user", "text": "Run checks", "submissionId": "first-0" },
+      { "id": "prompt:t1", "turnId": "t1", "kind": "user", "text": "Continue", "submissionId": "first-1" }
+    ],
+    "rows": [
+      { "id": "t0", "turnId": "t0", "kind": "user", "partId": "prompt:t0" },
+      { "id": "t1", "turnId": "t1", "kind": "user", "partId": "prompt:t1" }
+    ],
+    "approvals": [
+      { "requestId": "approve-1", "turnId": "retired", "title": "Stale request", "availableDecisions": ["acceptForSession"] },
+      { "requestId": "approve-1", "turnId": "t0", "title": "Write report", "availableDecisions": ["accept", "cancel"] }
+    ]
+  },
+  "pending": { "id": "second", "prompt": "Continue" },
   "turns": [
     { "id": "t0", "prompt": "Run checks", "running": true, "queued": false },
     { "id": "t1", "prompt": "Continue", "running": false, "queued": true }

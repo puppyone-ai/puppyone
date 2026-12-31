@@ -4,6 +4,8 @@ mod unit_tests {
     #[allow(unused_imports)]
     use super::*;
 
+    #[path = "../../../../../../../tests/regression/chat/unit/po_app/ui/tests/mobile_contract.rs"]
+    mod mobile_contract;
     #[path = "../../../../../../../tests/regression/chat/unit/po_app/ui/tests/timeline.rs"]
     mod timeline;
     #[path = "../../../../../../../tests/regression/chat/unit/po_app/ui/tests/tool_presentation.rs"]

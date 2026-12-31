@@ -365,51 +365,16 @@ mod live_chat_tests {
         let fixture: serde_json::Value =
             serde_json::from_str(include_str!("../fixtures/mobile-chat.json")).unwrap();
         let port = FakeSessionPort::new();
-        {
-            let mut display = port.projection.lock().unwrap();
-            display.running_turn_id = Some("t0".into());
-            for (i, row) in fixture["turns"].as_array().unwrap().iter().enumerate() {
-                let id = row["id"].as_str().unwrap().to_owned();
-                let part_id = format!("prompt:{id}");
-                display.turns.push(Arc::new(Turn {
-                    id: id.clone(),
-                    status: if i == 0 { "running" } else { "queued" }.into(),
-                    part_ids: vec![part_id.clone()],
-                    ..Default::default()
-                }));
-                display.parts.push(Arc::new(Part {
-                    id: part_id.clone(),
-                    turn_id: Some(id.clone()),
-                    kind: "user".into(),
-                    text: row["prompt"].as_str().unwrap().into(),
-                    submission_id: Some(format!("first-{i}")),
-                    ..Default::default()
-                }));
-                display.rows.push(Arc::new(TimelineRow {
-                    id: id.clone(),
-                    part_id,
-                    turn_id: Some(id),
-                    kind: "user".into(),
-                    ..Default::default()
-                }));
-            }
-            display.approvals = ["retired", "t0"]
-                .map(|id| {
-                    Arc::new(Approval {
-                        request_id: "approve-1".into(),
-                        turn_id: id.into(),
-                        title: "Write report".into(),
-                        available_decisions: vec!["accept".into(), "cancel".into()],
-                        ..Default::default()
-                    })
-                })
-                .to_vec();
-        }
+        let source = po_contracts::agent::contract::display_types::AgentDisplay::from_value(
+            &fixture["display"],
+        )
+        .unwrap();
+        *port.projection.lock().unwrap() = AgentProjection::project(&source, None).unwrap();
         {
             let mut status = port.status.lock().unwrap();
             status.running = true;
-            status.pending_request_id = Some("second".into());
-            status.pending_prompt = Some("Continue".into());
+            status.pending_request_id = Some(fixture["pending"]["id"].as_str().unwrap().into());
+            status.pending_prompt = Some(fixture["pending"]["prompt"].as_str().unwrap().into());
         }
         let events = CountingChatEvents::new();
         let (chat, forward) = make_live_chat(port.clone(), events.clone());
@@ -632,7 +597,9 @@ mod live_chat_tests {
         }
         // An accepted transport receipt must cover the gap before the next
         // display. A second tap on the unchanged card must not dispatch.
-        assert!(events.wait_until(Duration::from_secs(5), || !chat.controller.snapshot().resolving));
+        assert!(events.wait_until(Duration::from_secs(5), || {
+            !chat.controller.snapshot().resolving
+        }));
         let waiting = chat.info().approval.unwrap();
         assert!(waiting.resolving);
         chat.approve(waiting.action_id, ApprovalDecision::Once);
@@ -672,9 +639,12 @@ mod live_chat_tests {
 
         // Retry preserves the structured reference and consumes only this
         // refusal. Never send the rendered "@..." preview as the new draft.
-        chat.send_workspace_files("Review".into(), vec!["Docs/My File.md".into()]).unwrap();
+        chat.send_workspace_files("Review".into(), vec!["Docs/My File.md".into()])
+            .unwrap();
         assert!(events.wait_until(Duration::from_secs(5), || {
-            chat.info().outgoing.is_some_and(|item| item.retry_id.is_some())
+            chat.info()
+                .outgoing
+                .is_some_and(|item| item.retry_id.is_some())
         }));
         let retry = chat.info().outgoing.unwrap().retry_id.unwrap();
         assert!(chat.retry_refused(old).is_err());
@@ -688,7 +658,12 @@ mod live_chat_tests {
         {
             let sent = port.submitted.lock().unwrap();
             assert_eq!(sent[count].workspace_mentions(), vec!["Docs/My File.md"]);
-            assert_eq!(sent[count].parts[0], InputPart::Text { text: "Review".into() });
+            assert_eq!(
+                sent[count].parts[0],
+                InputPart::Text {
+                    text: "Review".into()
+                }
+            );
         }
 
         // leave() marks closed, unsubscribes wake, closes the port session, and stops forwarding events.
