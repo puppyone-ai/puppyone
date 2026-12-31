@@ -26,10 +26,11 @@ impl Render for Setup {
         let kinds = self.stage == Stage::Kinds;
         let title = tr(match self.stage {
             Stage::Kinds => "ade.setup.add",
+            Stage::Android => "ade.setup.android",
             Stage::Ready => "ade.setup.ready",
             _ => "ade.setup.iphone",
         });
-        let art = !kinds && width >= px(574.) && height >= px(280.);
+        let art = !kinds && self.stage != Stage::Android && width >= px(574.) && height >= px(280.);
         let back = !kinds && self.stage != Stage::Ready;
         let content = v_flex()
             .flex_1()
@@ -70,6 +71,8 @@ impl Render for Setup {
                     .pt(px(if kinds { 3. } else { 5. }))
                     .child(if kinds {
                         self.kinds(t, cx)
+                    } else if let Some(android) = &self.android {
+                        android.view(cx)
                     } else {
                         self.steps(t, cx)
                     }),
@@ -186,10 +189,11 @@ impl Setup {
                 .when(enabled, |d| {
                     d.cursor(theme::clickable_cursor())
                         .hover(move |d| d.bg(t.selected))
-                        .on_click(cx.listener(move |s, _, _, cx| match id {
+                        .on_click(cx.listener(move |s, _, w, cx| match id {
                             "setup-cloud" => cx.emit(Exit::Cloud),
                             "setup-own" => cx.emit(Exit::Own),
                             "setup-iphone" => s.choose_phone(cx),
+                            "setup-android" => s.start_android(w, cx),
                             _ => {}
                         }))
                 })
@@ -230,15 +234,15 @@ impl Setup {
                         } else {
                             "ade.setup.viaMac"
                         },
-                        true,
+                        self.iphone,
                     ))
                     .child(tile(
                         "setup-android",
                         "home/add-android.svg",
                         84.,
                         tr("ade.setup.android"),
-                        "ade.setup.later",
-                        false,
+                        "ade.android.link",
+                        self.allow_android && self.owner.is_some(),
                     )),
             )
             .into_any_element()

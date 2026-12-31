@@ -236,7 +236,7 @@ fn remote_chats(
 }
 
 fn phone(cx: &App) -> bool {
-    windows::preferences(cx).is_some_and(|p| right_sidebar::local_phone_saved(&p, cx))
+    windows::preferences(cx).is_some_and(|p| computers::saved_phone(&p, cx).is_some())
 }
 
 /// Another account's chats and computers are not this one's. What this

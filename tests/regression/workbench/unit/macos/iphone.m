@@ -1,6 +1,6 @@
 // macOS 15+ offline delegate test, no screen recording permission or device needed.
 // xcrun clang -fobjc-arc -fblocks -mmacosx-version-min=15.0 -framework AppKit -framework ApplicationServices -framework CoreGraphics -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo tests/regression/workbench/unit/macos/iphone.m -o target/iphone-test && target/iphone-test
-#import "../../../../../shared/rust/platform/src/platform/iphone_mirroring.m"
+#import "../../../../../shared/rust/platform/src/platform/attached_devices/iphone_mirroring/native.m"
 #include <assert.h>
 #include <dlfcn.h>
 

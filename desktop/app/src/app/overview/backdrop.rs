@@ -46,17 +46,28 @@ pub(super) fn computer(m: &Computer, width: f32, below: f32, faded: bool) -> Div
     plate.child(mark(system_icon(system), width * MARK))
 }
 
-/// The phone, with what it last showed. It stands in the picture and is cut
-/// below, so that what it shows can be read.
-pub(super) fn phone(
+/// Use the recorded form factor in every layout, independent of the host OS.
+pub(super) fn attachment(
     width: f32,
     height: f32,
-    system: Option<&'static str>,
+    card: &AttachedCard,
     last: Option<&(ScreenSurface, i64)>,
     cx: &App,
 ) -> Div {
+    if card.kind == po_client::application::computers::attached_devices::Kind::Tablet {
+        // A directory-only tablet cannot inherit the local phone's last frame.
+        let w = (width * 0.52).min(height * 0.95);
+        let h = w * 0.75;
+        return plate(None)
+            .debug_selector(|| "device-backdrop-tablet".into())
+            .child(
+                standing(Rect::new((width - w) / 2., (height - h) / 2., w, h), w * 0.08)
+                    .border_1()
+                    .border_color(theme::screen_overlay_border()),
+            );
+    }
     let Some((still, _)) = last else {
-        return unseen_phone(width, height, system);
+        return unseen_phone(width, height, card.system());
     };
     let radius = visuals::corners().dialog;
     let (w, h) = still.dims();

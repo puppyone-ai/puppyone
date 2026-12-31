@@ -1,4 +1,4 @@
-// Window-scoped transport for iPhone Mirroring. Included by iphone_mirroring.m only.
+// Window-scoped transport for iPhone Mirroring. Included by native.m only.
 // The private SkyLight ABI is isolated here. The layout and window targeting were
 // cross-checked against Async-IO.org's mirroir-mcp, SkyLightWindowInput.swift
 // (Apache-2.0, revision 77048a873fb0). No key-window or activation records.

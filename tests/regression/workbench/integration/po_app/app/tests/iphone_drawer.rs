@@ -1,9 +1,9 @@
 //! Exercise the actual GPUI controls without opening an app, pairing or asking
-//! for screen recording permission. No real desktop or phone frames are read.
+//! for screen recording permission. Only the opt-in Android test reads AVD frames.
 use super::*;
 use crate::features::screen::KeepIn;
 use crate::platform::iphone::TestPhone;
-use crate::platform::iphone_mirroring::{State, fixture_frame};
+use crate::platform::attached_devices::iphone_mirroring::{State, fixture_frame};
 
 fn sample(state: State) -> TestPhone {
     TestPhone(
@@ -495,6 +495,8 @@ fn a_phone_is_one_of_the_devices_on_the_right_side(cx: &mut TestAppContext) {
         assert!(bounds.contains(&cx.debug_bounds(id).unwrap().center()));
     }
     click_drawer_control(cx, "setup-android");
+    assert!(cx.debug_bounds("android-setup").is_some());
+    click_drawer_control(cx, "setup-back");
     assert!(cx.debug_bounds("setup-iphone").is_some());
     click_drawer_control(cx, "setup-iphone");
     open_picture(cx);
@@ -983,6 +985,7 @@ fn iphone_card_follows_the_same_account_but_its_live_session_does_not(cx: &mut T
     assert_eq!(kept(home.path()), 1);
     assert!(view.read_with(cx, |s, cx| s.sidebar.read(cx).phone_last(cx).is_some()));
     click_drawer_control(cx, "inspector-device-iphone");
+    let previous = view.read_with(cx, |s, cx| s.sidebar.read(cx).preview_target(cx).unwrap());
     for (user, remembered) in [("bob", false), ("alice", true)] {
         sign_in_again(&broker, user);
         settle_cloud(&view, cx, "phone owner", &|_, cx| {
@@ -992,6 +995,9 @@ fn iphone_card_follows_the_same_account_but_its_live_session_does_not(cx: &mut T
         cx.run_until_parked();
         draw(cx);
         assert_local(&view, cx, remembered);
+        let current = view.read_with(cx, |s, cx| s.sidebar.read(cx).preview_target(cx));
+        assert_eq!(current.is_some(), remembered);
+        assert!(current != Some(previous), "queued clicks belong to the prior login");
         assert!(cx.debug_bounds("iphone-preview").is_none());
         assert!(view.read_with(cx, |s, cx| s.sidebar.read(cx).phone_last(cx).is_none()));
         assert_eq!(kept(home.path()), 0, "{user} finds no picture");
@@ -1080,13 +1086,15 @@ fn attached_devices_use_individual_cards_and_never_open_another_hosts_mirror(
     let apple = "bbbb0000-0000-4111-8111-000000000001";
     let a = "bbbb0000-0000-4111-8111-000000000002";
     let b = "bbbb0000-0000-4111-8111-000000000003";
+    let tablet = "bbbb0000-0000-4111-8111-000000000004";
     let catalog = serde_json::json!({"devices": [
         {"id":local, "name":"Local","platform":"darwin","state":"active","online":true},
         {"id":remote, "name":"Office","platform":"darwin","state":"active","online":false,
          "attachments":[
             {"id":apple,"adapter":"apple_mirroring","kind":"phone","name":"iPhone"},
             {"id":a,"adapter":"adb","kind":"phone","name":"Pixel"},
-            {"id":b,"adapter":"adb","kind":"phone","name":"Pixel"}]}
+            {"id":b,"adapter":"adb","kind":"phone","name":"Pixel"},
+            {"id":tablet,"adapter":"adb","kind":"tablet","name":"Pixel"}]}
     ]});
     cx.update(|_, cx| {
         cx.set_global(sample(State::Streaming));
@@ -1110,15 +1118,187 @@ fn attached_devices_use_individual_cards_and_never_open_another_hosts_mirror(
     cx.run_until_parked();
     command(&view, cx, Command::ToggleRightSidebar);
     draw(cx);
-    let ids = [apple, a, b]
+    let ids = [apple, a, b, tablet]
         .map(|id| &*Box::leak(format!("computers-panel-attached-{remote}-{id}").into_boxed_str()));
     let cards = ids.map(|id| cx.debug_bounds(id).unwrap());
     assert_ne!(cards[1], cards[2]);
+    assert_ne!(cards[2], cards[3]);
+    assert!(cx.debug_bounds("device-backdrop-tablet").is_some());
     assert!(cx.debug_bounds("computers-panel-phone").is_none());
-    cx.simulate_click(cards[0].center(), Modifiers::none());
+    for card in cards {
+        cx.simulate_click(card.center(), Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("iphone-preview").is_none());
+        assert!(cx.debug_bounds("add-device").is_none());
+        assert!(cx.debug_bounds("computers-panel-wall").is_some());
+    }
+}
+
+#[gpui::test]
+fn android_setup_works_with_apple_mirroring_off(cx: &mut TestAppContext) {
+    use crate::features::settings::ComputersPanel;
+    let (view, cx) = super::sidebar_computers::seven_computers(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.computers_panel = ComputersPanel::TwoLevels;
+                    p.experimental.iphone_mirroring = false;
+                },
+                cx,
+            )
+        })
+    });
+    cx.simulate_resize(size(px(1440.), px(1200.)));
+    cx.run_until_parked();
+    command(&view, cx, Command::ToggleRightSidebar);
+    draw(cx);
+    click_drawer_control(cx, "computers-panel-add");
+    click_drawer_control(cx, "setup-android");
+    for id in [
+        "android-setup",
+        "android-refresh",
+        "android-pair",
+        "android-connect",
+    ] {
+        assert!(cx.debug_bounds(id).is_some(), "missing {id}");
+    }
+    if std::env::var("PUPPYONE_ADB_TEST_AVD").as_deref() != Ok("PuppyAttachments") {
+        click_drawer_control(cx, "setup-back");
+        click_drawer_control(cx, "setup-close");
+        assert!(cx.debug_bounds("android-preview").is_none());
+        return;
+    }
+    // Opt-in with an isolated emulator connected and no physical devices.
+    assert!(cx.debug_bounds("android-phone-1").is_none());
+    click_drawer_control(cx, "android-phone-0");
+    let bounds = cx.debug_bounds("android-preview").expect("Android frame");
+    for button in ["android-back", "android-overview", "android-home"] {
+        assert!(cx.debug_bounds(button).unwrap().left() >= bounds.right());
+    }
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    for id in ["android-overview", "android-home"] {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(80));
+        cx.run_until_parked();
+        draw(cx);
+        click_drawer_control(cx, id);
+    }
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(80));
     cx.run_until_parked();
     draw(cx);
+    click_drawer_control(cx, "computers-panel-back");
+    let card = view.read_with(cx, |s, cx| {
+        let cards = s.sidebar.read(cx).attached_cards(cx);
+        assert_eq!(cards.len(), 1);
+        assert!(!cards[0].local_preview.unwrap().apple());
+        format!("computers-panel-{}", cards[0].key)
+    });
+    assert!(cx.debug_bounds("android-preview").is_none());
+    click_drawer_control(cx, Box::leak(card.into_boxed_str()));
+    assert!(cx.debug_bounds("android-preview").is_some());
+    // Hiding and restoring the entire side must resume this specific binding.
+    let active = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |s, cx| s.sidebar.read(cx).active_attachment(cx))
+    };
+    let target = active(cx).expect("active Android target");
+    command(&view, cx, Command::ToggleRightSidebar);
+    cx.run_until_parked();
+    draw(cx);
+    assert!(active(cx).is_none());
+    assert!(cx.debug_bounds("android-preview").is_none());
+    command(&view, cx, Command::ToggleRightSidebar);
+    cx.run_until_parked();
+    draw(cx);
+    assert!(active(cx) == Some(target));
+    assert!(cx.debug_bounds("android-preview").is_some());
     assert!(cx.debug_bounds("iphone-preview").is_none());
-    assert!(cx.debug_bounds("add-device").is_none());
-    assert!(cx.debug_bounds("computers-panel-wall").is_some());
+    click_drawer_control(cx, "computers-panel-phone-more");
+    click_drawer_control(cx, "computers-panel-disconnect");
+    assert!(cx.debug_bounds("android-preview").is_none());
+    assert!(view.read_with(cx, |s, cx| s.sidebar.read(cx).attached_cards(cx).is_empty()));
+}
+
+#[gpui::test]
+fn same_model_android_phone_and_tablet_resume_by_local_source(cx: &mut TestAppContext) {
+    use crate::{
+        features::{computers, settings::ComputersPanel},
+        platform::attached_devices::adb::Device,
+    };
+    use po_client::application::computers::attached_devices::{AttachedDevices, Kind};
+    let (view, cx) = super::sidebar_computers::seven_computers(cx);
+    view.update(cx, |s, cx| {
+        let prefs = &s.prefs.store;
+        prefs.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.computers_panel = ComputersPanel::TwoLevels;
+                    p.experimental.iphone_mirroring = false;
+                },
+                cx,
+            )
+        });
+        let phone = Device {
+            binding: uuid::Uuid::new_v4(),
+            name: "Pixel".into(),
+            tablet: false,
+            usb: true,
+            wifi: false,
+            ambiguous: false,
+        };
+        let tablet = Device {
+            binding: uuid::Uuid::new_v4(),
+            tablet: true,
+            ..phone.clone()
+        };
+        let one = computers::add_android(prefs, &phone, cx).unwrap();
+        let two = computers::add_android(prefs, &tablet, cx).unwrap();
+        assert!(one != two);
+        assert!(
+            computers::add_android(
+                prefs,
+                &Device {
+                    usb: false,
+                    wifi: true,
+                    ..phone.clone()
+                },
+                cx
+            ) == Some(one)
+        );
+        assert!(
+            computers::add_android(
+                prefs,
+                &Device {
+                    ambiguous: true,
+                    ..phone
+                },
+                cx
+            )
+            .is_none()
+        );
+        let bytes = serde_json::to_vec(&prefs.read(cx).state.attached_devices).unwrap();
+        let book: AttachedDevices = serde_json::from_slice(&bytes).unwrap();
+        let scope = computers::AttachmentOwner::current(cx)
+            .unwrap()
+            .storage_key();
+        assert_eq!(book.list(&scope).count(), 2);
+        assert_eq!(book.resolve(&scope, one.id), Some(one.source));
+        assert_eq!(book.resolve(&scope, two.id), Some(two.source));
+        assert_eq!(book.resolve("another-account", one.id), None);
+        prefs.update(cx, |p, cx| p.change(|p| p.attached_devices = book, cx));
+        let cards = s.sidebar.read(cx).attached_cards(cx);
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].kind, Kind::Phone);
+        assert_eq!(cards[1].kind, Kind::Tablet);
+        assert!(cards[0].local_preview == Some(one));
+        assert!(cards[1].local_preview == Some(two));
+        prefs.update(cx, |p, cx| {
+            p.change(|p| p.attached_devices.remove(&scope, one.id), cx)
+        });
+        assert!(!one.valid(prefs, cx));
+        assert!(two.valid(prefs, cx));
+    });
 }

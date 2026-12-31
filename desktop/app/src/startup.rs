@@ -112,9 +112,9 @@ pub(crate) fn run() {
         return;
     }
     if std::env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new(platform::iphone_mirroring::PERMISSION_PROBE))
+        == Some(std::ffi::OsStr::new(platform::attached_devices::iphone_mirroring::PERMISSION_PROBE))
     {
-        let grants = platform::iphone_mirroring::permissions();
+        let grants = platform::attached_devices::iphone_mirroring::permissions();
         po_platform::outputln!("screen={} control={}", grants.screen, grants.control);
         return;
     }
@@ -124,7 +124,7 @@ pub(crate) fn run() {
         == Some(std::ffi::OsStr::new("--puppyone-mirror-access"))
         && platform::build_identity::current().channel == platform::build_identity::Channel::Dev
     {
-        let granted = platform::iphone_mirroring::has_screen_access();
+        let granted = platform::attached_devices::iphone_mirroring::has_screen_access();
         po_platform::outputln!("screen_capture_access={granted} pid={}", std::process::id());
         return;
     }

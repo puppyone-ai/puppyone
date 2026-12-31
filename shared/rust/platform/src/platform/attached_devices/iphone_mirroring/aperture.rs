@@ -145,5 +145,5 @@ fn fallback(width: usize, height: usize) -> Aperture {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/regression/screen/unit/po_platform/iphone_aperture.rs"]
+#[path = "../../../../../../../tests/regression/screen/unit/po_platform/iphone_aperture.rs"]
 mod unit_tests;

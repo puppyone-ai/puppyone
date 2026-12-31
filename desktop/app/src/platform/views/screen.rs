@@ -274,7 +274,7 @@ impl ScreenSurface {
 }
 
 /// `frame` shown whole inside `bounds`, centred.
-fn contain(bounds: Bounds<Pixels>, frame: (u32, u32)) -> Option<Bounds<Pixels>> {
+pub(crate) fn contain(bounds: Bounds<Pixels>, frame: (u32, u32)) -> Option<Bounds<Pixels>> {
     fitted(bounds, frame, f32::min)
 }
 

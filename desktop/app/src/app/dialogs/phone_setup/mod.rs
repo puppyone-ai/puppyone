@@ -1,5 +1,6 @@
 //! Add devices without disturbing the chat or the current inspection target.
 //! The dialog owns discovery until the person chooses to open the picture.
+mod android;
 mod illustration;
 mod view;
 use crate::app::{
@@ -15,6 +16,7 @@ use gpui::*;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum Stage {
     Kinds,
+    Android,
     Mac,
     Control,
     Screen,
@@ -37,6 +39,10 @@ struct Mac {
 
 struct Setup {
     stage: Stage,
+    android: Option<android::Android>,
+    iphone: bool,
+    allow_android: bool,
+    owner: Option<computers::AttachmentOwner>,
     macs: Vec<Mac>,
     preview: Option<Entity<PhonePreview>>,
     focus: FocusHandle,
@@ -49,6 +55,7 @@ enum Exit {
     Cloud,
     Own,
     Phone,
+    Android(crate::platform::attached_devices::adb::Device),
 }
 impl EventEmitter<Exit> for Setup {}
 
@@ -59,7 +66,14 @@ pub(in crate::app) fn present(
     cx: &mut Context<Shell>,
 ) {
     let side = shell.sidebar.read(cx);
-    if shell.modal(cx) || !shell.is_agent_view(cx) || !side.supports_local_phone(cx) {
+    let iphone = side.supports_local_phone(cx);
+    let allow_android = side.computers_panel().is_some();
+    if shell.modal(cx)
+        || !shell.is_agent_view(cx)
+        || (matches!(initial, Stage::Kinds | Stage::Android) && !allow_android && !iphone)
+        || (initial == Stage::Android && !allow_android)
+        || (!matches!(initial, Stage::Kinds | Stage::Android) && !iphone)
+    {
         return;
     }
     let already_added = side.has_local_phone(cx);
@@ -98,7 +112,8 @@ pub(in crate::app) fn present(
             let s = shell.read(cx);
             if authority != cloud_authority::account_key(cx)
                 || !s.is_agent_view(cx)
-                || !s.sidebar.read(cx).supports_local_phone(cx)
+                || (iphone && !s.sidebar.read(cx).supports_local_phone(cx))
+                || (allow_android && s.sidebar.read(cx).computers_panel().is_none())
             {
                 cx.emit(Exit::Close);
             }
@@ -106,13 +121,19 @@ pub(in crate::app) fn present(
         .detach();
         let mut s = Setup {
             stage: initial,
+            android: None,
+            iphone,
+            allow_android,
+            owner: computers::AttachmentOwner::current(cx),
             macs,
             preview: None,
             already_added,
             focus: cx.focus_handle(),
             observer: None,
         };
-        if initial == Stage::Finding {
+        if initial == Stage::Android {
+            s.start_android(w, cx);
+        } else if initial == Stage::Finding {
             s.connect(cx);
         } else if initial == Stage::Mac {
             s.choose_phone(cx);
@@ -127,7 +148,8 @@ pub(in crate::app) fn present(
             return;
         }
         s.frame.focus.focus(w, cx);
-        let current = owner == cloud_authority::account_key(cx);
+        let current = owner == cloud_authority::account_key(cx)
+            && setup.read(cx).owner == computers::AttachmentOwner::current(cx);
         let phone =
             matches!(action, Exit::Phone) && current && s.sidebar.read(cx).supports_local_phone(cx);
         if let Some(preview) = setup.update(cx, |setup, cx| setup.release(phone, cx)) {
@@ -135,6 +157,11 @@ pub(in crate::app) fn present(
                 .update(cx, |side, cx| side.show_paired_phone(preview, cx));
         } else if current {
             match action {
+                Exit::Android(device) if s.sidebar.read(cx).computers_panel().is_some() => {
+                    if let Some(target) = computers::add_android(&s.prefs.store, device, cx) {
+                        s.open_attachment(target, w, cx);
+                    }
+                }
                 Exit::Cloud => s.open_new_cloud_machine(w, cx),
                 Exit::Own if flags::personal_computers_available(cx) => {
                     s.open_settings(Page::OtherComputers, w, cx)
@@ -202,6 +229,7 @@ impl Setup {
     }
 
     fn back_to(&mut self, stage: Stage, cx: &mut Context<Self>) {
+        self.android = None;
         self.release(false, cx);
         self.stage = stage;
         cx.notify();

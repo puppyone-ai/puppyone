@@ -7,6 +7,7 @@ pub mod tray;
 pub mod app_link;
 pub mod app_preview;
 pub mod application_identity;
+pub mod attached_devices;
 pub mod build_identity;
 pub mod cancellation;
 pub mod capabilities;
@@ -40,7 +41,7 @@ pub mod server_login;
 pub mod html_page_store;
 pub mod image_transcode;
 #[cfg(feature = "desktop-video")]
-pub mod iphone_mirroring;
+pub use attached_devices::iphone_mirroring;
 pub mod key_repeat;
 pub mod local_agent_setup;
 pub mod local_ipc;

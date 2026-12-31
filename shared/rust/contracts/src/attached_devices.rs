@@ -29,17 +29,27 @@ pub struct Attachment {
     pub name: String,
 }
 
+impl Adapter {
+    /// A kind describes the hardware. The adapter decides which hosts can serve it.
+    pub fn supports(self, platform: &str, kind: Kind) -> bool {
+        match self {
+            Self::AppleMirroring => platform == "darwin" && kind == Kind::Phone,
+            Self::Adb => matches!(platform, "darwin" | "win32" | "linux"),
+        }
+    }
+}
+
 impl Attachment {
-    /// The platform is the executing computer's, independent of the viewer.
-    pub fn valid_on(&self, platform: &str) -> bool {
+    pub fn valid_metadata(&self) -> bool {
         !self.id.0.is_nil()
             && !self.name.trim().is_empty()
             && !self.name.chars().any(char::is_control)
             && self.name.chars().count() <= 80
-            && match self.adapter {
-                Adapter::AppleMirroring => platform == "darwin" && self.kind == Kind::Phone,
-                Adapter::Adb => matches!(platform, "darwin" | "win32" | "linux"),
-            }
+    }
+
+    /// The platform is the executing computer's, independent of the viewer.
+    pub fn valid_on(&self, platform: &str) -> bool {
+        self.valid_metadata() && self.adapter.supports(platform, self.kind)
     }
 }
 
