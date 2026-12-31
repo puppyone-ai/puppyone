@@ -57,8 +57,7 @@
   "publicPaths": [
     "public/fonts/",
     "public/assets/icons/integrations/",
-    "public/assets/icons/ui/",
-    "public/assets/brand/puppy/"
+    "public/assets/icons/ui/"
   ],
   "files": {
     "locales/manifest.json": "89f4c41fb37190504c04f185cdfe5732f82342c4414f9daf33028cb9fe6898d8",
@@ -637,8 +636,6 @@
     "src/styles/typography/roles.css": "f7dcc11b9decb68da39f7081260247bcae8d08c858832cd58b7a0198e4d815b1"
   },
   "publicFiles": {
-    "public/assets/brand/puppy/puppy-dark.svg": "31e6f52bf47079adbd61851239bc03b350d2dc29edf2032f8bf4961e94f886ff",
-    "public/assets/brand/puppy/puppy-lite.svg": "95454118d4bf2c1e5d95ee7da911a44b96eb780186ea8cad850e4e1de2778b92",
     "public/assets/icons/integrations/airtable.png": "906dea85826c3899b07a7da7d89c93de82c0f199a1ad45bdc6e01b8c521602b0",
     "public/assets/icons/integrations/git-inverse.svg": "49469a15a91659cda72ef629b8090cae7cf7b7cdba45b4ec659b08ac450a38cd",
     "public/assets/icons/integrations/github.svg": "9a70094bf6f3694f061e86f6e1913f97476f1996d06f1573a9dd6381c5357f6b",

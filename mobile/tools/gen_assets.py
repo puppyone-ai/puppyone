@@ -25,7 +25,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 MOBILE = Path(__file__).resolve().parents[1]
 REPO = MOBILE.parent
@@ -251,6 +251,50 @@ def imageset(name, filename, data, template=False, vector=True):
     (folder / 'Contents.json').write_text(json.dumps(contents, indent=2) + '\n')
 
 
+def app_icons():
+    # app icon: the opaque body of the desktop icon
+    icon = Image.open(REPO / 'assets/release/puppy-app-image.png').convert('RGBA')
+    body = icon.crop(icon.split()[3].point(lambda v: 255 if v > 200 else 0).getbbox())
+    bg = body.getpixel((body.width // 2, 6))[:3]
+    full = Image.new('RGB', (1024, 1024), bg)
+    mark = body.resize(full.size, Image.LANCZOS)
+    full.paste(mark, (0, 0), mark)
+    appicon = IOS_APP_ASSETS / 'AppIcon.appiconset'
+    appicon.mkdir(parents=True, exist_ok=True)
+    full.save(appicon / 'icon-1024.png')
+    (appicon / 'Contents.json').write_text(json.dumps({'images': [{'filename': 'icon-1024.png', 'idiom': 'universal', 'platform': 'ios', 'size': '1024x1024'}],
+                                                        'info': {'author': 'xcode', 'version': 1}}, indent=2) + '\n')
+    (IOS_APP_ASSETS / 'Contents.json').write_text(json.dumps({'info': {'author': 'xcode', 'version': 1}}, indent=2) + '\n')
+    # the same art as an image the sign-in screen can show
+    img = IOS_APP_ASSETS / 'AppIconImage.imageset'
+    img.mkdir(parents=True, exist_ok=True)
+    full.resize((288, 288), Image.LANCZOS).save(img / 'icon.png')
+    (img / 'Contents.json').write_text(json.dumps({'images': [{'filename': 'icon.png', 'idiom': 'universal', 'scale': '3x'}],
+                                                    'info': {'author': 'xcode', 'version': 1}}, indent=2) + '\n')
+    # Android adaptive icon: the art inside the 66 % safe zone on the icon's own background
+    hexbg = '#%02X%02X%02X' % bg
+    for density, px in {'mdpi': 108, 'hdpi': 162, 'xhdpi': 216, 'xxhdpi': 324, 'xxxhdpi': 432}.items():
+        fg = Image.new('RGBA', (px, px), (0, 0, 0, 0))
+        art = body.resize((int(px * .7), int(px * .7)), Image.LANCZOS)
+        fg.paste(art, ((px - art.width) // 2, (px - art.height) // 2))
+        folder = RES / f'mipmap-{density}'
+        folder.mkdir(parents=True, exist_ok=True)
+        fg.save(folder / 'ic_launcher_foreground.png')
+        # Only the orange numeral has more red than blue. Keep the white tile transparent.
+        if density == 'xxxhdpi':
+            mono = Image.new('RGBA', fg.size, 'white')
+            mono.putalpha(ImageChops.subtract(fg.getchannel('R'), fg.getchannel('B')))
+            mono.save(folder / 'ic_launcher_monochrome.png')
+    (RES / 'mipmap-anydpi-v26').mkdir(parents=True, exist_ok=True)
+    (RES / 'mipmap-anydpi-v26/ic_launcher.xml').write_text(
+        '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+        '  <background android:drawable="@color/ic_launcher_background"/>\n'
+        '  <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
+        '  <monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>\n</adaptive-icon>\n')
+    (RES / 'values').mkdir(parents=True, exist_ok=True)
+    (RES / 'values/ic_launcher.xml').write_text(f'<resources>\n  <color name="ic_launcher_background">{hexbg}</color>\n</resources>\n')
+
+
 def main():
     subprocess.run(['npm', 'run', 'generate:providers'], cwd=REPO, check=True)
     d = run_js()
@@ -284,47 +328,7 @@ def main():
     for tile in sorted((REPO / 'assets/library/file-tiles').glob('*.svg')):
         imageset(f'file-{tile.stem}', tile.name, tile.read_text())
 
-    # app icon: the opaque body of the desktop icon
-    icon = Image.open(REPO / 'assets/release/puppy-app-image.png').convert('RGBA')
-    body = icon.crop(icon.split()[3].point(lambda v: 255 if v > 200 else 0).getbbox())
-    bg = body.getpixel((body.width // 2, 6))[:3]
-    full = Image.new('RGB', (1024, 1024), bg)
-    mark = body.resize(full.size, Image.LANCZOS)
-    full.paste(mark, (0, 0), mark)
-    appicon = IOS_APP_ASSETS / 'AppIcon.appiconset'
-    appicon.mkdir(parents=True, exist_ok=True)
-    full.save(appicon / 'icon-1024.png')
-    (appicon / 'Contents.json').write_text(json.dumps({'images': [{'filename': 'icon-1024.png', 'idiom': 'universal', 'platform': 'ios', 'size': '1024x1024'}],
-                                                        'info': {'author': 'xcode', 'version': 1}}, indent=2) + '\n')
-    (IOS_APP_ASSETS / 'Contents.json').write_text(json.dumps({'info': {'author': 'xcode', 'version': 1}}, indent=2) + '\n')
-    # the same art as an image the sign-in screen can show
-    img = IOS_APP_ASSETS / 'AppIconImage.imageset'
-    img.mkdir(parents=True, exist_ok=True)
-    full.resize((288, 288), Image.LANCZOS).save(img / 'icon.png')
-    (img / 'Contents.json').write_text(json.dumps({'images': [{'filename': 'icon.png', 'idiom': 'universal', 'scale': '3x'}],
-                                                    'info': {'author': 'xcode', 'version': 1}}, indent=2) + '\n')
-    # Android adaptive icon: the art inside the 66 % safe zone on the icon's own background
-    hexbg = '#%02X%02X%02X' % bg
-    for density, px in {'mdpi': 108, 'hdpi': 162, 'xhdpi': 216, 'xxhdpi': 324, 'xxxhdpi': 432}.items():
-        fg = Image.new('RGBA', (px, px), (0, 0, 0, 0))
-        art = body.resize((int(px * .7), int(px * .7)), Image.LANCZOS)
-        fg.paste(art, ((px - art.width) // 2, (px - art.height) // 2))
-        folder = RES / f'mipmap-{density}'
-        folder.mkdir(parents=True, exist_ok=True)
-        fg.save(folder / 'ic_launcher_foreground.png')
-        # For themed icons only the white 1 should be tinted. Orange has no blue.
-        if density == 'xxxhdpi':
-            mono = Image.new('RGBA', fg.size, 'white')
-            mono.putalpha(fg.getchannel('B'))
-            mono.save(folder / 'ic_launcher_monochrome.png')
-    (RES / 'mipmap-anydpi-v26').mkdir(parents=True, exist_ok=True)
-    (RES / 'mipmap-anydpi-v26/ic_launcher.xml').write_text(
-        '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
-        '  <background android:drawable="@color/ic_launcher_background"/>\n'
-        '  <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
-        '  <monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>\n</adaptive-icon>\n')
-    (RES / 'values').mkdir(parents=True, exist_ok=True)
-    (RES / 'values/ic_launcher.xml').write_text(f'<resources>\n  <color name="ic_launcher_background">{hexbg}</color>\n</resources>\n')
+    app_icons()
 
     # Material Symbols → VectorDrawables
     CACHE.mkdir(parents=True, exist_ok=True)
@@ -346,4 +350,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    if sys.argv[1:] == ['--app-icons-only']:
+        app_icons()
+    else:
+        main()
