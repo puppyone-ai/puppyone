@@ -93,7 +93,13 @@ fn the_desktop_config_mounts_the_workspace_and_forwards_its_screen() {
     assert!(config.contains(r#"    mountPoint: "/workspace""#));
     assert!(config.contains("    hostPort: 50123"));
     assert!(config.contains(r#"    hostIP: "127.0.0.1""#));
-    assert!(config.contains("x11vnc -display :99"));
+    assert!(config.contains("  - guestIP: 0.0.0.0\n    proto: any\n    ignore: true"));
+    assert!(config.contains("template:_images/ubuntu-24.04"));
+    assert!(!config.contains("template:_default/mounts"));
+    assert!(config.contains("loadDotSSHPubKeys: false"));
+    assert!(config.contains("User={{.User}}"));
+    assert!(config.contains("PuppyOne desktop RFB greeting"));
+    assert!(config.contains("x11vnc -display :99 -localhost"));
     #[cfg(target_os = "macos")]
     assert!(config.starts_with("vmType: \"vz\"\nmountType: \"virtiofs\""));
 }
@@ -133,11 +139,17 @@ fn limactl_starts_provisions_and_stops_only_a_desktop() {
             vec![
                 "start".to_owned(),
                 "--tty=false".into(),
+                "--timeout=20m".into(),
                 format!("--name={name}"),
                 config.to_string_lossy().into_owned()
             ],
-            vec!["start".into(), "--tty=false".into(), name.clone()],
-            vec!["stop".into(), "-f".into(), name.clone()],
+            vec![
+                "start".into(),
+                "--tty=false".into(),
+                "--timeout=4m".into(),
+                name.clone()
+            ],
+            vec!["stop".into(), name.clone()],
         ]
     );
     assert_eq!(
@@ -162,4 +174,72 @@ fn availability_is_explicit_on_every_os() {
     assert!(!avail.is_available());
     #[cfg(not(target_os = "windows"))]
     let _ = avail;
+}
+
+#[test]
+fn guest_copy_distinguishes_local_drives_from_guest_addresses() {
+    let source = |path: &str| guest::local_copy_source(Path::new(path));
+    assert!(!source("other-guest:/tmp/server"));
+    assert!(!source("relative-server"));
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    assert!(guest::local_copy_source(&root.join("server")));
+    assert!(!guest::local_copy_source(&root.join("server:stream")));
+    #[cfg(windows)]
+    {
+        assert!(source(r"C:\tools\server"));
+        assert!(source(r"\\?\C:\tools\server"));
+        assert!(!source(r"\\host\share\server"));
+    }
+}
+
+#[test]
+fn guest_server_requires_its_own_identity_and_never_puts_the_code_in_arguments() {
+    struct Private(Recorded);
+    impl Limactl for Private {
+        fn run(&self, args: &[&str], timeout: Duration) -> Result<(), String> {
+            self.0.run(args, timeout)
+        }
+        fn run_private(
+            &self,
+            args: &[&str],
+            input: &[u8],
+            timeout: Duration,
+        ) -> Result<(), String> {
+            assert_eq!(input, b"lima.TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT");
+            self.0.run(args, timeout)
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("linux-server");
+    std::fs::write(&binary, b"fixture").unwrap();
+    let mut registry = Registry::open(dir.path());
+    let mut vm = registry
+        .register(&dir.path().join("w"), None, Engine::Lima, true)
+        .unwrap();
+    vm.desktop_ready = true;
+    vm.status = Status::Running;
+    let runner = Private(Recorded::default());
+    let install = |vm: &Record, api| {
+        install_guest_server(
+            &runner,
+            vm,
+            &binary,
+            api,
+            b"lima.TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+        )
+    };
+    let api = "https://example.invalid/api/v1";
+    assert!(install(&vm, "https://bad.invalid/\nInjected").is_err());
+    assert!(install_guest_server(&runner, &vm, &binary, api, &[b'C'; 43]).is_err());
+    install(&vm, api).unwrap();
+    vm.status = Status::Asleep;
+    assert!(install(&vm, api).is_err());
+    let calls = runner.0.0.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    let command = calls[1].join(" ");
+    assert!(command.contains("--records local"));
+    assert!(command.contains("--share /workspace"));
+    assert!(command.contains("mountpoint -q /workspace"));
+    assert!(!command.contains("lima.TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"));
 }

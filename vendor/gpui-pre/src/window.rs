@@ -45,6 +45,7 @@ use refineable::Refineable;
 use scheduler::Instant;
 use slotmap::SlotMap;
 use smallvec::SmallVec;
+use crate::scene::{FadingEdge, PaintOperation};
 use std::{
     any::{Any, TypeId},
     borrow::Cow,
@@ -1211,6 +1212,14 @@ enum InputModality {
     Touch,
 }
 
+/// What a window showed in one frame, kept by [`Window::keep_frame`].
+pub struct KeptFrame {
+    operations: Rc<[PaintOperation]>,
+    viewport: Size<Pixels>,
+    scale_factor: f32,
+    _alive: Rc<()>,
+}
+
 /// Holds the state for a specific window.
 pub struct Window {
     pub(crate) handle: AnyWindowHandle,
@@ -1222,6 +1231,8 @@ pub struct Window {
     is_resizable: bool,
     is_minimizable: bool,
     sprite_atlas: Arc<dyn PlatformAtlas>,
+    kept_frames: std::rc::Weak<()>,
+    images_to_drop: Vec<Arc<RenderImage>>,
     text_system: Arc<WindowTextSystem>,
     text_rendering_mode: Rc<Cell<TextRenderingMode>>,
     rem_size: Pixels,
@@ -2135,6 +2146,8 @@ impl Window {
             is_resizable,
             is_minimizable,
             sprite_atlas,
+            kept_frames: Default::default(),
+            images_to_drop: Vec::new(),
             text_system,
             text_rendering_mode: cx.text_rendering_mode.clone(),
             rem_size: px(16.),
@@ -2891,6 +2904,12 @@ impl Window {
         self.rendered_frame.scene.quads.clone()
     }
 
+    /// How many dropped images wait for the last kept frame to go.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn waiting_image_drops(&self) -> usize {
+        self.images_to_drop.len()
+    }
+
     /// Returns the underlines in the most recently rendered frame's scene.
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_underlines(&self) -> Vec<Underline> {
@@ -3442,6 +3461,11 @@ impl Window {
 
         if self.platform_window.prepare_frame() {
             self.refresh();
+        }
+        if self.kept_frames.strong_count() == 0 {
+            for image in mem::take(&mut self.images_to_drop) {
+                self.drop_image(image).log_err();
+            }
         }
         self.invalidate_entities();
         cx.entities.clear_accessed();
@@ -4301,7 +4325,8 @@ impl Window {
         result
     }
 
-    pub(crate) fn with_element_opacity<R>(
+    /// Paints with every opacity multiplied by `opacity`.
+    pub fn with_element_opacity<R>(
         &mut self,
         opacity: Option<f32>,
         f: impl FnOnce(&mut Self) -> R,
@@ -5263,8 +5288,52 @@ impl Window {
         });
     }
 
+    /// Keeps what the window shows now, to paint it again over later frames
+    /// while it leaves (see [`Self::paint_kept_frame`]). Images dropped in the
+    /// meantime stay in the atlas until the last kept frame is dropped.
+    pub fn keep_frame(&mut self) -> KeptFrame {
+        let alive = self.kept_frames.upgrade().unwrap_or_default();
+        self.kept_frames = Rc::downgrade(&alive);
+        KeptFrame {
+            operations: self.rendered_frame.scene.paint_operations.as_slice().into(),
+            viewport: self.viewport_size,
+            scale_factor: self.scale_factor(),
+            _alive: alive,
+        }
+    }
+
+    /// Paints a kept frame over everything painted so far. `edge` gives for an
+    /// `x` in the window the heights between which the frame goes from whole,
+    /// above, to gone, below. Returns false, and paints nothing, once the window
+    /// has another size or scale.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    pub fn paint_kept_frame(
+        &mut self,
+        frame: &KeptFrame,
+        edge: impl Fn(Pixels) -> Range<Pixels>,
+    ) -> bool {
+        self.invalidator.debug_assert_paint();
+        let scale = self.scale_factor();
+        if frame.viewport != self.viewport_size || frame.scale_factor != scale {
+            return false;
+        }
+        let edge = FadingEdge::new(self.viewport_size.width.scale(scale), |x| {
+            let edge = edge(px(x.0 / scale));
+            edge.start.scale(scale).0..edge.end.scale(scale).0
+        });
+        self.next_frame
+            .scene
+            .replay_fading(&frame.operations, &edge);
+        true
+    }
+
     /// Removes an image from the sprite atlas.
     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
+        if self.kept_frames.strong_count() > 0 {
+            self.images_to_drop.push(data);
+            return Ok(());
+        }
         for frame_index in 0..data.frame_count() {
             let params = RenderImageParams {
                 image_id: data.id,

@@ -355,6 +355,15 @@ pub fn space_dot(tone: usize, dark: bool) -> Rgba {
         oklch(0.64, 0.105 * k, h, 1.)
     }
 }
+/// The light a Space arrives with: its own hue between its two neighbours,
+/// left to right. The right one always leans towards the sky, so no Space
+/// ends in fire.
+pub fn space_light(tone: usize, dark: bool) -> [Rgba; 3] {
+    let (h, k) = space_hue(tone);
+    let to_sky = if (230. - h).rem_euclid(360.) < 180. { 1. } else { -1. };
+    let (l, c) = if dark { (0.76, 0.15) } else { (0.71, 0.15) };
+    [-22., 0., 50.].map(|turn| oklch(l, c * k, h + to_sky * turn, 1.))
+}
 /// Home's restrained unified Space tone: one quiet OKLCH hue for the whole
 /// surface — canvas, text, folders (derived from text and canvas), hover,
 /// dividers, menus and the selected pill — clean, airy and calm without

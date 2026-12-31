@@ -193,27 +193,30 @@ async fn run_with_slots(
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let limit = options.max_output_bytes;
-    let collect = async {
-        let (stdout, stderr) = tokio::try_join!(
+    // Drain both pipes while the wrapper runs. Descendants can inherit the
+    // writers, so waiting for EOF before reaping the wrapper can deadlock.
+    let drain = async {
+        tokio::try_join!(
             read_bounded(stdout, total.clone(), limit),
             read_bounded(stderr, total.clone(), limit)
         )
-        .map_err(|_| failure("output exceeded the safety limit."))?;
-        // A CLI can close both pipes and then hang. Keep the same deadline
-        // and cancellation signal through the wait for the actual child.
-        let status = child.wait().await.map_err(|_| failure("could not wait."))?;
-        Ok((stdout, stderr, status))
+        .map_err(|_| failure("output exceeded the safety limit."))
     };
+    let wait = async {
+        let status = child.wait().await;
+        // Close the process group on wrapper exit, then finish draining the
+        // buffered output. Cancelling either future also drops this guard.
+        drop(group);
+        status.map_err(|_| failure("could not wait."))
+    };
+    let collect = async { tokio::try_join!(drain, wait) };
     let outcome = tokio::select! {
         biased;
         _ = cancelled => Err(failure("was cancelled.")),
         _ = tokio::time::sleep_until(deadline) => Err(failure("timed out.")),
         result = collect => result,
     };
-    // Even a successful wrapper may have left descendants with redirected
-    // pipes. Dropping the future also drops the group and the owned child.
-    drop(group);
-    let (stdout, stderr, status) = match outcome {
+    let ((stdout, stderr), status) = match outcome {
         Ok(output) => output,
         Err(error) => {
             let _ = child.start_kill();

@@ -186,7 +186,7 @@ class ModelsTest {
         val comp = Computer.of(
             ComputerInfo(
                 target = MachineTarget("p-1", ComputerKind.CLOUD, "project"), name = "Cloud Box",
-                compute = ComputeStatus.ASLEEP, computeIssue = null,
+                compute = ComputeStatus.ASLEEP, computeIssue = "Disk unavailable",
                 shape = "nextcube", color = "#5D7D9C", spaceId = "sp-1",
                 spaceName = "Personal", updatedMs = 1_700_000_000_000L,
                 canRename = true, canDelete = true,
@@ -195,6 +195,7 @@ class ModelsTest {
         assertTrue(comp.isCloud)
         assertEquals("Personal", comp.space)
         assertEquals(Status.ASLEEP, comp.status)
+        assertEquals("Disk unavailable", comp.computeIssue)
 
         val device = Computer.of(
             ComputerInfo(
@@ -209,6 +210,7 @@ class ModelsTest {
         assertEquals("project", comp.chatAdmission(null))
         assertNull(device.chatAdmission("not-granted"))
         assertEquals(Status.UNKNOWN, device.status)
+        assertNull(device.computeIssue)
 
         val chat = Chat.of(
             SessionInfo(

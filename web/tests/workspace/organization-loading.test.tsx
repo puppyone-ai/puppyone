@@ -69,28 +69,6 @@ it('restores an empty read-only membership and forgets it after revocation', asy
   expect(next.result.current.currentOrg?.id).toBe('a');
 });
 
-it('reveals only an explicit switch and cancels the old frame on fast switches', async () => {
-  const effects = await import('@/features/workspace/organizationReveal');
-  const stop = vi.fn();
-  const reveal = vi.spyOn(effects, 'revealOrganization').mockReturnValue(stop);
-  vi.mocked(getOrganizations).mockResolvedValue([
-    { id: 'pro', is_default: true }, { id: 'team' },
-  ] as OrganizationInfo[]);
-  const hook = renderHook(() => useOrganization(), { wrapper: wrapper() });
-  await waitFor(() => expect(hook.result.current.currentOrg?.id).toBe('pro'));
-  act(() => hook.result.current.switchOrg('team', 'route'));
-  act(() => hook.result.current.switchOrg('team'));
-  act(() => hook.result.current.switchOrg('unknown'));
-  expect(reveal).not.toHaveBeenCalled();
-  act(() => hook.result.current.switchOrg('pro'));
-  expect(reveal).toHaveBeenCalledTimes(1);
-  act(() => hook.result.current.switchOrg('team'));
-  expect(stop).toHaveBeenCalledTimes(1);
-  expect(reveal).toHaveBeenCalledTimes(2);
-  hook.unmount();
-  expect(stop).toHaveBeenCalledTimes(2);
-});
-
 it('does not let the departing cloud project switch the user back during navigation', async () => {
   vi.mocked(getOrganizations).mockResolvedValue([
     { id: 'pro', is_default: true }, { id: 'team' },

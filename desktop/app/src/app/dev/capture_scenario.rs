@@ -139,6 +139,9 @@ enum Step {
     /// `settings-fixture:<space>/<page>`: Settings by scope over a fixture
     /// account's three spaces (`settings_lab`).
     SettingsFixture(String),
+    /// `workspace:<id>`: the switch to another space of that account, as its
+    /// menu does it (with `PUPPYONE_MOTION_AT`, one point of the light).
+    Workspace(String),
     /// `cloud-offline`: an available account with Cloud on, nothing behind it.
     CloudOffline,
     /// `host-share:<absolute path>`: the sharing dialog for that folder.
@@ -323,6 +326,7 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "plan-fixture" => Step::PlanFixture(arg.to_string()),
                 "billing-fixture" => Step::BillingFixture(arg.to_string()),
                 "settings-fixture" => Step::SettingsFixture(arg.to_string()),
+                "workspace" => Step::Workspace(arg.trim().to_string()),
                 "cloud-offline" => Step::CloudOffline,
                 "updates-fixture" => Step::UpdatesFixture(arg.to_string()),
                 "host-share" => Step::SharedDirectory(path()),
@@ -1122,6 +1126,17 @@ impl Shell {
             Step::SettingsFixture(case) => {
                 let case = case.clone();
                 self.lab_settings(&case, cx);
+            }
+            Step::Workspace(id) => {
+                use crate::features::cloud;
+                let id = id.clone();
+                let Some(key) = cloud::current_memberships(cx)
+                    .and_then(|m| m.authority())
+                    .map(str::to_owned)
+                else {
+                    return false;
+                };
+                cloud::switch_organization(&key, &id, cx);
             }
             Step::SharedDirectory(path) => {
                 let path = path.clone();

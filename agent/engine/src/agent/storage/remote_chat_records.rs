@@ -152,6 +152,10 @@ fn set_health(health: &Mutex<ChatRecordStoreHealth>, value: ChatRecordStoreHealt
 }
 
 impl ChatRecords for RemoteChatRecords {
+    fn can_reconnect(&self) -> bool {
+        true
+    }
+
     fn health(&self) -> ChatRecordStoreHealth {
         self.health
             .lock()

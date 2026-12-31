@@ -285,84 +285,84 @@
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-history/sessions",
       "sources": [
-        "client/src/cloud_access/computers/mod.rs:351"
+        "client/src/cloud_access/computers/mod.rs:385"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-history/sessions/{param}/events",
       "sources": [
-        "client/src/cloud_access/computers/mod.rs:377"
+        "client/src/cloud_access/computers/mod.rs:411"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-records/provider-sessions/{param}/{param}",
       "sources": [
-        "agent/engine/src/agent/storage/remote_chat_records.rs:323"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:327"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions",
       "sources": [
-        "agent/engine/src/agent/storage/remote_chat_records.rs:307"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:311"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}",
       "sources": [
-        "agent/engine/src/agent/storage/remote_chat_records.rs:358"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:362"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}",
       "sources": [
-        "agent/engine/src/agent/storage/remote_chat_records.rs:242"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:246"
       ]
     },
     {
       "method": "PATCH",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}",
       "sources": [
-        "agent/engine/src/agent/storage/remote_chat_records.rs:173"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:177"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}",
       "sources": [
-        "agent/engine/src/agent/storage/remote_chat_records.rs:163"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:167"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}/archive",
       "sources": [
-        "agent/engine/src/agent/storage/remote_chat_records.rs:338"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:342"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}/delete",
       "sources": [
-        "agent/engine/src/agent/storage/remote_chat_records.rs:348"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:352"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}/events",
       "sources": [
-        "agent/engine/src/agent/storage/remote_chat_records.rs:261"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:265"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}/events",
       "sources": [
-        "agent/engine/src/agent/storage/remote_chat_records.rs:216"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:220"
       ]
     },
     {
@@ -434,6 +434,13 @@
       "path": "/api/v1/hosts/devices/{param}/window/heartbeat",
       "sources": [
         "client/src/cloud_access/devices/status.rs:358"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/hosts/guests/{param}/enrollment",
+      "sources": [
+        "client/src/cloud_access/computers/mod.rs:219"
       ]
     },
     {
@@ -578,7 +585,7 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/agent-compute/catalog",
       "sources": [
-        "client/src/cloud_access/computers/mod.rs:304"
+        "client/src/cloud_access/computers/mod.rs:338"
       ]
     },
     {
@@ -671,7 +678,7 @@
       "sources": [
         "client/src/cloud_access/chat_apps.rs:443",
         "client/src/cloud_access/chat_apps.rs:447",
-        "client/src/cloud_access/computers/mod.rs:222"
+        "client/src/cloud_access/computers/mod.rs:253"
       ]
     },
     {
@@ -790,14 +797,14 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench/personal-agent",
       "sources": [
-        "client/src/cloud_access/computers/mod.rs:253"
+        "client/src/cloud_access/computers/mod.rs:284"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/personal-agent/open",
       "sources": [
-        "client/src/cloud_access/computers/mod.rs:283"
+        "client/src/cloud_access/computers/mod.rs:314"
       ]
     },
     {
@@ -821,7 +828,7 @@
       "method": "PUT",
       "path": "/api/v1/hosts/mobile-push",
       "sources": [
-        "client/src/cloud_access/computers/mod.rs:209"
+        "client/src/cloud_access/computers/mod.rs:240"
       ]
     },
     {
