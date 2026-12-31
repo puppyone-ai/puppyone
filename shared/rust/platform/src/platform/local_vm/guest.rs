@@ -1,7 +1,7 @@
 //! Opt-in headless Server installation. The VM owns a distinct device key.
 //! A successful install is not admission. Wait for the authenticated catalog.
 use super::{Engine, Limactl, Record, Status, instance_name};
-use std::path::Path;
+use std::path::{Component, Path, Prefix};
 use std::time::Duration;
 
 const INSTALL: &str = r#"set -eu
@@ -43,6 +43,18 @@ systemctl --user restart puppyone-guest.service
 systemctl --user is-active --quiet puppyone-guest.service
 "#;
 
+/// Lima uses a colon to separate a guest name from its path. Only the
+/// filesystem's own drive prefix may carry one, including after canonicalize.
+pub(super) fn local_copy_source(path: &Path) -> bool {
+    path.is_absolute()
+        && path.components().all(|component| match component {
+            Component::Prefix(prefix) => {
+                matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+            }
+            part => !part.as_os_str().as_encoded_bytes().contains(&b':'),
+        })
+}
+
 /// Pass a trusted, built Linux Server and a freshly issued device code.
 /// No host home, Server key directory or enrollment token is shared via the mount.
 pub fn install_guest_server(
@@ -78,7 +90,7 @@ pub fn install_guest_server(
     let binary = binary.canonicalize().map_err(|e| e.to_string())?;
     let path = binary
         .to_str()
-        .filter(|p| !p.contains(':') && binary.is_file())
+        .filter(|_| local_copy_source(&binary) && binary.is_file())
         .ok_or("Invalid Guest Server binary.")?;
     let stage = format!("/tmp/po-guest-{}", uuid::Uuid::new_v4());
     let target = format!("{name}:{stage}");
