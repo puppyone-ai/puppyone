@@ -1,11 +1,16 @@
 <div align="center">
-  <img src="assets/brand/puppy/puppy-app-image.png" alt="puppyone Logo" width="88" height="88" />
+  <img src="assets/brand/puppy-lite.svg" alt="puppyone" width="88" height="88" />
 
   <h1>puppyone</h1>
 
-  <p>The (local & cloud) folder built for your agents.</p>
+  <p>One control panel for all your agents and devices.</p>
 
-  
+  <p>
+    <a href="https://www.puppyone.ai/api/downloads/desktop/latest/mac-arm64"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/download-macos-dark.svg"><img src="assets/readme/download-macos-light.svg" alt="Download for macOS (Apple silicon)" width="196" height="44"></picture></a>
+    <a href="https://www.puppyone.ai/api/downloads/desktop/latest/windows-x64"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/download-windows-dark.svg"><img src="assets/readme/download-windows-light.svg" alt="Download for Windows (x64)" width="196" height="44"></picture></a>
+    <a href="https://www.puppyone.ai/download"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/download-linux-dark.svg"><img src="assets/readme/download-linux-light.svg" alt="Download for Linux (x64 · AppImage / .deb)" width="196" height="44"></picture></a>
+  </p>
+
   <p>
     <a href="https://www.puppyone.ai"><img src="https://img.shields.io/badge/Website-puppyone.ai-39BC66?style=flat-square" alt="Website" /></a>
     <a href="https://www.puppyone.ai/doc"><img src="https://img.shields.io/badge/Docs-Read-D7F3FF?style=flat-square&logo=readthedocs&logoColor=black" alt="Documentation" /></a>
@@ -16,31 +21,45 @@
 
 puppyone started with a very simple question:
 
-You have a bunch of files on your computer. How do you let the agent on your phone edit them, or your teammates' agents edit them, or an agent on another computer edit them?
-So we built puppyone, a local & cloud folder for agents. Put your files in the cloud folder, and you and every agent in your organization can read and write them.
-![A folder open in puppyone](assets/readme/puppyone-editor-overview.png)
+You use Codex on your Mac and Claude Code on your Windows PC. How can Codex read a file Claude Code just created on the other computer? And when you’re out, how can you manage both agents from your phone?
+
+So we built puppyone.
+
+This repository contains the desktop, web, and mobile apps, the CLI, and the service that runs agents on each computer. [puppyone Cloud](https://github.com/puppyone-ai/puppyone-cloud) connects your devices, checks permissions, and manages cloud computers for teams.
+
+![Claude Code on a Windows PC is waiting for a reply, Codex is running tests on a MacBook, and OpenCode has finished the release notes on a cloud computer.](assets/readme/agent-panel.svg)
 
 ## Get started
 
-1. **Get puppyone.**
+1. **[Download and install puppyone](https://www.puppyone.ai/download) on your first computer.** Sign in to your puppyone account, choose an agent you use, and start a task.
 
-   <a href="https://www.puppyone.ai/download"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/download-macos-dark.svg"><img src="assets/readme/download-macos-light.svg" alt="Download for macOS" width="196"></picture></a>
-   <a href="https://www.puppyone.ai/download"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/download-windows-dark.svg"><img src="assets/readme/download-windows-light.svg" alt="Download for Windows" width="196"></picture></a>
+2. **[Install puppyone](https://www.puppyone.ai/download) on your second computer, too.** Sign in with **the same account**. You can now manage agents on both computers from either one. Try continuing the chat you just started.
 
-2. **Open a folder and start.** Your files stay on your computer. No account needed.
+3. **Pick up the conversation on your phone.** Use the mobile app or [open puppyone in your browser](https://try.puppyone.ai). Sign in with the same account to check progress and reply to agents on either computer.
 
-3. **Put it in the cloud (optional).** By default, puppyone Cloud hosts it, so all your agents can reach the same folder. Copy the folder's link into ChatGPT (Web), Grok Bot, Muse or Manus, or invite your teammates.
+> The task keeps running on the original computer. Leave it awake, online, and running puppyone.
+>
+> Want an agent to read files on another computer? On the computer with the files, review the shared folders in **Settings → Computers → Files and Agents**. Automatic setup may share your home folder. Agents run as your user and may access files outside their working folder.
 
-   Want to self-host? [Deploy puppyone Cloud by yourself](https://github.com/puppyone-ai/puppyone-cloud#self-host).
+Working with a team? On the Team plan, invite a teammate to a cloud computer and set a chat to **Team visible** so they can take over. As long as the cloud computer stays on, the task can continue when you close your laptop.
 
-The [PuppyOne CLI](cli/README.md) provides terminal and Agent access. Its source, npm package and Skill live under `cli/`.
+Want to self-host? [Deploy puppyone Cloud](https://github.com/puppyone-ai/puppyone-cloud#self-host).
+
+The [puppyone CLI](cli/README.md) lets you and your agents work from the terminal. The source, npm package, and skill are in `cli/`.
 
 ## Does it work with my agent?
 
-It depends on which agent you use and where your folder is.
+You can use Claude Code, Codex, OpenCode, and other agents in puppyone. The agents available on each computer depend on what you’ve installed and signed in to there.
 
-- **In puppyone Cloud:** Any agent can reach it through MCP, the CLI or SSH.
-- **Only on your computer:** Cloud agents can't reach it. Local agents can, in their own apps or in puppyone.
+| View | What you can do |
+| --- | --- |
+| Agents | Check progress by computer, reply to a chat, and approve or decline an action. |
+| Screens | View a remote screen. Choose **View only** or **View and control** on the computer you’re connecting to. |
+| Files | Browse shared folders by computer. Use **Copy to…** to send a result to another computer. |
+
+File access, remote commands, and screen control have separate permissions. On the hosted service, remote screen access requires a paid seat and the appropriate system permissions.
+
+The table below shows how agents can access your files. Some agents connect to a folder from their own app without running in the control panel.
 
 | Agent | puppyone Local | puppyone Cloud |
 | --- | --- | --- |
@@ -63,6 +82,8 @@ It depends on which agent you use and where your folder is.
 
 ## What files can puppyone open?
 
+Select a computer in the agent view (ADE) to inspect the files it shares. The files stay on that computer.
+
 |                     | Formats                                                                                                                                                        |     |
 | ---                 | ---                                                                                                                                                            | --- |
 | First-class support | Markdown, CSV, HTML                                                                                                                                            |     |
@@ -71,8 +92,7 @@ It depends on which agent you use and where your folder is.
 
 ## What if an agent breaks something?
 
-No problem. puppyone folders run on Git, so you can revert to any earlier version. Folders hosted on puppyone Cloud work the same way.
-
+Review the changes on the computer where the task ran. You can restore committed files from Git history. Projects on cloud computers also keep a version history.
 
 ## License
 
