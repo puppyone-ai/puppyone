@@ -5,7 +5,7 @@ use crate::cloud_access::{
     catalog::{self, CloudEntry},
     organizations::OrganizationMembership,
 };
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 /// Only known memberships may narrow an existing list. Missing org IDs are
 /// legacy personal rows. A refusal (no memberships) withdraws those too.
@@ -29,10 +29,53 @@ pub fn projects_in(entries: &[CloudEntry], org: &str) -> Vec<CloudEntry> {
         .collect()
 }
 
+/// Eligible ids in one directory snapshot. Duplicate rows are ambiguous
+/// even if only one of them says the account can create a project.
+pub struct CreationDestinations<'a> {
+    ids: HashSet<&'a str>,
+}
+
+impl<'a> CreationDestinations<'a> {
+    pub fn from_permissions(rows: impl IntoIterator<Item = (&'a str, bool)>) -> Self {
+        let mut seen = HashSet::new();
+        let mut ids = HashSet::new();
+        for (id, allowed) in rows {
+            if id.is_empty() || id.trim() != id {
+                continue;
+            }
+            if !seen.insert(id) {
+                ids.remove(id);
+            } else if allowed {
+                ids.insert(id);
+            }
+        }
+        Self { ids }
+    }
+
+    pub fn from_memberships(rows: &'a [OrganizationMembership]) -> Self {
+        Self::from_permissions(rows.iter().map(|m| (m.id.as_str(), m.can_create_projects)))
+    }
+
+    pub fn contains(&self, id: &str) -> bool {
+        self.ids.contains(id)
+    }
+
+    /// A fresh picker can preselect its only eligible option. An explicit
+    /// selection that disappeared must stay unresolved until the next tap.
+    pub fn selection(&self, choice: Option<&str>) -> Option<&'a str> {
+        match choice {
+            Some(id) => self.ids.get(id).copied(),
+            None if self.ids.len() == 1 => self.ids.iter().next().copied(),
+            None => None,
+        }
+    }
+}
+
 pub fn creatable_organizations(entries: &[OrganizationMembership]) -> Vec<(String, String)> {
+    let allowed = CreationDestinations::from_memberships(entries);
     entries
         .iter()
-        .filter(|org| destination(entries, Some(&org.id)).is_some())
+        .filter(|org| allowed.contains(&org.id))
         .map(|org| (org.id.clone(), org.name.clone()))
         .collect()
 }
@@ -43,10 +86,12 @@ pub fn destination<'a>(
     memberships: &'a [OrganizationMembership],
     selected: Option<&str>,
 ) -> Option<&'a OrganizationMembership> {
-    let id = selected.filter(|id| !id.is_empty() && id.trim() == *id)?;
-    let mut matching = memberships.iter().filter(|m| m.id == id);
-    let org = matching.next()?;
-    (org.can_create_projects && matching.next().is_none()).then_some(org)
+    let id = selected?;
+    let allowed = CreationDestinations::from_memberships(memberships);
+    if !allowed.contains(id) {
+        return None;
+    }
+    memberships.iter().find(|m| m.id == id)
 }
 
 pub fn default_destination(

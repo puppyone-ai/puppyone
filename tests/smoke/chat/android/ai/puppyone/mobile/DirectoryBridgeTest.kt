@@ -11,13 +11,25 @@ import uniffi.po_mobile.AccountState
 import uniffi.po_mobile.DirectoryStatus
 import uniffi.po_mobile.ListedSession
 import uniffi.po_mobile.SessionAnchor
-import uniffi.po_mobile.fileDisplayKind
+import uniffi.po_mobile.SpaceInfo
 import uniffi.po_mobile.accountTransition
+import uniffi.po_mobile.creationOptions
+import uniffi.po_mobile.fileDisplayKind
 import uniffi.po_mobile.prepareCloudCreation
 import uniffi.po_mobile.reconcileChatDirectory
 
 /** Runs against the packaged Rust library on the device. No network or account required. */
 class DirectoryBridgeTest {
+    @Test fun creationUsesStableMembershipAndStopsAfterRevocation() {
+        val a = SpaceInfo("a", "Design", true, true)
+        val b = SpaceInfo("b", "Design", false, true)
+        assertNull(creationOptions(listOf(a, b), null).selected)
+        assertEquals(b, creationOptions(listOf(a, b), "b").selected)
+        assertNull(creationOptions(listOf(a), "b").selected)
+        assertNull(creationOptions(listOf(a, b.copy(canCreateProjects = false)), "b").selected)
+        assertEquals(a, creationOptions(listOf(a), null).selected)
+    }
+
     @Test fun aLoginSurvivesOfflineAndSuspendsButDoesNotSurviveReplacement() {
         fun snapshot(state: AccountState, login: String?) =
             AccountInfo(state, login, "same@example.org", null)

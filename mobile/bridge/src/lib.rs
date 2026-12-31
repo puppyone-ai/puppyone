@@ -41,7 +41,7 @@ pub use appearance::{
     AppearanceInUse, AppearanceSuggestions, ComputerMarkInfo, ComputerMarks, computer_marks,
     suggest_appearance,
 };
-pub use creation::{CreationIntent, CreationProblem, prepare_cloud_creation};
+pub use creation::{CreationIntent, CreationOptions, CreationProblem, creation_options, prepare_cloud_creation};
 pub use directory::{
     DirectoryStatus, ListedSession, MachineTarget, SessionAnchor, SessionPlacement,
     reconcile_chat_directory,

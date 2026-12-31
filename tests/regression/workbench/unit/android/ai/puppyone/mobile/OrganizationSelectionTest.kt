@@ -1,19 +1,24 @@
 package ai.puppyone.mobile
 
-import ai.puppyone.mobile.model.creationDestination
+import ai.puppyone.mobile.model.ComputerCreation
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.fail
 import org.junit.Test
-import uniffi.po_mobile.SpaceInfo
 
 class OrganizationSelectionTest {
-    @Test fun creationUsesStableMembershipAndStopsAfterRevocation() {
-        val a = SpaceInfo("a", "Design", true, true)
-        val b = SpaceInfo("b", "Design", false, true)
-        assertNull(listOf(a, b).creationDestination(null))
-        assertEquals(b, listOf(a, b).creationDestination("b"))
-        assertNull(listOf(a).creationDestination("b"))
-        assertNull(listOf(a, b.copy(canCreateProjects = false)).creationDestination("b"))
-        assertEquals(a, listOf(a).creationDestination(null))
+    @Test fun losingTheDestinationKeepsTheChoiceAndDoesNotAttemptCreation() = runBlocking {
+        val form = ComputerCreation()
+        form.select("b")
+        form.directoryChanged(available = false, current = emptySet())
+        form.submit(
+            prepare = { error("a revoked choice cannot be prepared") },
+            current = { false },
+            create = { error("a revoked choice cannot be submitted") },
+            created = { fail("a revoked choice cannot navigate") },
+        )
+        assertEquals("b", form.selected)
+        assertFalse(form.busy)
     }
 }

@@ -4,7 +4,6 @@ import ai.puppyone.mobile.R
 import ai.puppyone.mobile.model.Appearance
 import ai.puppyone.mobile.model.Route
 import ai.puppyone.mobile.model.Store
-import ai.puppyone.mobile.model.creationDestination
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -234,8 +233,9 @@ fun NewComputerScreen(store: Store, route: Route.NewComputer) {
     var size by rememberSaveable { mutableStateOf(SIZES[0]) }
     var region by rememberSaveable { mutableStateOf(REGIONS[0]) }
     val form = route.form
-    val destinations = store.spaces.filter { it.canCreateProjects }
-    val destination = destinations.creationDestination(form.selected)
+    val options = remember(store.spaces.toList(), form.selected) { store.destinations(form.selected) }
+    val destinations = options.choices
+    val destination = options.selected
     val needsDestination = store.capabilities.requiresOrganization
     val available = !needsDestination || destination != null
     val organizationComputers = store.computers.filter { it.isCloud && it.organizationId == form.selected }.map { it.id }.toSet()

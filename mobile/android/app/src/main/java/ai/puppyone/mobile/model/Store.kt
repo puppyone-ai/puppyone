@@ -5,11 +5,13 @@ import ai.puppyone.mobile.screen.WorkspaceScreens
 import uniffi.po_mobile.AccountInfo
 import uniffi.po_mobile.AccountState
 import uniffi.po_mobile.Change
+import uniffi.po_mobile.CreationOptions
 import uniffi.po_mobile.LoadState
 import uniffi.po_mobile.Mobile
 import uniffi.po_mobile.PersonalIssue
 import uniffi.po_mobile.SpaceInfo
 import uniffi.po_mobile.accountTransition
+import uniffi.po_mobile.creationOptions
 import uniffi.po_mobile.debugDemoAgents
 import uniffi.po_mobile.followPersonalHistory
 import android.annotation.SuppressLint
@@ -445,12 +447,16 @@ class Store private constructor(private val ctx: Context, private val data: Samp
         sync()
     }
 
+    internal fun destinations(selected: String?): CreationOptions =
+        if (capabilities.requiresOrganization) creationOptions(spaces.toList(), selected)
+        else CreationOptions(emptyList(), null)
+
     fun provision(route: Route.NewComputer, name: String, shape: String, color: String, size: String, region: String) {
         val service = backend
-        val organization = spaces.creationDestination(route.form.selected)?.id
+        val organization = destinations(route.form.selected).selected?.id
         fun current() = stack.lastOrNull() === route && signedIn && !signingOut && service === backend &&
             capabilities.provisioning && (!capabilities.requiresOrganization ||
-                organization != null && spaces.creationDestination(route.form.selected)?.id == organization)
+                organization != null && destinations(route.form.selected).selected?.id == organization)
         scope.launch {
             route.form.submit(
                 prepare = { service.prepareCreation(it, organization, name, shape, color) },

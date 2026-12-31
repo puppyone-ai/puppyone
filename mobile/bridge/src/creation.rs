@@ -1,6 +1,29 @@
 //! Only the wire schema lives here. The Client owns classification and the
 //! identity of an attempt, including retries after a lost response.
 pub use po_client::application::computers::cloud::creation::{CreationIntent, CreationProblem};
+use po_client::application::computers::cloud::projects::CreationDestinations;
+
+use crate::SpaceInfo;
+
+/// Display options from the most recent verified directory. Submission
+/// still rechecks the real membership and binding in the Client.
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct CreationOptions {
+    pub choices: Vec<SpaceInfo>,
+    pub selected: Option<SpaceInfo>,
+}
+
+#[uniffi::export]
+pub fn creation_options(spaces: Vec<SpaceInfo>, selected_id: Option<String>) -> CreationOptions {
+    let allowed = CreationDestinations::from_permissions(
+        spaces.iter().map(|space| (space.id.as_str(), space.can_create_projects)),
+    );
+    let selected = allowed.selection(selected_id.as_deref());
+    CreationOptions {
+        choices: spaces.iter().filter(|s| allowed.contains(&s.id)).cloned().collect(),
+        selected: spaces.iter().find(|s| Some(s.id.as_str()) == selected).cloned(),
+    }
+}
 
 #[uniffi::remote(Record)]
 pub struct CreationIntent {

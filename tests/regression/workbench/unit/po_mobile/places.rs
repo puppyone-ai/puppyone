@@ -143,7 +143,13 @@ fn creation_is_never_offered_for_an_ambiguous_or_invalid_organization() {
     let options = spaces_from_organizations(&list, true);
     assert_eq!(options.iter().filter(|s| s.can_create_projects)
         .map(|s| s.id.as_str()).collect::<Vec<_>>(), ["b"]);
-    assert!(spaces_from_organizations(&list, false).iter().all(|s| !s.can_create_projects));
+    let stale = spaces_from_organizations(&list, false);
+    assert!(stale.iter().all(|s| !s.can_create_projects));
+    assert!(crate::creation_options(stale, None).choices.is_empty());
+    let fresh = crate::creation_options(options.clone(), None);
+    assert_eq!(fresh.choices.len(), 1);
+    assert_eq!(fresh.selected.unwrap().id, "b");
+    assert!(crate::creation_options(options, Some("a".into())).selected.is_none());
 }
 
 #[test]

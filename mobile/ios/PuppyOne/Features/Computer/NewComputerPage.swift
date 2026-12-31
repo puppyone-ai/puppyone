@@ -16,8 +16,6 @@ struct NewComputerPage: View {
     /// How far its colour has risen, 0…1; nil until the button is pressed.
     @State private var rise: CGFloat?
     @State private var done = 0
-    private var destinations: [SpaceInfo] { store.directory.spaces.filter { $0.canCreateProjects } }
-    private var destination: SpaceInfo? { destinations.creationDestination(form.selected) }
     private var inOrganization: Set<String> {
         Set(store.directory.computers.filter { $0.isCloud && $0.organizationId == form.selected }.map(\.id))
     }
@@ -41,22 +39,24 @@ struct NewComputerPage: View {
     private var full: Bool { form.full }
 
     var body: some View {
+        let options = form.destinations(in: store)
+        let available = !store.requiresCreationOrganization || options.selected != nil
         // The computer, its name and the button are one group, a little above the middle.
         VStack(spacing: 0) {
             Spacer(minLength: 8)
             stage
             if store.requiresCreationOrganization {
                 Menu {
-                    ForEach(destinations, id: \.id) { org in
+                    ForEach(options.choices, id: \.id) { org in
                         Button(org.name) { form.select(org.id) }
                     }
                 } label: {
-                    Label(destination?.name ?? "Select an organization", systemImage: "building.2")
+                    Label(options.selected?.name ?? "Select an organization", systemImage: "building.2")
                 }
-                .disabled(rise != nil || destinations.isEmpty)
+                .disabled(rise != nil || options.choices.isEmpty)
                 .accessibilityIdentifier("new-computer-organization")
             }
-            button.padding(.top, 26)
+            button(available: available).padding(.top, 26)
             Text(failure ?? " ")
                 .font(PO.text).foregroundStyle(PO.danger)
                 .multilineTextAlignment(.center)
@@ -88,11 +88,11 @@ struct NewComputerPage: View {
         }
         .onChange(of: inOrganization) { old, next in
             form.directoryChanged(removedComputer: !old.isSubset(of: next),
-                                  selectionAvailable: !store.requiresCreationOrganization || destination != nil)
+                                  selectionAvailable: available)
         }
-        .onChange(of: destination?.id) {
+        .onChange(of: options.selected?.id) {
             form.directoryChanged(removedComputer: false,
-                                  selectionAvailable: !store.requiresCreationOrganization || destination != nil)
+                                  selectionAvailable: available)
         }
         .sensoryFeedback(.success, trigger: done)
     }
@@ -154,7 +154,7 @@ struct NewComputerPage: View {
 
     // MARK: the button
 
-    private var button: some View {
+    private func button(available: Bool) -> some View {
         Button { form.begin(in: store, name: nick, shape: shape, color: color) } label: {
             HStack(spacing: 10) {
                 if rise != nil {
@@ -167,7 +167,7 @@ struct NewComputerPage: View {
         }
         .buttonStyle(InkButtonStyle())
         .frame(maxWidth: 280)
-        .disabled(form.submitting != nil || full || !store.capabilities.createComputer || (store.requiresCreationOrganization && destination == nil))
+        .disabled(form.submitting != nil || full || !store.capabilities.createComputer || !available)
         .allowsHitTesting(rise == nil)
         .accessibilityIdentifier("new-cloud-computer")
     }

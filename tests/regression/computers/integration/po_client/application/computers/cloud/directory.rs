@@ -145,6 +145,29 @@ fn a_new_computer_goes_to_the_own_space_first() {
 }
 
 #[test]
+fn picker_only_suggests_an_unambiguous_writable_destination_for_a_new_selection() {
+    use super::super::projects::{CreationDestinations, creatable_organizations};
+    let mut spaces = [
+        space("a", true, true),
+        space("b", false, true),
+        space("b", false, false),
+        space(" a", false, true),
+        space("c", false, true),
+    ];
+    let allowed = CreationDestinations::from_memberships(&spaces);
+    assert_eq!(allowed.selection(None), None);
+    assert_eq!(allowed.selection(Some("b")), None);
+    assert_eq!(allowed.selection(Some("c")), Some("c"));
+    assert_eq!(creatable_organizations(&spaces), [("a".into(), "a".into()), ("c".into(), "c".into())]);
+    spaces[4].can_create_projects = false;
+    let allowed = CreationDestinations::from_memberships(&spaces);
+    assert_eq!(allowed.selection(None), Some("a"));
+    assert_eq!(allowed.selection(Some("c")), None);
+    assert_eq!(allowed.selection(Some("")), None);
+    assert!(destination(&spaces, None).is_none());
+}
+
+#[test]
 fn creation_never_redirects_to_another_organization() {
     let spaces = [
         space("me", true, false),

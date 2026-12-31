@@ -7,7 +7,7 @@ use po_platform::platform;
 use po_client::application::computers::cloud::{
     cloud_computer_agent,
     directory::{CloudDirectory, NewComputer, Row},
-    projects::{ListingFailure, destination},
+    projects::{CreationDestinations, ListingFailure},
 };
 use po_client::cloud_access::account::{Cancellation, model::Binding};
 use po_client::cloud_access::{organizations, projects};
@@ -147,12 +147,13 @@ impl Default for State {
 }
 
 fn spaces_from_organizations(list: &[organizations::OrganizationMembership], verified: bool) -> Vec<SpaceInfo> {
+    let allowed = CreationDestinations::from_memberships(list);
     list.iter()
         .map(|m| SpaceInfo {
             id: m.id.clone(),
             name: m.name.clone(),
             is_default: m.is_default,
-            can_create_projects: verified && destination(list, Some(&m.id)).is_some(),
+            can_create_projects: verified && allowed.contains(&m.id),
         })
         .collect()
 }

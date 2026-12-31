@@ -43,11 +43,12 @@ final class OrganizationSelectionTests: XCTestCase {
     func testCreationKeepsTheChosenOrganizationWhenNamesMatch() {
         let a = SpaceInfo(id: "a", name: "Design", isDefault: true, canCreateProjects: true)
         var b = SpaceInfo(id: "b", name: "Design", isDefault: false, canCreateProjects: true)
-        XCTAssertNil([a, b].creationDestination(nil))
-        XCTAssertEqual([a, b].creationDestination("b"), b)
-        XCTAssertNil([a].creationDestination("b"))
+        XCTAssertNil(creationOptions(spaces: [a, b], selectedId: nil).selected)
+        XCTAssertEqual(creationOptions(spaces: [a, b], selectedId: "b").selected, b)
+        XCTAssertNil(creationOptions(spaces: [a], selectedId: "b").selected)
+        XCTAssertTrue(creationOptions(spaces: [a, a], selectedId: "a").choices.isEmpty)
         b.canCreateProjects = false
-        XCTAssertNil([a, b].creationDestination("b"))
-        XCTAssertEqual([a].creationDestination(nil), a)
+        XCTAssertNil(creationOptions(spaces: [a, b], selectedId: "b").selected)
+        XCTAssertEqual(creationOptions(spaces: [a], selectedId: nil).selected, a)
     }
 }

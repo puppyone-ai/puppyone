@@ -33,6 +33,10 @@ final class ComputerCreation {
     private(set) var failure: Failure?
     var full: Bool { failure?.problem == .projectLimitReached }
 
+    func destinations(in store: AppStore) -> CreationOptions {
+        creationOptions(spaces: store.directory.spaces, selectedId: selected)
+    }
+
     func select(_ id: String) {
         guard submitting == nil, selected != id else { return }
         selected = id
@@ -52,7 +56,7 @@ final class ComputerCreation {
         guard submitting == nil, !full, store.capabilities.createComputer,
               store.signedIn, !store.signingOut else { return }
         if store.requiresCreationOrganization {
-            guard let destination = store.directory.spaces.creationDestination(selected) else { return }
+            guard let destination = destinations(in: store).selected else { return }
             selected = destination.id
         }
         let intent = prepareCloudCreation(previous: held, organizationId: selected,
@@ -67,7 +71,7 @@ final class ComputerCreation {
         submitting?.operation == submission.operation &&
         store.navigator.ownsCreation(submission.operation, revision: submission.revision) &&
         (!store.requiresCreationOrganization ||
-            store.directory.spaces.creationDestination(selected)?.id == submission.intent.organizationId)
+            destinations(in: store).selected?.id == submission.intent.organizationId)
     }
 
     func submit(_ submission: Submission, in store: AppStore) async -> String? {

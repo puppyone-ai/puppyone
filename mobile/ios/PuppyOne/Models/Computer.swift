@@ -132,13 +132,3 @@ extension Color {
         self.init(.sRGB, red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255, opacity: 1)
     }
 }
-
-extension Array where Element == SpaceInfo {
-    /// A refresh may invalidate a choice. It cannot retarget an existing operation.
-    func creationDestination(_ selectedId: String?) -> SpaceInfo? {
-        let matches = filter {
-            $0.canCreateProjects && !$0.id.isEmpty && (selectedId == nil || $0.id == selectedId)
-        }
-        return matches.count == 1 ? matches.first : nil
-    }
-}
