@@ -1311,9 +1311,17 @@ fn revoked_event_streams_are_asked_once_and_interruptions_reconnect() {
 fn a_scoped_change_reaches_the_subscriber_with_its_paths() {
     let f = Fixture::new();
     let (ws, shared) = f.scoped();
-    let (watch, count) = subscription(&ws);
+    // Opening the stream and its first reset both invalidate the root.
+    // The epoch advances before delivery, so draining the original slot
+    // can race that reset and coalesce it with the change under test.
+    let (_stream, _) = subscription(&ws);
     wait(|| shared.epoch.load(Ordering::SeqCst) >= 2);
-    while watch.next().is_some() {}
+    // Register after the reset has selected its recipients. Only the new
+    // subscription's initial revalidation should be pending here.
+    let (watch, count) = subscription(&ws);
+    assert_eq!(f.state.stream_count.load(Ordering::SeqCst), 1);
+    assert!(matches!(watch.next(), Some(WatchEvent::Invalidated)));
+    assert!(watch.next().is_none());
     let before = count.load(Ordering::SeqCst);
     changed_paths(&f, &["docs/a.md", "docs/a.md"]);
     wait(|| count.load(Ordering::SeqCst) > before);

@@ -22,7 +22,7 @@ final class ChatUITests: XCTestCase {
     }
 
     func testStartingAndReplyingKeepTheSameComposerGeometry() {
-        app.buttons["computer-todo"].tap()
+        openComputer("todo")
         let starter = composerFrames(leading: "agent-menu", input: "starter-composer")
         attach("Start on computer")
         let menu = app.buttons["agent-menu"]
@@ -242,11 +242,17 @@ final class ChatUITests: XCTestCase {
         return (left, field.frame, right)
     }
 
-    private func openChat(_ chat: String, on computer: String) {
+    private func openComputer(_ computer: String) {
         let tile = app.buttons["computer-\(computer)"]
         XCTAssertTrue(tile.waitForExistence(timeout: 10), "No tile for \(computer) on Home")
-        tile.tap()
-        Thread.sleep(forTimeInterval: 1.2)
+        XCTAssertTrue(tile.wait(for: \.isHittable, toEqual: true, timeout: 5), "Cannot tap \(computer)")
+        // Match the navigation tests' single short press on busy simulators.
+        tile.press(forDuration: 0.12)
+        XCTAssertTrue(app.buttons["tab-Chats"].waitForExistence(timeout: 5), "No Chats tab on \(computer)")
+    }
+
+    private func openChat(_ chat: String, on computer: String) {
+        openComputer(computer)
         let screen = app.windows.firstMatch.frame
         let rows = app.buttons.matching(identifier: "chat-\(chat)")
         let end = Date().addingTimeInterval(5)
