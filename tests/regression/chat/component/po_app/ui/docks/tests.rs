@@ -27,11 +27,12 @@ fn setup(cx: &mut TestAppContext) -> (Entity<DocksView>, Decisions, &mut VisualT
     crate::localization::set_current("en");
     let (view, cx) = cx.add_window_view(|_, _| DocksView::new(super::super::CHAT_COLUMN_MAX));
     let decisions: Decisions = Rc::default();
-    let seen = decisions.clone();
+    let log = decisions.clone();
     view.update(cx, |_, cx| {
-        cx.subscribe(&cx.entity(), move |_, _, event: &DockEvent, _| {
-            if let DockEvent::Approve { decision, .. } = event {
-                seen.borrow_mut().push(decision);
+        cx.subscribe(&cx.entity(), move |view, _, event: &DockEvent, _| {
+            if let DockEvent::Approve { seen, decision } = event {
+                assert!(seen.matches_approval(&view.data.approvals[view.approval_index]));
+                log.borrow_mut().push(decision);
             }
         })
         .detach()
@@ -84,6 +85,24 @@ fn advancing_the_queue_starts_at_the_new_scope_not_the_previous_scroll_offset(
     let next = approval(json!({"requestId": "next", "command": "another scope\n".repeat(60)}));
     show(&view, cx, next, 1, false);
     view.update(cx, |v, _| assert_eq!(v.approval_scroll.offset().y, px(0.)));
+}
+
+#[gpui::test]
+fn reissuing_an_approval_collapses_and_resets_its_predecessors_details(cx: &mut TestAppContext) {
+    let (view, _, cx) = setup(cx);
+    let first = approval(json!({"command": "review\n".repeat(60)}));
+    show(&view, cx, first, 1, false);
+    toggle(cx);
+    view.update(cx, |v, cx| {
+        assert!(v.approval_expanded);
+        v.approval_scroll.set_offset(point(px(0.), px(-80.)));
+        assert!(v.approval_scroll.offset().y < px(0.));
+        let mut next = v.data.clone();
+        Arc::make_mut(&mut next.approvals[0]).sequence += 1;
+        v.set_input(next, cx);
+        assert!(!v.approval_expanded);
+        assert_eq!(v.approval_scroll.offset().y, px(0.));
+    });
 }
 
 fn leak(text: String) -> &'static str {

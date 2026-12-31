@@ -63,14 +63,11 @@ fn listen(
     let answers: Rc<RefCell<Vec<QuestionResolution>>> = Rc::default();
     let log = answers.clone();
     view.update(cx, |_, cx| {
-        cx.subscribe(&cx.entity(), move |_, _, event: &DockEvent, _| {
-            if let DockEvent::Answer {
-                request_id,
-                resolution,
-                ..
-            } = event
-            {
-                assert!(!request_id.is_empty());
+        cx.subscribe(&cx.entity(), move |view, _, event: &DockEvent, _| {
+            if let DockEvent::Answer { seen, resolution } = event {
+                let current = view.data.question.as_ref().expect("visible question");
+                assert!(!current.request_id.is_empty());
+                assert!(seen.matches_question(current));
                 log.borrow_mut().push(resolution.clone());
             }
         })
@@ -118,6 +115,35 @@ fn a_finished_question_releases_native_inputs_and_does_not_prefill_a_reused_id(
     show_question(&view, cx, "repeat", prompt(true), false);
     click(cx, "agent-question:continue");
     assert!(answers.borrow().is_empty());
+}
+
+#[gpui::test]
+fn reissuing_a_question_in_the_same_turn_drops_the_previous_selection_and_editor(
+    cx: &mut TestAppContext,
+) {
+    let (view, _, cx) = setup(cx);
+    let answers = listen(&view, cx);
+    show_question(&view, cx, "reissued", prompt(true), false);
+    click(cx, "agent-question:0:0");
+    click(cx, "agent-question:input:0");
+    cx.simulate_input("belongs to the first issue");
+    cx.run_until_parked();
+    view.update(cx, |v, cx| {
+        assert!(!v.question_inputs.is_empty());
+        assert!(!v.question_answers.is_empty());
+        let mut replacement = v.data.clone();
+        replacement.question.as_mut().unwrap().sequence += 1;
+        v.set_input(replacement, cx);
+        assert!(v.question_inputs.is_empty());
+        assert!(v.question_answers.is_empty());
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    click(cx, "agent-question:continue");
+    assert!(answers.borrow().is_empty());
+    click(cx, "agent-question:0:1");
+    click(cx, "agent-question:continue");
+    assert_eq!(answers.borrow().len(), 1);
+    assert_eq!(answers.borrow()[0].answers, Some(vec![vec!["B".into()]]));
 }
 
 #[gpui::test]
