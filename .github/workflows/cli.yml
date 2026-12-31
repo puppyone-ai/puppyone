@@ -72,7 +72,11 @@ jobs:
       # Debian builds run as root. Test both privileged refusal and real user access.
       - name: Verify Apps grants as an unprivileged Linux user
         if: runner.os == 'Linux'
-        run: runuser -u nobody -- "$(command -v node)" cli/tools/accept-apps.mjs target/release/puppyone-headless-cli target/release/puppyone-server
+        run: runuser -u nobody -- "$(command -v node)" cli/tools/accept-apps.mjs target/release/puppyone-headless-cli target/release/puppyone-server --standard-user
+      - name: Verify Apps grants as a standard Windows user
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: pwsh
+        run: ./cli/tools/accept-windows-user.ps1
       - run: node cli/tools/runtime.mjs stage target/release/puppyone-headless-cli${{ matrix.suffix }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

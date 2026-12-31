@@ -17,7 +17,10 @@ const elevated = windows
     { encoding: "utf8" }).trim() === "True"
   : process.getuid() === 0;
 // Short absolute paths also exercise macOS's limited Unix socket path space.
-const home = mkdtempSync(join(windows ? tmpdir() : "/tmp", "po-ipc-"));
+const standardUser = process.argv.includes("--standard-user");
+if (standardUser) assert.equal(elevated, false, "A standard user must exercise the positive path");
+const base = windows ? (standardUser ? process.cwd() : tmpdir()) : "/tmp";
+const home = mkdtempSync(join(base, "po-ipc-"));
 const state = join(home, "state");
 const data = join(state, "host-service");
 const root = join(home, "Shared Files");
