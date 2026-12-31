@@ -49,9 +49,8 @@ struct ChatStarter: View {
                 demoExpandedAgentMenu(info)
             }
             #endif
-            if !personal, let cid = place?.cid, agent != .puppy, let status = agentsInfo?.status {
-                AgentSetupCard(computerId: cid, status: status)
-                    .padding(.horizontal, 12)
+            if !personal, agent != .puppy, let card = AgentSetupCard(agentsInfo, agent: agent) {
+                card.padding(.horizontal, 12)
             }
             if let sendError { Text(sendError).font(PO.note).foregroundStyle(PO.danger) }
             composer
@@ -112,10 +111,7 @@ struct ChatStarter: View {
     private func demoExpandedAgentMenu(_ info: ComputerAgentsInfo) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                agent = .puppy
-                model = nil
-                effort = nil
-                if let cid = place?.cid { store.selectCloudAgent(cid, cliId: nil, model: nil, effort: nil) }
+                chooseCli(.puppy, on: info.target, cliId: nil, model: nil, effort: nil)
             } label: {
                 HStack(spacing: 10) {
                     AgentMark(kind: .puppy, size: 18)
@@ -137,7 +133,7 @@ struct ChatStarter: View {
                     ForEach(cli.models, id: \.id) { m in
                         let active = agent == kind && (model ?? cli.selectedModel) == m.id
                         Button {
-                            chooseCli(kind, cliId: cli.id, model: m.id, effort: m.defaultEffort)
+                            chooseCli(kind, on: info.target, cliId: cli.id, model: m.id, effort: m.defaultEffort)
                         } label: {
                             HStack(spacing: 10) {
                                 AgentMark(kind: kind, size: 18)
@@ -160,7 +156,7 @@ struct ChatStarter: View {
                     }
                 } else {
                     Button {
-                        chooseCli(kind, cliId: cli.id, model: cli.selectedModel, effort: cli.selectedEffort)
+                        chooseCli(kind, on: info.target, cliId: cli.id, model: cli.selectedModel, effort: cli.selectedEffort)
                     } label: {
                         HStack(spacing: 10) {
                             AgentMark(kind: kind, size: 18)
@@ -257,20 +253,17 @@ struct ChatStarter: View {
                         }
                     }
                 }
-            } else {
+            } else if let info = agentsInfo {
                 Button {
-                    agent = .puppy
-                    model = nil
-                    effort = nil
-                    if let cid = place?.cid { store.selectCloudAgent(cid, cliId: nil, model: nil, effort: nil) }
+                    chooseCli(.puppy, on: info.target, cliId: nil, model: nil, effort: nil)
                 } label: {
                     if agent == .puppy { Label(AgentKind.puppy.name, systemImage: "checkmark") }
                     else { Text(AgentKind.puppy.name) }
                 }
-                if let info = agentsInfo, !info.unsupported {
+                if !info.unsupported {
                     Divider()
                     ForEach(info.clis, id: \.id) { cli in
-                        cliMenuItem(cli)
+                        cliMenuItem(cli, on: info.target)
                     }
                 }
             }
@@ -284,7 +277,7 @@ struct ChatStarter: View {
     }
 
     @ViewBuilder
-    private func cliMenuItem(_ cli: CliAgentInfo) -> some View {
+    private func cliMenuItem(_ cli: CliAgentInfo, on target: MachineTarget) -> some View {
         let kind = AgentKind(agentId: cli.id)
         if cli.loggedIn && !cli.models.isEmpty {
             Menu {
@@ -293,7 +286,7 @@ struct ChatStarter: View {
                         Menu {
                             ForEach(m.efforts, id: \.self) { eff in
                                 Button {
-                                    chooseCli(kind, cliId: cli.id, model: m.id, effort: eff)
+                                    chooseCli(kind, on: target, cliId: cli.id, model: m.id, effort: eff)
                                 } label: {
                                     let active = agent == kind && (model ?? cli.selectedModel) == m.id && (effort ?? cli.selectedEffort) == eff
                                     if active { Label(eff, systemImage: "checkmark") } else { Text(eff) }
@@ -302,7 +295,7 @@ struct ChatStarter: View {
                         } label: { Text(m.label) }
                     } else {
                         Button {
-                            chooseCli(kind, cliId: cli.id, model: m.id, effort: nil)
+                            chooseCli(kind, on: target, cliId: cli.id, model: m.id, effort: nil)
                         } label: {
                             if agent == kind && (model ?? cli.selectedModel) == m.id { Label(m.label, systemImage: "checkmark") }
                             else { Text(m.label) }
@@ -315,7 +308,7 @@ struct ChatStarter: View {
             }
         } else {
             Button {
-                chooseCli(kind, cliId: cli.id, model: cli.selectedModel, effort: cli.selectedEffort)
+                chooseCli(kind, on: target, cliId: cli.id, model: cli.selectedModel, effort: cli.selectedEffort)
             } label: {
                 if agent == kind { Label(cli.label, systemImage: "checkmark") }
                 else { Label { Text(cli.label) } icon: { AgentMark(kind: kind) } }
@@ -323,13 +316,11 @@ struct ChatStarter: View {
         }
     }
 
-    private func chooseCli(_ kind: AgentKind, cliId: String, model m: String?, effort e: String?) {
+    private func chooseCli(_ kind: AgentKind, on target: MachineTarget, cliId: String?, model m: String?, effort e: String?) {
+        guard place?.cid == target.id, store.selectCloudAgent(target, cliId: cliId, model: m, effort: e) else { return }
         agent = kind
         model = m
         effort = e
-        if let cid = place?.cid {
-            store.selectCloudAgent(cid, cliId: cliId, model: m, effort: e)
-        }
     }
 
     private var byoBlocked: Bool {

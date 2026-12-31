@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import uniffi.po_mobile.MachineTarget
 
 /** A new chat: pick where it works (a computer's folder), pick the Agent (Hosted or Personal BYO CLI), say what to do. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -83,7 +84,7 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
     }
     LaunchedEffect(selectedCid, source?.target, store.cloudAgents.connected) {
         if (!personal && store.cloudAgents.connected && selectedCid != null) {
-            store.cloudAgents.probe(selectedCid)
+            source?.target?.let(store.cloudAgents::probe)
             val info = store.cloudAgents.info(selectedCid)
             val sel = info?.selectedCli
             if (sel != null) {
@@ -100,6 +101,14 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
     }
 
     val agentsInfo = selectedCid?.let(store.cloudAgents::info)
+    fun chooseCloud(target: MachineTarget, choice: Agent, nextModel: String?, nextEffort: String?) {
+        val id = choice.key.takeIf { choice != Agent.PUPPY }
+        if (target.id != place?.first || !store.cloudAgents.select(target, id, nextModel, nextEffort)) return
+        agent = choice
+        model = nextModel
+        effort = nextEffort
+        agentMenu = false
+    }
     var autoOpenedAgentMenu by remember { mutableStateOf(false) }
     LaunchedEffect(initialAgentMenuOpen, agentsInfo) {
         if (initialAgentMenuOpen && !autoOpenedAgentMenu && agentsInfo?.clis?.any { it.models.isNotEmpty() } == true) {
@@ -162,9 +171,7 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
         Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.surface))).navigationBarsPadding().imePadding()) {
             sendError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (!personal && store.cloudAgents.connected && selectedCid != null && agent != Agent.PUPPY) {
-                agentsInfo?.status?.let { status ->
-                    AgentSetupCard(store, selectedCid, status, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-                }
+                AgentSetupCard(store, agentsInfo, agent.key, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
             }
             Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -207,10 +214,8 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
                                 } else {
                                     DropdownMenuItem(
                                         text = { Text(Agent.PUPPY.label) },
-                                        onClick = {
-                                            agent = Agent.PUPPY; model = null; effort = null; agentMenu = false
-                                            selectedCid?.let { store.cloudAgents.select(it, null) }
-                                        },
+                                        onClick = { agentsInfo?.let { chooseCloud(it.target, Agent.PUPPY, null, null) } },
+                                        enabled = agentsInfo != null,
                                         leadingIcon = { AgentMark(Agent.PUPPY, 20.dp) },
                                         trailingIcon = { if (agent == Agent.PUPPY) Sym(R.drawable.ms_check, 18.dp) },
                                     )
@@ -225,8 +230,7 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
                                                     DropdownMenuItem(
                                                         text = { Text("${cli.label} · ${m.label}") },
                                                         onClick = {
-                                                            agent = a; model = m.id; effort = m.defaultEffort; agentMenu = false
-                                                            selectedCid?.let { store.cloudAgents.select(it, cli.id, m.id, m.defaultEffort) }
+                                                            chooseCloud(info.target, a, m.id, m.defaultEffort)
                                                         },
                                                         leadingIcon = { AgentMark(a, 20.dp) },
                                                         trailingIcon = { if (active) Sym(R.drawable.ms_check, 18.dp) },
@@ -236,8 +240,7 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
                                                 DropdownMenuItem(
                                                     text = { Text(cli.label) },
                                                     onClick = {
-                                                        agent = a; model = cli.selectedModel; effort = cli.selectedEffort; agentMenu = false
-                                                        selectedCid?.let { store.cloudAgents.select(it, cli.id, cli.selectedModel, cli.selectedEffort) }
+                                                        chooseCloud(info.target, a, cli.selectedModel, cli.selectedEffort)
                                                     },
                                                     leadingIcon = { AgentMark(a, 20.dp) },
                                                     trailingIcon = { if (agent == a) Sym(R.drawable.ms_check, 18.dp) },

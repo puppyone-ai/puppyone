@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import uniffi.po_mobile.ComputerAgentsInfo
+import uniffi.po_mobile.MachineTarget
 import uniffi.po_mobile.MobileAgentsInterface
 
 /** Cloud CLI discovery is attached to one login. Personal computers use
@@ -15,7 +16,7 @@ internal class CloudAgents(private val current: (String) -> Computer?) {
     private var login: Any? = null
     val connected get() = service != null
 
-    private fun cloud(id: String) = current(id)?.takeIf { it.isCloud }
+    private fun cloud(id: String) = current(id)?.takeIf { it.isCloud && it.target?.id == id }
 
     fun connect(open: (refresh: (String) -> Unit) -> MobileAgentsInterface) {
         clear()
@@ -36,24 +37,27 @@ internal class CloudAgents(private val current: (String) -> Computer?) {
         }
     }
 
-    fun info(id: String) = cloud(id)?.let { rows[id] }
+    fun info(id: String) = rows[id]?.takeIf { it.target == cloud(id)?.target }
 
     fun refresh(id: String) {
         val source = cloud(id) ?: return
-        val agents = service ?: return
-        rows[id] = agents.computerInfo(id, source.name)
+        val target = source.target ?: return
+        val row = service?.computerInfo(target, source.name)
+        if (row?.target == target) rows[id] = row else rows.remove(id)
     }
 
-    private fun perform(id: String, action: (MobileAgentsInterface) -> Unit) {
-        if (cloud(id) == null) return
-        val agents = service ?: return
-        action(agents)
-        refresh(id)
+    private fun perform(target: MachineTarget, action: (MobileAgentsInterface) -> Boolean): Boolean {
+        if (cloud(target.id)?.target != target) return false
+        val agents = service ?: return false
+        if (!action(agents)) return false
+        refresh(target.id)
+        return info(target.id)?.target == target
     }
 
-    fun probe(id: String) = perform(id) { it.probeStatus(id) }
-    fun select(id: String, cliId: String?, model: String? = null, effort: String? = null) =
-        perform(id) { it.selectAgent(id, cliId, model, effort) }
+    fun probe(target: MachineTarget) = perform(target) { it.probeStatus(target) }
 
-    fun retry(id: String, cliId: String) = perform(id) { it.retry(id, cliId) }
+    fun select(target: MachineTarget, cliId: String?, model: String? = null, effort: String? = null) =
+        perform(target) { it.selectAgent(target, cliId, model, effort) }
+
+    fun retry(target: MachineTarget, cliId: String) = perform(target) { it.retry(target, cliId) }
 }

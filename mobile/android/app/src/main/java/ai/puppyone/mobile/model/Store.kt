@@ -5,8 +5,10 @@ import ai.puppyone.mobile.screen.WorkspaceScreens
 import uniffi.po_mobile.AccountInfo
 import uniffi.po_mobile.AccountState
 import uniffi.po_mobile.Change
+import uniffi.po_mobile.ComputerKind
 import uniffi.po_mobile.CreationOptions
 import uniffi.po_mobile.LoadState
+import uniffi.po_mobile.MachineTarget
 import uniffi.po_mobile.Mobile
 import uniffi.po_mobile.PersonalIssue
 import uniffi.po_mobile.SpaceInfo
@@ -163,6 +165,7 @@ class Store private constructor(private val ctx: Context, private val data: Samp
                 hw = null,
                 seen = null,
                 folders = listOf("puppyone", "docs"),
+                target = MachineTarget(cid, ComputerKind.CLOUD, cid),
             ),
         )
         cloudAgents.connect { refresh ->

@@ -26,10 +26,10 @@ extension AppStore {
     }
 
     func agentsInfo(for cid: String) -> ComputerAgentsInfo? {
-        computerAgents[cid] ?? backend.agents?.agentsInfo(
-            computerId: cid,
-            computerName: directory.computer(cid)?.name ?? "Cloud Computer"
-        )
+        guard signedIn, !signingOut, let computer = directory.computer(cid),
+              let target = computer.target, target.kind == .cloud else { return nil }
+        if let cached = computerAgents[cid], cached.target == target { return cached }
+        return backend.agents?.agentsInfo(target: target, computerName: computer.name)
     }
 
     func deleteComputer(_ cid: String) {

@@ -168,12 +168,12 @@ internal class LiveChats(
 
     override fun setAgent(id: String, agent: Agent, model: String?, effort: String?) {
         if (!canWrite(id)) return
-        val cid = directory.chat(id)?.c ?: return
+        val target = directory.resolve(id, writing = true)?.first?.target ?: return
         val cliId = agent.key.takeIf { it != Agent.PUPPY.key }
         open(id)
         if (visits[id]?.reader?.live?.choose(cliId, model, effort) != true) return
         directory.edit(id) { it.copy(a = agent.key, model = model, effort = effort) }
-        agents.select(cid, cliId, model, effort)
+        agents.select(target, cliId, model, effort)
     }
 }
 

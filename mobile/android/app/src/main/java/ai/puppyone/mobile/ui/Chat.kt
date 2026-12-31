@@ -169,9 +169,7 @@ fun ChatScreen(store: Store, id: String) {
         Column(Modifier.navigationBarsPadding().imePadding()) {
             StatusBanner(store, ch, c)
             if (store.cloudAgents.connected && ch.agent != Agent.PUPPY) {
-                store.cloudAgents.info(c.id)?.status?.let { status ->
-                    AgentSetupCard(store, c.id, status, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-                }
+                AgentSetupCard(store, store.cloudAgents.info(c.id), ch.a, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
             }
             ch.error?.let { error ->
                 Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -394,17 +392,14 @@ private fun StatusBanner(store: Store, ch: Chat, c: Computer) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AgentSheet(store: Store, ch: Chat, dismiss: () -> Unit) {
-    LaunchedEffect(ch.c) {
-        store.cloudAgents.probe(ch.c)
-    }
+    val target = store.computer(ch.c)?.target?.takeIf { it.admission == ch.admission }
+    LaunchedEffect(target) { target?.let(store.cloudAgents::probe) }
     val info = store.cloudAgents.info(ch.c)
     val selectedCli = if (ch.agent != Agent.PUPPY) info?.clis?.firstOrNull { it.id == ch.a } else null
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(bottom = 24.dp)) {
             if (store.cloudAgents.connected && ch.agent != Agent.PUPPY) {
-                info?.status?.let { status ->
-                    AgentSetupCard(store, ch.c, status, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-                }
+                AgentSetupCard(store, info, ch.a, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             }
             GroupHeader("Agent")
             if (store.computer(ch.c)?.personal == true) {

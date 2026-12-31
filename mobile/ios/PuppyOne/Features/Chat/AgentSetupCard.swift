@@ -4,8 +4,14 @@ import SwiftUI
 /// phone when it can recheck the Server.
 struct AgentSetupCard: View {
     @Environment(AppStore.self) private var store
-    var computerId: String
-    var status: AgentStatusInfo
+    private let target: MachineTarget
+    private let status: AgentStatusInfo
+
+    init?(_ info: ComputerAgentsInfo?, agent: AgentKind) {
+        guard let info, let status = info.status, status.cliId == agent.rawValue else { return nil }
+        self.target = info.target
+        self.status = status
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -37,7 +43,7 @@ struct AgentSetupCard: View {
                 }
             }
             if status.canRetry {
-                Button("Retry") { store.retryCli(computerId, cliId: status.cliId) }
+                Button("Retry") { store.retryCli(target, cliId: status.cliId) }
                     .font(.footnote.weight(.semibold))
                     .buttonStyle(.glass)
                     .controlSize(.small)

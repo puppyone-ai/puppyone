@@ -80,14 +80,18 @@ extension AppStore {
     // MARK: The user's own CLIs (`capabilities.cloudAgents`)
 
     func probeAgents(_ cid: String) {
-        backend.agents?.probeAgents(computerId: cid)
+        guard signedIn, !signingOut, let target = directory.computer(cid)?.target else { return }
+        backend.agents?.probeAgents(target: target)
     }
 
-    func selectCloudAgent(_ cid: String, cliId: String?, model: String?, effort: String?) {
-        backend.agents?.selectCloudAgent(computerId: cid, cliId: cliId, model: model, effort: effort)
+    func selectCloudAgent(_ target: MachineTarget, cliId: String?, model: String?, effort: String?) -> Bool {
+        guard signedIn, !signingOut, let agents = backend.agents, target.kind == .cloud,
+              directory.computer(target.id)?.target == target else { return false }
+        return agents.selectCloudAgent(target: target, cliId: cliId, model: model, effort: effort)
     }
 
-    func retryCli(_ cid: String, cliId: String) {
-        backend.agents?.retryCli(computerId: cid, cliId: cliId)
+    func retryCli(_ target: MachineTarget, cliId: String) {
+        guard signedIn, !signingOut, directory.computer(target.id)?.target == target else { return }
+        backend.agents?.retryCli(target: target, cliId: cliId)
     }
 }

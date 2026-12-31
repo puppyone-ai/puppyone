@@ -8,18 +8,42 @@ import org.junit.Assert.*
 import org.junit.Test
 import uniffi.po_mobile.AccountInfo
 import uniffi.po_mobile.AccountState
+import uniffi.po_mobile.AgentsEvents
+import uniffi.po_mobile.ComputerKind
 import uniffi.po_mobile.DirectoryStatus
 import uniffi.po_mobile.ListedSession
+import uniffi.po_mobile.MachineTarget
 import uniffi.po_mobile.SessionAnchor
 import uniffi.po_mobile.SpaceInfo
 import uniffi.po_mobile.accountTransition
 import uniffi.po_mobile.creationOptions
+import uniffi.po_mobile.debugDemoAgents
 import uniffi.po_mobile.fileDisplayKind
 import uniffi.po_mobile.prepareCloudCreation
 import uniffi.po_mobile.reconcileChatDirectory
 
 /** Runs against the packaged Rust library on the device. No network or account required. */
 class DirectoryBridgeTest {
+    @Test fun debugAgentMenuDeniesStaleTargetsAndClosedSubscriptions() {
+        val target = MachineTarget("demo", ComputerKind.CLOUD, "demo")
+        val stale = target.copy(admission = "old")
+        val events = object : AgentsEvents {
+            override fun changed(computerId: String) = Unit
+        }
+        debugDemoAgents("menu", target.id, events).use { service ->
+            assertEquals("codex", service.computerInfo(target, "Studio")?.selectedCli)
+            assertFalse(service.selectAgent(stale, null, null, null))
+            assertNull(service.computerInfo(stale, "Studio"))
+            assertFalse(service.selectAgent(target, "unknown", null, null))
+            assertEquals("codex", service.computerInfo(target, "Studio")?.selectedCli)
+            assertTrue(service.selectAgent(target, null, null, null))
+            assertNull(service.computerInfo(target, "Studio")?.selectedCli)
+            service.leave()
+            assertFalse(service.probeStatus(target))
+            assertNull(service.computerInfo(target, "Studio"))
+        }
+    }
+
     @Test fun creationUsesStableMembershipAndStopsAfterRevocation() {
         val a = SpaceInfo("a", "Design", true, true)
         val b = SpaceInfo("b", "Design", false, true)

@@ -308,7 +308,8 @@ final class AppStore: BackendSink {
         chats(for: chatId)?.changed(chatId, immediate: immediate)
     }
 
-    func backendDidUpdateAgents(computerId cid: String, info: ComputerAgentsInfo) {
-        computerAgents[cid] = info
+    func backendDidUpdateAgents(_ info: ComputerAgentsInfo) {
+        guard signedIn, !signingOut, directory.computer(info.target.id)?.target == info.target else { return }
+        computerAgents[info.target.id] = info
     }
 }

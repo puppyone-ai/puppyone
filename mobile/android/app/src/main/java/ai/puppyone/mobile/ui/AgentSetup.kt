@@ -20,12 +20,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import uniffi.po_mobile.AgentStatusInfo
 import uniffi.po_mobile.AgentStatusTone
+import uniffi.po_mobile.ComputerAgentsInfo
 
 /** The CLI signs in on its cloud computer. Rust decides when the phone can recheck it. */
 @Composable
-fun AgentSetupCard(store: Store, computerId: String, status: AgentStatusInfo, modifier: Modifier = Modifier) {
+fun AgentSetupCard(store: Store, info: ComputerAgentsInfo?, agent: String, modifier: Modifier = Modifier) {
+    val status = info?.status?.takeIf { it.cliId == agent } ?: return
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -53,7 +54,7 @@ fun AgentSetupCard(store: Store, computerId: String, status: AgentStatusInfo, mo
                 }
             }
             if (status.canRetry) {
-                OutlinedButton(onClick = { store.cloudAgents.retry(computerId, status.cliId) }) {
+                OutlinedButton(onClick = { store.cloudAgents.retry(info.target, status.cliId) }) {
                     Text("Retry")
                 }
             }

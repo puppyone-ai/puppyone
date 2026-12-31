@@ -159,7 +159,7 @@ final class SignInTests: XCTestCase {
 
     private func makeAgentsInfo(_ id: String = "comp-1") -> ComputerAgentsInfo {
         ComputerAgentsInfo(
-            computerId: id,
+            target: MachineTarget(id: id, kind: .cloud, admission: "first"),
             selectedCli: nil,
             unsupported: false,
             busy: false,

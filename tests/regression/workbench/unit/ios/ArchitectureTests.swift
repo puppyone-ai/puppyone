@@ -33,6 +33,23 @@ final class ArchitectureTests: XCTestCase {
     }
 
     #if DEBUG
+    func testCloudAgentRowsAndActionsAreScopedToTheDisplayedAdmission() throws {
+        let store = AppStore.byoDemo(mode: "menu")
+        let machine = try XCTUnwrap(store.directory.computers.first)
+        let row = try XCTUnwrap(store.agentsInfo(for: machine.id))
+        XCTAssertEqual(row.target, machine.target)
+        XCTAssertEqual(row.selectedCli, "codex")
+        let stale = MachineTarget(id: machine.id, kind: .cloud, admission: "previous")
+        XCTAssertFalse(store.selectCloudAgent(stale, cliId: nil, model: nil, effort: nil))
+        var delayed = row
+        delayed.target = stale
+        delayed.selectedCli = nil
+        store.backendDidUpdateAgents(delayed)
+        XCTAssertEqual(store.agentsInfo(for: machine.id)?.selectedCli, "codex")
+        XCTAssertTrue(store.selectCloudAgent(row.target, cliId: nil, model: nil, effort: nil))
+        XCTAssertNil(store.agentsInfo(for: machine.id)?.selectedCli)
+    }
+
     func testCoreByoDemoBackendExposesRemoteServicesAndOmitsSampleServices() {
         let backend = CoreBackend.byoDemo(mode: "menu")
         XCTAssertNotNil(backend.files)

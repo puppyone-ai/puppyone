@@ -243,8 +243,10 @@ final class WorkspaceChats {
         ch.model = model
         ch.effort = effort
         ch.recomputePreview(computerName: directory.computer(ch.c)?.name)
+        guard let target = directory.computer(ch.c)?.target, target.kind == .cloud,
+              ch.admission == target.admission else { return }
         backend.agents?.selectCloudAgent(
-            computerId: ch.c,
+            target: target,
             cliId: agent == .puppy ? nil : agent.rawValue,
             model: model,
             effort: effort

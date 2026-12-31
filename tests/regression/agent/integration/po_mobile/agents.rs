@@ -92,6 +92,10 @@ impl AgentsEvents for RecordingEvents {
     }
 }
 
+fn target() -> MachineTarget {
+    MachineTarget::cloud("proj-1".into(), "proj-1")
+}
+
 fn agents_on_a_computer() -> (Arc<MobileAgents>, Arc<RecordingEvents>, tempfile::TempDir) {
     po_provider_catalog::install();
     let root_dir = tempfile::tempdir().unwrap();
@@ -103,21 +107,20 @@ fn agents_on_a_computer() -> (Arc<MobileAgents>, Arc<RecordingEvents>, tempfile:
     let core = AgentsCore::new(Pace::FAST);
     core.set_access_provider(Arc::new(move |_| Some(access.clone())));
     let events = RecordingEvents::new();
-    let handle = core.attach_events(events.clone());
-    (Arc::new(MobileAgents { core, handle }), events, root_dir)
+    (MobileAgents::isolated(core, events.clone(), "proj-1"), events, root_dir)
 }
 
 #[test]
 fn choosing_a_cli_reaches_its_computer_and_lists_the_servers_models() {
     let (agents, events, _root) = agents_on_a_computer();
-    agents.select_agent("proj-1".into(), Some("codex".into()), None, None);
+    agents.select_agent(target(), Some("codex".into()), None, None);
     let ready = events.wait_until(Duration::from_secs(20), || {
-        let info = agents.computer_info("proj-1".into(), "Studio".into());
+        let info = agents.computer_info(target(), "Studio".into()).unwrap();
         info.clis.iter().any(|c| c.id == "codex" && c.logged_in)
     });
     assert!(ready, "Codex never became ready");
 
-    let info = agents.computer_info("proj-1".into(), "Studio".into());
+    let info = agents.computer_info(target(), "Studio".into()).unwrap();
     assert!(info.vm_running);
     assert!(!info.busy);
     assert_eq!(info.selected_cli.as_deref(), Some("codex"));
@@ -132,12 +135,12 @@ fn choosing_a_cli_reaches_its_computer_and_lists_the_servers_models() {
 
     // Choosing another model shows at once.
     agents.select_agent(
-        "proj-1".into(),
+        target(),
         Some("codex".into()),
         Some("gpt-5.3-codex".into()),
         None,
     );
-    let info = agents.computer_info("proj-1".into(), "Studio".into());
+    let info = agents.computer_info(target(), "Studio".into()).unwrap();
     let codex = info.clis.iter().find(|c| c.id == "codex").unwrap();
     assert_eq!(codex.selected_model.as_deref(), Some("gpt-5.3-codex"));
     agents.leave();
@@ -146,16 +149,16 @@ fn choosing_a_cli_reaches_its_computer_and_lists_the_servers_models() {
 #[test]
 fn a_cli_not_signed_in_there_says_to_sign_in_from_a_computer() {
     let (agents, events, _root) = agents_on_a_computer();
-    agents.select_agent("proj-1".into(), Some("copilot".into()), None, None);
+    agents.select_agent(target(), Some("copilot".into()), None, None);
     let waiting = events.wait_until(Duration::from_secs(20), || {
-        let info = agents.computer_info("proj-1".into(), "Studio".into());
+        let info = agents.computer_info(target(), "Studio".into()).unwrap();
         info.status
             .as_ref()
             .is_some_and(|s| s.tone == AgentStatusTone::Waiting)
     });
     assert!(waiting, "no sign-in row");
     let status = agents
-        .computer_info("proj-1".into(), "Studio".into())
+        .computer_info(target(), "Studio".into()).unwrap()
         .status
         .unwrap();
     assert_eq!(status.cli_id, "copilot");
@@ -176,9 +179,9 @@ fn a_cli_not_signed_in_there_says_to_sign_in_from_a_computer() {
     assert!(status.can_retry);
 
     // Retry asks the computer's Server again: still not signed in there.
-    agents.retry("proj-1".into(), "copilot".into());
+    agents.retry(target(), "copilot".into());
     let asked = events.wait_until(Duration::from_secs(20), || {
-        let info = agents.computer_info("proj-1".into(), "Studio".into());
+        let info = agents.computer_info(target(), "Studio".into()).unwrap();
         !info.busy && info.status.is_some()
     });
     assert!(asked);
@@ -268,10 +271,9 @@ fn a_chat_says_how_reaching_its_computer_goes() {
 
 #[test]
 fn debug_demo_agents_shows_menu_waking_and_sign_in_states() {
-    po_provider_catalog::install();
     let events = RecordingEvents::new();
     let menu = debug_demo_agents("menu".into(), "demo".into(), events.clone());
-    let info = menu.computer_info("demo".into(), "Studio (Demo)".into());
+    let info = menu.computer_info(MachineTarget::cloud("demo".into(), "demo"), "Studio (Demo)".into()).unwrap();
     assert_eq!(info.selected_cli.as_deref(), Some("codex"));
     assert!(info.status.is_none());
     let codex = info.clis.iter().find(|c| c.id == "codex").unwrap();
@@ -289,7 +291,7 @@ fn debug_demo_agents_shows_menu_waking_and_sign_in_states() {
 
     let waking = debug_demo_agents("waking".into(), "demo".into(), events.clone());
     let status = waking
-        .computer_info("demo".into(), "Studio (Demo)".into())
+        .computer_info(MachineTarget::cloud("demo".into(), "demo"), "Studio (Demo)".into()).unwrap()
         .status
         .expect("a waking row");
     assert_eq!(status.tone, AgentStatusTone::Busy);
@@ -297,7 +299,7 @@ fn debug_demo_agents_shows_menu_waking_and_sign_in_states() {
 
     let needs = debug_demo_agents("needs".into(), "demo".into(), events);
     let status = needs
-        .computer_info("demo".into(), "Studio (Demo)".into())
+        .computer_info(MachineTarget::cloud("demo".into(), "demo"), "Studio (Demo)".into()).unwrap()
         .status
         .expect("a sign-in row");
     assert_eq!(status.tone, AgentStatusTone::Waiting);
@@ -335,7 +337,7 @@ fn built_in_agent_chat_runs_on_server_and_lists_sessions_without_hub() {
     assert!(run.assistant_text.contains("check workspace"));
 
     // Probe refreshes chats from Server and projects built-in + CLI chats alike.
-    agents.probe_status("proj-1".into());
+    agents.probe_status(target());
     assert!(events.wait_until(Duration::from_secs(20), || {
         !agents.core.chats("proj-1").is_empty()
     }));
@@ -441,10 +443,9 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_transcript_without_waking() 
     let core = AgentsCore::new(Pace::FAST);
     core.set_access_provider(Arc::new(move |_| Some(access.clone())));
     let events = RecordingEvents::new();
-    let handle = core.attach_events(events.clone());
-    let agents = Arc::new(MobileAgents { core, handle });
+    let agents = MobileAgents::isolated(core, events.clone(), "proj-1");
 
-    agents.probe_status("proj-1".into());
+    agents.probe_status(target());
     assert!(events.wait_until(Duration::from_secs(10), || {
         !agents.core.chats("proj-1").is_empty()
     }));
@@ -514,9 +515,9 @@ fn a_retry_is_bound_to_the_selected_cli_and_only_none_selects_the_hosted_agent()
             .count()
     };
 
-    agents.select_agent("proj-1".into(), Some("claude".into()), None, None);
+    agents.select_agent(target(), Some("claude".into()), None, None);
     assert!(events.wait_until(Duration::from_secs(10), || {
-        let info = agents.computer_info("proj-1".into(), "Studio".into());
+        let info = agents.computer_info(target(), "Studio".into()).unwrap();
         !info.busy
             && info
                 .status
@@ -524,10 +525,10 @@ fn a_retry_is_bound_to_the_selected_cli_and_only_none_selects_the_hosted_agent()
                 .is_some_and(|s| s.tone == AgentStatusTone::Waiting)
     }));
     let before = count(&events);
-    agents.retry("proj-1".into(), "claude".into());
+    assert!(agents.retry(target(), "claude".into()));
     assert!(wait_for_change(&events, before));
     assert!(events.wait_until(Duration::from_secs(10), || {
-        let info = agents.computer_info("proj-1".into(), "Studio".into());
+        let info = agents.computer_info(target(), "Studio".into()).unwrap();
         !info.busy
             && info
                 .status
@@ -535,24 +536,24 @@ fn a_retry_is_bound_to_the_selected_cli_and_only_none_selects_the_hosted_agent()
                 .is_some_and(|s| s.tone == AgentStatusTone::Waiting)
     }));
 
-    let previous = agents.computer_info("proj-1".into(), "Studio".into());
+    let previous = agents.computer_info(target(), "Studio".into()).unwrap();
     assert!(previous.status.as_ref().unwrap().can_retry);
-    agents.select_agent("proj-1".into(), Some("unknown-cli".into()), None, None);
-    agents.retry("proj-1".into(), "unknown-cli".into());
-    assert_eq!(agents.computer_info("proj-1".into(), "Studio".into()), previous);
+    assert!(!agents.select_agent(target(), Some("unknown-cli".into()), None, None));
+    agents.retry(target(), "unknown-cli".into());
+    assert_eq!(agents.computer_info(target(), "Studio".into()).unwrap(), previous);
 
     // A late Retry for Claude must not refresh the newly selected Codex.
-    agents.select_agent("proj-1".into(), Some("codex".into()), None, None);
-    let ready = agents.computer_info("proj-1".into(), "Studio".into());
+    agents.select_agent(target(), Some("codex".into()), None, None);
+    let ready = agents.computer_info(target(), "Studio".into()).unwrap();
     assert_eq!(ready.selected_cli.as_deref(), Some("codex"));
     assert!(ready.status.is_none());
-    agents.retry("proj-1".into(), "claude".into());
-    agents.retry("proj-1".into(), "codex".into());
-    assert_eq!(agents.computer_info("proj-1".into(), "Studio".into()), ready);
+    assert!(!agents.retry(target(), "claude".into()));
+    assert!(!agents.retry(target(), "codex".into()));
+    assert_eq!(agents.computer_info(target(), "Studio".into()).unwrap(), ready);
 
     // Selecting None switches back to the hosted PuppyOne Agent.
-    agents.select_agent("proj-1".into(), None, None, None);
-    let info = agents.computer_info("proj-1".into(), "Studio".into());
+    agents.select_agent(target(), None, None, None);
+    let info = agents.computer_info(target(), "Studio".into()).unwrap();
     assert_eq!(info.selected_cli, None);
     assert!(info.status.is_none());
 

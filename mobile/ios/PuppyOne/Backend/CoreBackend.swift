@@ -103,6 +103,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
         let catalog = ShapeCatalog.load()
         core = nil
         let cid = ByoDemoLaunch.computerId
+        let target = MachineTarget(id: cid, kind: .cloud, admission: cid)
         demoComputerId = cid
         let demoComp = Computer(
             id: cid,
@@ -115,7 +116,8 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
             region: "us-west",
             hw: nil,
             seen: nil,
-            folders: ["puppyone", "docs"]
+            folders: ["puppyone", "docs"],
+            target: target
         )
         initialState = BackendInitialState(
             startError: nil,
@@ -131,7 +133,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
             shapeOrder: catalog.shapeOrder,
             quietColors: catalog.quietColors
         )
-        targets[cid] = MachineTarget(id: cid, kind: .cloud, admission: cid)
+        targets[cid] = target
         computerNames[cid] = demoComp.name
         cloudAgentsClient = debugDemoAgents(
             mode: byoDemoMode,
@@ -227,10 +229,9 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     }
 
     func notifyAgentsChanged(_ cid: String) {
-        guard targets[cid]?.kind == .cloud, let cloudAgentsClient else { return }
-        let name = computerNames[cid] ?? "Cloud Computer"
-        let info = cloudAgentsClient.computerInfo(computerId: cid, computerName: name)
-        sink?.backendDidUpdateAgents(computerId: cid, info: info)
+        guard let target = targets[cid],
+              let info = agentsInfo(target: target, computerName: computerNames[cid] ?? "Cloud Computer") else { return }
+        sink?.backendDidUpdateAgents(info)
     }
 
     // MARK: AccountService
@@ -354,27 +355,32 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
         cloudAgentsClient = nil
     }
 
-    func agentsInfo(computerId: String, computerName: String) -> ComputerAgentsInfo? {
-        guard targets[computerId]?.kind == .cloud else { return nil }
-        computerNames[computerId] = computerName
-        return cloudAgentsClient?.computerInfo(computerId: computerId, computerName: computerName)
+    private func agentClient(for target: MachineTarget) -> MobileAgents? {
+        guard target.kind == .cloud, targets[target.id] == target else { return nil }
+        return cloudAgentsClient
     }
 
-    func probeAgents(computerId: String) {
-        guard targets[computerId]?.kind == .cloud else { return }
-        cloudAgentsClient?.probeStatus(computerId: computerId)
-        notifyAgentsChanged(computerId)
+    func agentsInfo(target: MachineTarget, computerName: String) -> ComputerAgentsInfo? {
+        agentClient(for: target)?.computerInfo(target: target, computerName: computerName)
     }
 
-    func selectCloudAgent(computerId: String, cliId: String?, model: String?, effort: String?) {
-        guard targets[computerId]?.kind == .cloud else { return }
-        cloudAgentsClient?.selectAgent(computerId: computerId, cliId: cliId, model: model, effort: effort)
-        notifyAgentsChanged(computerId)
+    func probeAgents(target: MachineTarget) {
+        guard let client = agentClient(for: target) else { return }
+        guard client.probeStatus(target: target) else { return }
+        notifyAgentsChanged(target.id)
     }
 
-    func retryCli(computerId: String, cliId: String) {
-        guard targets[computerId]?.kind == .cloud else { return }
-        cloudAgentsClient?.retry(computerId: computerId, cliId: cliId)
-        notifyAgentsChanged(computerId)
+    @discardableResult
+    func selectCloudAgent(target: MachineTarget, cliId: String?, model: String?, effort: String?) -> Bool {
+        guard let client = agentClient(for: target),
+              client.selectAgent(target: target, cliId: cliId, model: model, effort: effort) else { return false }
+        notifyAgentsChanged(target.id)
+        return true
+    }
+
+    func retryCli(target: MachineTarget, cliId: String) {
+        guard let client = agentClient(for: target) else { return }
+        guard client.retry(target: target, cliId: cliId) else { return }
+        notifyAgentsChanged(target.id)
     }
 }

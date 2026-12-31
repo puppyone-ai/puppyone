@@ -33,7 +33,7 @@ use po_client::cloud_access::account::Cancellation;
 use po_client::cloud_access::{computers, services};
 use po_client::application::computers::access::ComputerAccess;
 
-use crate::Shared;
+use crate::{MachineTarget, Shared};
 
 /// Told each phase of reaching a cloud computer for a chat (the computer's
 /// own, then [`SERVER_PHASE`](po_client::application::computers::cloud::SERVER_PHASE)),
@@ -103,7 +103,7 @@ pub struct CliAgentInfo {
 
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
 pub struct ComputerAgentsInfo {
-    pub computer_id: String,
+    pub target: MachineTarget,
     /// `None` = the hosted PuppyOne Agent; `Some(cli_id)` = one of the
     /// computer's CLIs.
     pub selected_cli: Option<String>,
@@ -406,7 +406,8 @@ impl AgentsCore {
         });
     }
 
-    fn snapshot(&self, computer_id: &str, computer_name: &str) -> ComputerAgentsInfo {
+    fn snapshot(&self, target: &MachineTarget, computer_name: &str) -> ComputerAgentsInfo {
+        let computer_id = target.id.as_str();
         let agents = self.agents.lock().unwrap();
         let project = agents.project(computer_id);
         let elapsed_secs = project
@@ -513,7 +514,7 @@ impl AgentsCore {
         });
 
         ComputerAgentsInfo {
-            computer_id: computer_id.to_owned(),
+            target: target.clone(),
             selected_cli: selected.as_deref().map(app_id),
             unsupported: project.is_some_and(|p| p.state == ComputerState::Unsupported),
             busy: project.is_some_and(|p| p.is_reaching()),
@@ -550,40 +551,89 @@ pub(crate) fn capture_access(shared: &Shared, project: Option<&str>) -> Option<A
     Some(Access { client, servers })
 }
 
-/// UniFFI handle on the computers' CLIs for the phone apps.
+type Admission = Box<dyn Fn(&MachineTarget) -> Option<Cancellation> + Send + Sync>;
+
+/// One subscription per login. A queued callback can invalidate the current
+/// view, but only a still-admitted target can read or act on a CLI.
 #[derive(uniffi::Object)]
 pub struct MobileAgents {
     core: Arc<AgentsCore>,
     handle: Arc<ListenerHandle>,
+    admit: Admission,
 }
 
 pub(crate) fn open(shared: &Arc<Shared>, events: Arc<dyn AgentsEvents>) -> Arc<MobileAgents> {
     let handle = shared.agents.attach_events(events);
+    let owner = Arc::downgrade(shared);
+    let login = shared.broker.signed_in_binding();
     Arc::new(MobileAgents {
         core: shared.agents.clone(),
         handle,
+        admit: Box::new(move |target| owner.upgrade()?.selected_project(login.as_ref()?, target)),
     })
+}
+
+impl MobileAgents {
+    /// Only isolated demo and test cores use a single synthetic computer.
+    fn isolated(core: Arc<AgentsCore>, events: Arc<dyn AgentsEvents>, id: &str) -> Arc<Self> {
+        let expected = MachineTarget::cloud(id.into(), id);
+        let handle = core.attach_events(events);
+        Arc::new(Self {
+            core,
+            handle,
+            admit: Box::new(move |target| (target == &expected).then(Cancellation::default)),
+        })
+    }
+
+    fn current(&self, lease: &Cancellation) -> bool {
+        !self.handle.closed.load(Ordering::Acquire) && !lease.is_cancelled()
+    }
+
+    fn update(
+        &self,
+        target: MachineTarget,
+        apply: impl FnOnce(&mut ComputerAgents, &str, Option<Access>) -> Option<Step>,
+    ) -> bool {
+        let Some(lease) = (self.admit)(&target) else {
+            return false;
+        };
+        if !self.current(&lease) {
+            return false;
+        }
+        let access = self.core.current_access(Some(&target.id));
+        let step = {
+            let mut agents = self.core.agents.lock().unwrap();
+            if !self.current(&lease) {
+                return false;
+            }
+            apply(&mut agents, &target.id, access)
+        };
+        let Some(step) = step else { return false };
+        self.core.drive(&target.id, step);
+        self.current(&lease)
+    }
 }
 
 #[uniffi::export]
 impl MobileAgents {
     /// One cloud computer's CLIs, the chosen one with its model, the elapsed
     /// time while it wakes, and its status row.
-    pub fn computer_info(&self, computer_id: String, computer_name: String) -> ComputerAgentsInfo {
-        self.core.snapshot(&computer_id, &computer_name)
+    pub fn computer_info(
+        &self,
+        target: MachineTarget,
+        computer_name: String,
+    ) -> Option<ComputerAgentsInfo> {
+        let lease = (self.admit)(&target)?;
+        let info = self.core.snapshot(&target, &computer_name);
+        self.current(&lease).then_some(info)
     }
 
     /// Reads whether the computer runs (no wake); asks its Server which CLIs
     /// are signed in there if it does.
-    pub fn probe_status(&self, computer_id: String) {
-        let access = self.core.current_access(Some(&computer_id));
-        let step = self
-            .core
-            .agents
-            .lock()
-            .unwrap()
-            .probe_status(&computer_id, access);
-        self.core.drive(&computer_id, step);
+    pub fn probe_status(&self, target: MachineTarget) -> bool {
+        self.update(target, |agents, id, access| {
+            Some(agents.probe_status(id, access))
+        })
     }
 
     /// Chooses the hosted Agent (`cli_id = None`) or one of the computer's
@@ -591,63 +641,44 @@ impl MobileAgents {
     /// model and reasoning effort.
     pub fn select_agent(
         &self,
-        computer_id: String,
+        target: MachineTarget,
         cli_id: Option<String>,
         model: Option<String>,
         effort: Option<String>,
-    ) {
+    ) -> bool {
         let agent = match cli_id.as_deref() {
             Some(id) => match cloud_agent(id) {
                 Some(agent) => Some(agent),
-                None => return,
+                None => return false,
             },
             None => None,
         };
-        let access = self.core.current_access(Some(&computer_id));
-        let step = {
-            let mut agents = self.core.agents.lock().unwrap();
-            let step = agents.select_agent(&computer_id, agent.clone(), access);
+        self.update(target, |agents, id, access| {
+            let step = agents.select_agent(id, agent.clone(), access);
             if let Some(agent) = agent {
                 if let Some(model) = model.filter(|m| !m.trim().is_empty()) {
-                    agents.select_control_for(
-                        &computer_id,
-                        &agent,
-                        AgentSessionControlId::Model,
-                        model,
-                    );
+                    agents.select_control_for(id, &agent, AgentSessionControlId::Model, model);
                 }
                 if let Some(effort) = effort.filter(|e| !e.trim().is_empty()) {
-                    agents.select_control_for(
-                        &computer_id,
-                        &agent,
-                        AgentSessionControlId::Effort,
-                        effort,
-                    );
+                    agents.select_control_for(id, &agent, AgentSessionControlId::Effort, effort);
                 }
             }
-            step
-        };
-        self.core.drive(&computer_id, step);
+            Some(step)
+        })
     }
 
-    /// Revalidate the visible CLI and action under the same lock as the
-    /// transition. A stale button must never wake a different selection.
-    pub fn retry(&self, computer_id: String, cli_id: String) {
-        let Some(agent) = cloud_agent(&cli_id) else {
-            return;
-        };
-        let access = self.core.current_access(Some(&computer_id));
-        let step = {
-            let mut agents = self.core.agents.lock().unwrap();
-            if agents.selected_agent(&computer_id).as_ref() != Some(&agent)
-                || !status_row_for(&agents, &computer_id, &agent, "", false)
+    /// A stale button must never wake a different selection.
+    pub fn retry(&self, target: MachineTarget, cli_id: String) -> bool {
+        let Some(agent) = cloud_agent(&cli_id) else { return false };
+        self.update(target, |agents, id, access| {
+            if agents.selected_agent(id).as_ref() != Some(&agent)
+                || !status_row_for(agents, id, &agent, "", false)
                     .is_some_and(|row| can_retry(&row.actions))
             {
-                return;
+                return None;
             }
-            agents.check_again(&computer_id, access)
-        };
-        self.core.drive(&computer_id, step);
+            Some(agents.check_again(id, access))
+        })
     }
 
     /// Detaches the listener (Kotlin owns `close()`).
@@ -664,7 +695,7 @@ impl Drop for MobileAgents {
 
 /// Debug previews: a real [`MobileAgents`] whose computer stands at `mode`
 /// without any network: `"menu"` (Claude Code and Codex signed in there,
-/// Codex chosen), `"waking"` (the computer waking for Codex) or `"needs"` /
+/// Codex chosen), `"waking"` (the computer waking for Codex) or
 /// `"needs"` (Codex not signed in there). In release builds, an inert
 /// controller.
 #[uniffi::export]
@@ -674,11 +705,12 @@ pub fn debug_demo_agents(
     events: Arc<dyn AgentsEvents>,
 ) -> Arc<MobileAgents> {
     let core = AgentsCore::new(Pace::REAL);
-    let handle = core.attach_events(events);
     #[cfg(debug_assertions)]
     {
         use po_client::application::computers::cloud::CloudComputerEndpoint;
         use po_contracts::agent::contract::session_port::ProviderCapability;
+        // The isolated preview does not construct Mobile or start a real login.
+        po_provider_catalog::install();
         let offered = |id: &str, models: &[&str]| ProviderCapability {
             id: id.into(),
             display_name: agent_label(id),
@@ -708,8 +740,8 @@ pub fn debug_demo_agents(
         }
     }
     #[cfg(not(debug_assertions))]
-    let _ = (mode, computer_id);
-    Arc::new(MobileAgents { core, handle })
+    let _ = mode;
+    MobileAgents::isolated(core, events, &computer_id)
 }
 
 #[cfg(test)]

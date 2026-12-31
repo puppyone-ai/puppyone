@@ -157,9 +157,8 @@ struct ChatView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
                     StatusBanner(computer: c)
-                    if ch.agent != .puppy, let status = store.agentsInfo(for: c.id)?.status {
-                        AgentSetupCard(computerId: c.id, status: status)
-                            .padding(.horizontal, 12)
+                    if ch.agent != .puppy, let card = AgentSetupCard(store.agentsInfo(for: c.id), agent: ch.agent) {
+                        card.padding(.horizontal, 12)
                     }
                     if ch.needsAnswer {
                         Text("Open this chat on your computer to answer the Agent’s question.")

@@ -14,8 +14,8 @@ struct AgentPicker: View {
         let cli = ch.flatMap { ch in ch.agent == .puppy ? nil : info?.clis.first { $0.id == ch.a } }
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if let cid, let status = info?.status, ch?.agent != .puppy {
-                    AgentSetupCard(computerId: cid, status: status).padding(.bottom, 12)
+                if let ch, let card = AgentSetupCard(info, agent: ch.agent) {
+                    card.padding(.bottom, 12)
                 }
                 SheetLabel("Agent")
                 ForEach(agentChoices(ch, cid, info), id: \.id) { choice in

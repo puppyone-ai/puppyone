@@ -9,11 +9,14 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.po_mobile.ComputerAgentsInfo
+import uniffi.po_mobile.ComputerKind
+import uniffi.po_mobile.MachineTarget
 import uniffi.po_mobile.MobileAgentsInterface
 
 class CloudAgentsTest {
+    private val first = MachineTarget("pc", ComputerKind.CLOUD, "first")
     private val pc = Computer("pc", "Cloud", "lisa", "#112233", "cloud", Status.RUNNING,
-        null, null, null, null, emptyList())
+        null, null, null, null, emptyList(), target = first)
 
     private class Listener : MobileAgentsInterface, AutoCloseable {
         var reads = 0
@@ -22,12 +25,21 @@ class CloudAgentsTest {
         var closed = 0
         override fun leave() { left++ }
         override fun close() { closed++ }
-        override fun probeStatus(computerId: String) { actions++ }
-        override fun retry(computerId: String, cliId: String) { actions++ }
-        override fun selectAgent(computerId: String, cliId: String?, model: String?, effort: String?) { actions++ }
-        override fun computerInfo(computerId: String, computerName: String): ComputerAgentsInfo {
+        override fun probeStatus(target: MachineTarget): Boolean {
+            actions++
+            return true
+        }
+        override fun retry(target: MachineTarget, cliId: String): Boolean {
+            actions++
+            return true
+        }
+        override fun selectAgent(target: MachineTarget, cliId: String?, model: String?, effort: String?): Boolean {
+            actions++
+            return true
+        }
+        override fun computerInfo(target: MachineTarget, computerName: String): ComputerAgentsInfo {
             reads++
-            return ComputerAgentsInfo(computerId, null, false, false, true, null, emptyList(), null)
+            return ComputerAgentsInfo(target, null, false, false, true, null, emptyList(), null)
         }
     }
 
@@ -41,14 +53,14 @@ class CloudAgentsTest {
         delayed("removed")
         assertEquals(0, old.reads)
         delayed(pc.id)
-        assertEquals(pc.id, agents.info(pc.id)?.computerId)
+        assertEquals(pc.id, agents.info(pc.id)?.target?.id)
         agents.connect { next }
         assertEquals(1, old.left)
         assertEquals(1, old.closed)
         delayed(pc.id)
         assertNull(agents.info(pc.id))
         assertEquals(0, next.reads)
-        agents.probe(pc.id)
+        agents.probe(first)
         agents.info(pc.id)
         agents.info(pc.id)
         assertEquals(1, next.reads)
@@ -59,14 +71,33 @@ class CloudAgentsTest {
         assertNull(agents.info(pc.id))
     }
 
-    @Test fun aPersonalComputerCannotBeTreatedAsACloudCli() {
+    @Test fun replacingAComputerCannotTransferItsMenuOrCommands() {
+        var current = pc
+        val agents = CloudAgents { current }
         val service = Listener()
-        val agents = CloudAgents { pc.copy(kind = "device") }
         agents.connect { service }
         agents.refresh(pc.id)
-        agents.select(pc.id, "codex")
-        agents.probe(pc.id)
-        agents.retry(pc.id, "codex")
+        val menu = requireNotNull(agents.info(pc.id))
+        val replacement = first.copy(admission = "next")
+        current = pc.copy(target = replacement)
+        assertNull(agents.info(pc.id))
+        assertFalse(agents.select(menu.target, null))
+        assertFalse(agents.retry(menu.target, "codex"))
+        assertFalse(agents.probe(menu.target))
+        assertEquals(0, service.actions)
+        assertTrue(agents.select(replacement, null))
+        assertEquals(1, service.actions)
+        assertEquals(replacement, agents.info(pc.id)?.target)
+    }
+
+    @Test fun aPersonalComputerCannotBeTreatedAsACloudCli() {
+        val service = Listener()
+        val agents = CloudAgents { pc.copy(kind = "device", target = first.copy(kind = ComputerKind.DEVICE)) }
+        agents.connect { service }
+        agents.refresh(pc.id)
+        agents.select(first, "codex")
+        agents.probe(first)
+        agents.retry(first, "codex")
         assertEquals(0, service.reads)
         assertEquals(0, service.actions)
     }

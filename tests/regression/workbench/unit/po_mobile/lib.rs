@@ -276,8 +276,8 @@ fn install_secure_store_and_mobile_new_validate_config_and_initialize_cleanly() 
 
     // Agents handle attaches cleanly via Mobile::agents.
     let agents = mobile.agents(Arc::new(NoopAgentsEvents));
-    let info = agents.computer_info("comp-1".into(), "Box".into());
-    assert_eq!(info.computer_id, "comp-1");
+    let target = MachineTarget::cloud("comp-1".into(), "stale");
+    assert!(agents.computer_info(target, "Box".into()).is_none());
     agents.leave();
 }
 
@@ -614,6 +614,8 @@ fn mobile_load_sessions_and_sessions_expose_server_chats_sorted_newest_first() {
     // Revocation must invalidate the open handle, including after a new list
     // admits the same id. A fresh handle can choose its own provider.
     let previous = cloud_target(&mobile, "proj-1");
+    let cli = mobile.agents(Arc::new(NoopAgentsEvents));
+    assert_eq!(cli.computer_info(previous.clone(), "Box".into()).unwrap().target, previous);
     let stale = mobile.open_chat(previous.clone(), None, None, None, None, Arc::new(NoopChatEvents)).unwrap();
     crate::places::clear(&mobile.shared);
     assert!(stale.send("stale".into()).is_err());
@@ -626,7 +628,20 @@ fn mobile_load_sessions_and_sessions_expose_server_chats_sorted_newest_first() {
     }));
     assert!(!stale.choose(Some("codex".into()), None, None));
     assert!(stale.send("do not resume".into()).is_err());
-    assert_ne!(previous, cloud_target(&mobile, "proj-1"));
+    let current = cloud_target(&mobile, "proj-1");
+    assert_ne!(previous, current);
+    assert!(cli.computer_info(previous.clone(), "Box".into()).is_none());
+    let before = cli.computer_info(current.clone(), "Box".into()).unwrap();
+    assert!(!cli.probe_status(previous.clone()));
+    assert!(!cli.select_agent(previous.clone(), Some("claude".into()), None, None));
+    assert!(!cli.retry(previous.clone(), "claude".into()));
+    assert_eq!(cli.computer_info(current.clone(), "Box".into()).unwrap(), before);
+    let active = mobile.agents(Arc::new(NoopAgentsEvents));
+    assert!(!cli.select_agent(current.clone(), Some("claude".into()), None, None));
+    assert!(cli.computer_info(current.clone(), "Box".into()).is_none());
+    assert_eq!(active.computer_info(current.clone(), "Box".into()).unwrap(), before);
+    active.leave();
+    assert!(active.computer_info(current, "Box".into()).is_none());
     assert!(mobile.open_chat(previous.clone(), None, None, None, None, Arc::new(NoopChatEvents)).is_err());
     assert!(mobile.session_page(previous).is_none());
     draft.leave();

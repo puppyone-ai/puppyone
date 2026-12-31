@@ -130,7 +130,7 @@ protocol BackendSink: AnyObject {
     func backendDidUpdateSessions(computerId: String, sessions: [SessionInfo], status: DirectoryStatus)
     func backendDidUpdateFilesState(computerId: String, state: FilesState)
     func backendDidChangeChat(_ chatId: String, immediate: Bool)
-    func backendDidUpdateAgents(computerId: String, info: ComputerAgentsInfo)
+    func backendDidUpdateAgents(_ info: ComputerAgentsInfo)
 }
 
 // MARK: - Focused Service Protocols
@@ -194,10 +194,11 @@ protocol ScreenService: AnyObject {
 @MainActor
 protocol CloudAgentService: AnyObject {
     func disconnectAgents()
-    func agentsInfo(computerId: String, computerName: String) -> ComputerAgentsInfo?
-    func probeAgents(computerId: String)
-    func selectCloudAgent(computerId: String, cliId: String?, model: String?, effort: String?)
-    func retryCli(computerId: String, cliId: String)
+    func agentsInfo(target: MachineTarget, computerName: String) -> ComputerAgentsInfo?
+    func probeAgents(target: MachineTarget)
+    @discardableResult
+    func selectCloudAgent(target: MachineTarget, cliId: String?, model: String?, effort: String?) -> Bool
+    func retryCli(target: MachineTarget, cliId: String)
 }
 
 /// Changes to an existing computer, not yet exported by the bridge (only `SampleBackend`).
