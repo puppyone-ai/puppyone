@@ -262,7 +262,10 @@ final class ChatUITests: XCTestCase {
         guard let row = rows.allElementsBoundByIndex.first(where: { screen.contains($0.frame) }) else {
             return XCTFail("No row for \(chat) on \(computer)")
         }
-        row.tap()
+        // A row can be on screen before it accepts gestures. Use the same
+        // single short press as the computer tile, below the context-menu threshold.
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5), "Cannot tap \(chat) on \(computer)")
+        row.press(forDuration: 0.12)
         XCTAssertTrue(app.buttons["chat-title"].waitForExistence(timeout: 5), "The chat did not open")
         Thread.sleep(forTimeInterval: 1)
     }
