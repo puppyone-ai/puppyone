@@ -124,10 +124,23 @@ def verify_desktop(cmd, label, channel, version):
                "PUPPYONE_ISOLATED_HOST": "1", "PUPPYONE_RUST_DATA_DIR": data,
                "LIBGL_ALWAYS_SOFTWARE": "1"}
         env.pop("WAYLAND_DISPLAY", None)
+        # AppImage may leave the desktop in a child of its launcher. Stop the
+        # test process group before TemporaryDirectory removes its profile.
         run(["xvfb-run", "-a", "bash", "-ec", """
-            "$@" &
+            setsid "$@" &
             app=$!
-            trap 'kill "$app" 2>/dev/null || true' EXIT
+            stop_desktop() {
+                kill -TERM -- "-$app" 2>/dev/null || kill "$app" 2>/dev/null || true
+                for attempt in {1..50}; do
+                    kill -0 -- "-$app" 2>/dev/null || break
+                    if (( attempt == 50 )); then
+                        kill -KILL -- "-$app" 2>/dev/null || true
+                    fi
+                    sleep 0.1
+                done
+                wait "$app" 2>/dev/null || true
+            }
+            trap stop_desktop EXIT
             timeout 60 xdotool search --sync --onlyvisible --maxdepth 1 --name '.+'
             kill -0 "$app"
         """, label, *cmd], env=env, timeout=75)
