@@ -61,7 +61,7 @@
     "tag": "next"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.110.8",
+    "@supabase/supabase-js": "^2.121.0",
     "commander": "^13.1.0"
   }
 }
