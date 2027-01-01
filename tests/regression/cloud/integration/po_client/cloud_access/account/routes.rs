@@ -354,8 +354,10 @@ async fn upgrade_rejects_redirects_untrusted_protocols_and_incomplete_handshakes
             assert!(request.starts_with("GET /screen HTTP/1.1"));
             let selected = "Sec-WebSocket-Protocol: screen.v1\r\n";
             let response = match choice {
+                // This server handles one request per connection. The next case
+                // must open a new socket even if the redirect's EOF arrives late.
                 "redirect" => format!(
-                    "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{addr}/elsewhere\r\nContent-Length: 0\r\n\r\n"
+                    "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{addr}/elsewhere\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
                 ),
                 "missing" => reply(&request, ""),
                 "echo" => reply(&request, "Sec-WebSocket-Protocol: ticket.synthetic\r\n"),
