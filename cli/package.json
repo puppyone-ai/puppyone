@@ -62,6 +62,6 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.110.8",
-    "commander": "^13.1.0"
+    "commander": "^15.1.0"
   }
 }
