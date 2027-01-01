@@ -403,7 +403,7 @@ async fn refusals_preserve_denial_and_credential_status_without_remote_prose() {
             let _ = stream
                 .write_all(
                     format!(
-                        "HTTP/1.1 {status} Denied\r\nContent-Length: {}\r\n\r\n{body}",
+                        "HTTP/1.1 {status} Denied\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
                         body.len()
                     )
                     .as_bytes(),
