@@ -225,6 +225,10 @@ enum Step {
     /// `computer-screen:<index>=<png>`: what that computer's screen shows.
     ComputerScreen(String),
     PresetFixture,
+    /// Compare styles with session icons visible in the same sidebar layout.
+    StyleSidebar {
+        combined: bool,
+    },
     /// Exercise the real All Computers grid after hydrating the local fixture.
     OverviewFixture,
     /// After chat-fixture: a nested working directory and a second computer.
@@ -376,6 +380,8 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "computers-panel" => Step::ComputersPanel(arg.to_string()),
                 "computer-screen" => Step::ComputerScreen(arg.to_string()),
                 "preset-fixture" => Step::PresetFixture,
+                "style-grid" => Step::StyleSidebar { combined: false },
+                "style-combined" => Step::StyleSidebar { combined: true },
                 "overview-fixture" => Step::OverviewFixture,
                 "location-fixture" => Step::LocationFixture,
                 "show-context-drawer" => Step::ShowContextDrawer,
@@ -416,6 +422,7 @@ impl CaptureScenario {
                 matches!(
                     s,
                     Step::PresetFixture
+                        | Step::StyleSidebar { .. }
                         | Step::SidebarComputers
                         | Step::Locale(_)
                         | Step::ComputersPanel(_)
@@ -936,6 +943,20 @@ impl Shell {
                 }
             }
             Step::PresetFixture => self.agent.sessions.update(cx, |s, cx| s.lab_preset(cx)),
+            Step::StyleSidebar { combined } => self.prefs.store.update(cx, |p, cx| {
+                // The combined sidebar has no Home grid. The icon-hiding
+                // preference applies only to Default, never to a renamed copy.
+                p.change(
+                    |p| {
+                        let e = &mut p.experimental;
+                        e.left_sidebar_layout =
+                            crate::features::settings::LeftSidebarLayout::ComputerGrid;
+                        e.sidebar_computers = *combined;
+                        e.hide_sidebar_session_icons = false;
+                    },
+                    cx,
+                )
+            }),
             Step::OverviewFixture => {
                 crate::features::flags::enable_overview_fixture(cx);
                 self.show_overview(window, cx);

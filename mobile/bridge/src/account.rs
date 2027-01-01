@@ -127,6 +127,10 @@ pub(crate) fn start(shared: &Arc<Shared>, browser: async_channel::Receiver<Brows
     let owner = Arc::downgrade(shared);
     let mut updates = shared.broker.subscribe();
     let mut deployment = shared.deployment.subscribe();
+    // Start restoration before the watcher can read a pre-restoration login.
+    // Otherwise a coalesced watch update can hide the temporary loss of
+    // access and leave a synchronously cleared directory idle.
+    shared.broker.restore();
     rt.spawn(async move {
         let mut previous = None;
         let mut account_changed = true;
@@ -170,7 +174,6 @@ pub(crate) fn start(shared: &Arc<Shared>, browser: async_channel::Receiver<Brows
             }
         }
     });
-    shared.broker.restore();
 }
 
 // MARK: Android's secure store

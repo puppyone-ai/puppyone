@@ -94,7 +94,13 @@ function mockPersonalComputers() {
   host.chat.mockClear();
   vi.stubGlobal('isSecureContext', true);
   vi.stubGlobal('indexedDB', {});
-  vi.stubGlobal('crypto', { ...crypto, subtle: {}, randomUUID: crypto.randomUUID.bind(crypto) });
+  // The shared directory creates admission IDs through Web Crypto in WASM.
+  // Spreading jsdom's Crypto instance drops its prototype methods.
+  vi.stubGlobal('crypto', {
+    ...crypto, subtle: {},
+    randomUUID: crypto.randomUUID.bind(crypto),
+    getRandomValues: crypto.getRandomValues.bind(crypto),
+  });
   const id = 'a0000000-0000-4000-8000-000000000001';
   const offline = 'a0000000-0000-4000-8000-000000000002';
   setLeftSidebarLayout('computer_grid');

@@ -61,6 +61,14 @@ fn computer() -> (tempfile::TempDir, PathBuf, PathBuf) {
     (temp, data_dir, workspace)
 }
 
+/// Match the Cloud launcher's same-directory rename. The Server already
+/// watches this file and can submit an empty code between create and write.
+fn deliver_code(data_dir: &Path, code: &str) {
+    let pending = data_dir.join("enroll-code.tmp");
+    std::fs::write(&pending, code).unwrap();
+    std::fs::rename(pending, data_dir.join("enroll-code")).unwrap();
+}
+
 #[test]
 fn cloud_workspace_enrolls_without_an_engine_or_an_implicit_agent_grant() {
     use po_server_runtime::process::{ServerModules, run_server};
@@ -71,7 +79,7 @@ fn cloud_workspace_enrolls_without_an_engine_or_an_implicit_agent_grant() {
         .unwrap();
     let (_cloud, api) = cloud(&runtime);
     let (_temp, data_dir, workspace) = computer();
-    std::fs::write(data_dir.join("enroll-code"), CODE).unwrap();
+    deliver_code(&data_dir, CODE);
     let mut config = config(&data_dir, &api, &workspace);
     config.records = crate::runtime::config::Records::Cloud;
     let relay = Relay::default();
@@ -117,7 +125,7 @@ fn a_new_cloud_computer_enrolls_with_its_code_and_shares_its_workspace() {
         .unwrap();
     let (cloud, api) = cloud(&runtime);
     let (_temp, data_dir, workspace) = computer();
-    std::fs::write(data_dir.join("enroll-code"), format!("{CODE}\n")).unwrap();
+    deliver_code(&data_dir, &format!("{CODE}\n"));
 
     let relay = Relay::default();
     let host = start(config(&data_dir, &api, &workspace), &relay);
@@ -202,7 +210,7 @@ fn a_cloud_computer_keeping_its_records_in_the_cloud_enrolls_before_its_engine_s
         "the Server quit before its code arrived"
     );
 
-    std::fs::write(data_dir.join("enroll-code"), format!("{CODE}\n")).unwrap();
+    deliver_code(&data_dir, &format!("{CODE}\n"));
     wait_until("the Server connects as its enrolled device", || {
         relay.0.lock().unwrap().iter().any(|d| d == DEVICE)
     });
@@ -238,18 +246,14 @@ fn a_server_waits_for_its_code_and_drops_one_the_cloud_refuses() {
     assert!(cloud.lock().unwrap().requests.is_empty());
 
     // A code the Cloud refuses (spent, expired) is dropped, not retried.
-    std::fs::write(
-        data_dir.join("enroll-code"),
-        "a-code-the-cloud-never-issued-0000000000",
-    )
-    .unwrap();
+    deliver_code(&data_dir, "a-code-the-cloud-never-issued-0000000000");
     wait_until("the refused code is dropped", || {
         !data_dir.join("enroll-code").exists()
     });
     assert!(relay.0.lock().unwrap().is_empty());
 
     // The machine's code arrives later: it enrolls then.
-    std::fs::write(data_dir.join("enroll-code"), CODE).unwrap();
+    deliver_code(&data_dir, CODE);
     wait_until("the Server connects as its enrolled device", || {
         relay.0.lock().unwrap().iter().any(|d| d == DEVICE)
     });

@@ -106,24 +106,18 @@ impl Preview {
         let cancel = self.cancel.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
             let mut pinned: Option<Session> = None;
-            loop {
-                let Some(input) = this
-                    .update(cx, |s, cx| {
-                        if !s.target.valid(&s.prefs, cx) || !Arc::ptr_eq(&s.cancel, &cancel) {
-                            s.clear(cx);
-                            return None;
-                        }
-                        Some(
-                            s.pending
-                                .take()
-                                .filter(|i| i.at.elapsed() < Duration::from_millis(900)),
-                        )
-                    })
-                    .ok()
-                    .flatten()
-                else {
-                    break;
-                };
+            // A valid preview keeps capturing even when there is no gesture to send.
+            while let Ok(Some(input)) = this.update(cx, |s, cx| {
+                if !s.target.valid(&s.prefs, cx) || !Arc::ptr_eq(&s.cancel, &cancel) {
+                    s.clear(cx);
+                    return None;
+                }
+                Some(
+                    s.pending
+                        .take()
+                        .filter(|i| i.at.elapsed() < Duration::from_millis(900)),
+                )
+            }) {
                 let flag = cancel.clone();
                 let result: Result<_, Error> = cx
                     .background_executor()
