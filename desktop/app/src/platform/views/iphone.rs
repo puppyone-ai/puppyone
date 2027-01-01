@@ -1,6 +1,6 @@
 //! Desktop presentation adapter. Test windows use the explicit sample source
 //! instead of launching applications or reading WindowServer content.
-use crate::platform::iphone_mirroring as native;
+use crate::platform::attached_devices::iphone_mirroring as native;
 pub(crate) use native::{
     Capture, Delivery, Frame, Gesture, Navigation, Permissions, State, permissions, request_grant,
     resume_after_restart,

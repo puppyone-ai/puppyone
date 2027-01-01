@@ -4,12 +4,12 @@
 #import <CoreVideo/CoreVideo.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <math.h>
-#import "iphone_mirroring/input.h"
-#import "iphone_mirroring/navigation.h"
+#import "input.h"
+#import "navigation.h"
 
 static NSString *const appPath = @"/System/Applications/iPhone Mirroring.app";
 static NSString *const appID = @"com.apple.ScreenContinuity";
-// Shared with iphone_mirroring.rs. Capturing describes a window, not the paired device.
+// Shared with mod.rs. Capturing describes a window, not the paired device.
 enum { Finding, Permission, Waiting, Capturing, Interrupted, Unavailable, Opening, Busy, Ambiguous };
 
 bool po_iphone_available(void) {

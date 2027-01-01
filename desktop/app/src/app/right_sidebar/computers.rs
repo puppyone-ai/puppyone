@@ -5,6 +5,7 @@
 use super::{RightSidebar, SidebarEvent, Surface};
 use crate::app::{active_context::WorkspaceTarget, sessions::Machine};
 use crate::features::{
+    computers::PreviewTarget,
     flags,
     settings::{ComputersPanel, PreferencesStore},
 };
@@ -40,10 +41,10 @@ fn same_folder(a: &WorkspaceTarget, b: &WorkspaceTarget) -> bool {
 }
 
 /// What this side was pointed at.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum At {
     Computer(Machine),
-    Phone,
+    Attachment(PreviewTarget),
 }
 
 /// Kept for as long as the mode is on; opening and closing the side does not
@@ -112,7 +113,7 @@ impl RightSidebar {
             return Some(Look::Drawer(self.own_machine(cx)));
         }
         Some(match &c.at {
-            Some(At::Phone) => Look::Phone,
+            Some(At::Attachment(_)) => Look::Phone,
             Some(At::Computer(machine)) => Look::Screen(machine.clone()),
             None if c.style == ComputersPanel::TwoLevels => Look::Wall,
             None => Look::Screen(self.own_machine(cx)),
@@ -372,17 +373,32 @@ impl RightSidebar {
         }
     }
 
-    pub(in crate::app) fn look_at_phone(&mut self, cx: &mut Context<Self>) {
-        if self.look(cx) == Some(Look::Phone) && self.context_drawer.read(cx).showing_phone() {
+    pub(in crate::app) fn open_attachment(
+        &mut self,
+        target: PreviewTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_attachment(cx) == Some(target) || !self.can_open_attachment(target, cx) {
             return;
         }
-        let Some(c) = &mut self.computers else {
-            return;
-        };
-        c.at = Some(At::Phone);
+        let Some(c) = &mut self.computers else { return };
+        c.at = Some(At::Attachment(target));
+        c.wide = false;
         self.show_look(cx);
-        self.context_drawer.update(cx, |d, cx| d.select_phone(cx));
+        self.context_drawer.update(cx, |d, cx| {
+            if target.apple() {
+                d.select_phone(cx);
+            } else {
+                d.open_android(target, cx);
+            }
+        });
         self.settle_phone(cx);
+    }
+
+    pub(in crate::app) fn look_at_phone(&mut self, cx: &mut Context<Self>) {
+        if let Some(target) = self.preview_target(cx) {
+            self.open_attachment(target, cx);
+        }
     }
 
     /// Move the wizard's existing stream into the drawer. Starting a second
@@ -393,7 +409,7 @@ impl RightSidebar {
         cx: &mut Context<Self>,
     ) {
         if let Some(c) = &mut self.computers {
-            c.at = Some(At::Phone);
+            c.at = None;
             c.wide = false;
             self.show_look(cx);
         } else {
@@ -401,6 +417,11 @@ impl RightSidebar {
         }
         self.context_drawer
             .update(cx, |d, cx| d.attach_phone(preview, cx));
+        if let Some(target) = self.active_attachment(cx)
+            && let Some(c) = &mut self.computers
+        {
+            c.at = Some(At::Attachment(target));
+        }
         self.settle_phone(cx);
     }
 
@@ -410,7 +431,7 @@ impl RightSidebar {
         let gone = self
             .computers
             .as_ref()
-            .is_some_and(|c| c.at == Some(At::Phone))
+            .is_some_and(|c| matches!(c.at, Some(At::Attachment(_))))
             && self.panes.read(cx).right().open
             && !self.context_drawer.read(cx).showing_phone();
         if !gone {
@@ -468,7 +489,11 @@ impl RightSidebar {
     pub(super) fn open_computers(&mut self, cx: &mut Context<Self>) {
         let Some(c) = &self.computers else { return };
         match c.at.clone() {
-            Some(At::Phone) => self.look_at_phone(cx),
+            Some(At::Attachment(target)) if self.can_open_attachment(target, cx) => {
+                self.open_attachment(target, cx);
+            }
+            Some(At::Attachment(_)) if c.style == ComputersPanel::TwoLevels => self.show_wall(cx),
+            Some(At::Attachment(_)) => self.look_at(self.own_machine(cx), cx),
             Some(At::Computer(machine)) => self.look_at(machine, cx),
             None if c.style == ComputersPanel::TwoLevels => self.show_wall(cx),
             None => self.look_at(self.own_machine(cx), cx),

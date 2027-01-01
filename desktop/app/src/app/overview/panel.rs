@@ -222,8 +222,16 @@ impl Scene<'_> {
         match (look, current) {
             (Look::Phone, _) => {
                 header.mark = Some(crate::app::right_sidebar::phone_mark(t.muted, mark, false));
-                header.title = "iPhone".into();
-                header.note = Some(tr("ade.computers.phoneNote").to_owned());
+                let side = self.sidebar.read(cx);
+                let active = side.active_attachment(cx);
+                if let Some(card) = side
+                    .attached_cards(cx)
+                    .into_iter()
+                    .find(|card| active.is_some() && card.local_preview == active)
+                {
+                    header.title = card.name;
+                    header.note = Some(card.note);
+                }
                 let shell = cx.weak_entity();
                 header.end.push(
                     PopoverMenu::new("computers-panel-phone-menu")
@@ -239,16 +247,26 @@ impl Scene<'_> {
                             menu.variant(MenuVariant::SidebarAction)
                                 .keyboard_navigation()
                                 .item(
-                                    MenuItem::new(tr("ade.iphone.disconnect"))
-                                        .selector("computers-panel-disconnect")
-                                        .icon("x")
-                                        .on_click(move |_, cx| {
+                                    MenuItem::new(tr(if active.is_some_and(|a| !a.apple()) {
+                                        "ade.android.remove"
+                                    } else {
+                                        "ade.iphone.disconnect"
+                                    }))
+                                    .selector("computers-panel-disconnect")
+                                    .icon("x")
+                                    .on_click(
+                                        move |_, cx| {
                                             let _ = shell.update(cx, |s, cx| {
                                                 s.sidebar.update(cx, |side, cx| {
-                                                    side.disconnect_phone(cx)
+                                                    if active.is_some()
+                                                        && side.active_attachment(cx) == active
+                                                    {
+                                                        side.disconnect_phone(cx)
+                                                    }
                                                 });
                                             });
-                                        }),
+                                        },
+                                    ),
                                 )
                         })
                         .into_any_element(),
@@ -305,7 +323,7 @@ impl Scene<'_> {
             }
             _ => {
                 header.title = title();
-                if !self.sidebar.read(cx).supports_local_phone(cx) {
+                if self.sidebar.read(cx).computers_panel().is_none() {
                     header.end.extend(self.add_computer(cx));
                 }
             }
@@ -440,11 +458,12 @@ impl Scene<'_> {
     ) -> Option<Stateful<Div>> {
         let space = visuals::spacing();
         let on_phone = *look == Look::Phone;
+        let active = self.sidebar.read(cx).active_attachment(cx);
         let rest = computers
             .iter()
             .filter(|c| Some(&c.machine) != look.machine());
         let count = rest.clone().count();
-        let setup = self.sidebar.read(cx).supports_local_phone(cx);
+        let setup = self.sidebar.read(cx).computers_panel().is_some();
         let menu = (!setup).then(|| self.add_computer(cx)).flatten();
         if count == 0 && attachments.is_empty() && menu.is_none() && !setup {
             return None;
@@ -455,7 +474,7 @@ impl Scene<'_> {
             .collect();
         let attached = attachments
             .iter()
-            .filter(|card| !on_phone || card.local_preview.is_none())
+            .filter(|card| !on_phone || active.is_none() || card.local_preview != active)
             .map(|card| self.attachment_tile(card, tiles.width, cx))
             .collect();
         let add = setup.then(|| self.add_device_tile(tiles.width, cx));
@@ -508,7 +527,9 @@ impl Scene<'_> {
 
     fn attachment_tile(&self, card: &AttachedCard, width: f32, cx: &Context<Shell>) -> AnyElement {
         let preview = card.local_preview;
-        let last = preview.and_then(|_| self.sidebar.read(cx).phone_last(cx));
+        let last = preview
+            .filter(|target| target.apple())
+            .and_then(|_| self.sidebar.read(cx).phone_last(cx));
         let picture = phone_picture(width, Some(card), last, cx)
             .h(px((width / ASPECT).round()))
             .flex_none();
@@ -527,9 +548,7 @@ impl Scene<'_> {
         )
         .when_some(preview, |button, id| {
             button.on_click(activate(cx, move |s, _, w, cx| {
-                if s.sidebar.read(cx).preview_id(cx) == Some(id) {
-                    s.look_at_phone(w, cx);
-                }
+                s.open_attachment(id, w, cx);
             }))
         })
         .when(preview.is_none(), |button| {

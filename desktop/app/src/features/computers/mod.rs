@@ -3,6 +3,10 @@
 //! without opening a target connection. One connection pool per login.
 mod agent_scope;
 mod attachment;
+mod attached_devices;
+pub(crate) use attached_devices::{
+    AttachmentOwner, PreviewTarget, add_android, android_error, saved_phone,
+};
 pub(crate) use attachment::AttachmentRoot;
 mod bootstrap;
 mod computer_access;

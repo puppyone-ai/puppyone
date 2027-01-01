@@ -28,11 +28,11 @@ const AHEAD_CATALOGS: [&str; 6] = [
 fn main() {
     #[cfg(feature = "desktop-video")]
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        println!("cargo:rerun-if-changed=src/platform/iphone_mirroring.m");
-        println!("cargo:rerun-if-changed=src/platform/iphone_mirroring/input.h");
-        println!("cargo:rerun-if-changed=src/platform/iphone_mirroring/navigation.h");
+        println!("cargo:rerun-if-changed=src/platform/attached_devices/iphone_mirroring/native.m");
+        println!("cargo:rerun-if-changed=src/platform/attached_devices/iphone_mirroring/input.h");
+        println!("cargo:rerun-if-changed=src/platform/attached_devices/iphone_mirroring/navigation.h");
         cc::Build::new()
-            .file("src/platform/iphone_mirroring.m")
+            .file("src/platform/attached_devices/iphone_mirroring/native.m")
             .flags(["-fobjc-arc", "-fblocks"])
             .compile("po_iphone_mirror");
         for framework in [

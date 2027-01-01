@@ -64,7 +64,7 @@ impl ContextDrawer {
                 Surface::Files | Surface::Preview | Surface::Browser
             );
         let screen_selected = match available.screen {
-            Some(ScreenSource::IPhoneMirror) => true,
+            Some(ScreenSource::Attachment) => true,
             Some(ScreenSource::Computer) => self.surface == Surface::Screen,
             None => false,
         };
