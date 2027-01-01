@@ -72,10 +72,10 @@ object Notifications {
         for (ch in store.chats) {
             val id = ch.id.hashCode()
             val c = store.computer(ch.c) ?: continue
-            val turn = ch.turns.lastOrNull()
+            val turn = ch.activityTurn
             when (ch.st) {
                 ChatState.WORKING -> {
-                    val step = turn?.steps?.lastOrNull()?.let { "${it.v} ${it.o}" } ?: "Thinking"
+                    val step = if (ch.needsAnswer) "Waiting for an answer" else turn?.steps?.lastOrNull()?.let { "${it.v} ${it.o}" } ?: "Thinking"
                     val key = "w|$step"
                     if (last[ch.id] == key) continue
                     last[ch.id] = key
@@ -98,9 +98,14 @@ object Notifications {
                     nm.notify(id, b.build())
                 }
                 ChatState.APPROVAL -> {
-                    val ask = turn?.ask ?: continue
-                    val request = ch.approvalId ?: continue
-                    val key = "a|$request|${ask.cmd}|${store.notifyNeedsMe}|${store.pushReady && !store.foreground}"
+                    val ask = turn?.ask
+                    val actions = ch.approvalActions
+                    val request = ch.approvalId
+                    if (ask == null || request == null || actions == null || actions.resolving) {
+                        if (last.remove(ch.id) != null) nm.cancel(id)
+                        continue
+                    }
+                    val key = "a|$request|$actions|${ask.cmd}|${store.notifyNeedsMe}|${store.pushReady && !store.foreground}"
                     if (last[ch.id] == key) continue
                     last[ch.id] = key
                     nm.cancel(id)
@@ -116,8 +121,10 @@ object Notifications {
                         .setCategory(Notification.CATEGORY_CALL)
                         .setContentIntent(open(ctx, ch.id))
                         .setAutoCancel(true)
-                        .addAction(Notification.Action.Builder(null, "Allow once", decision(ctx, ch.id, request, Decision.ONCE)).build())
-                        .addAction(Notification.Action.Builder(null, "Deny", decision(ctx, ch.id, request, Decision.DENY)).build())
+                        .apply {
+                            if (actions.once) addAction(Notification.Action.Builder(null, "Allow once", decision(ctx, ch.id, request, Decision.ONCE)).build())
+                            if (actions.deny) addAction(Notification.Action.Builder(null, "Deny", decision(ctx, ch.id, request, Decision.DENY)).build())
+                        }
                         .build())
                 }
                 else -> if (last.remove(ch.id) != null) nm.cancel(id)

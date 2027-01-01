@@ -127,7 +127,7 @@ impl UnifiedChatConversation {
             banners.push(self.render_connection_switch(model, &a, cx));
         }
 
-        if view.approval.is_some() || view.question.is_some() {
+        if !view.interactions.is_empty() {
             banners.push(self.docks.clone().into_any_element());
         }
 

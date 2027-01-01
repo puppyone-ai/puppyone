@@ -17,9 +17,9 @@ fn computer_hint_is_provider_neutral_and_contains_no_private_arguments() {
     for wanted in [
         "puppyone skill",
         "puppyone ls --json",
-        "puppyone '@CNM' execute 'COMMAND'",
-        "puppyone '@Ding' execute 'COMMAND'",
-        "PowerShell",
+        "puppyone -c CNM apps ls --available",
+        "puppyone -c Ding run APP -- ARGS",
+        "Never use execute as a fallback",
         "one-time approval",
         "before dispatch",
         "retry an unknown outcome",

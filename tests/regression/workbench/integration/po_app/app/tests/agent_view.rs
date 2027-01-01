@@ -4,6 +4,8 @@
 use super::*;
 use core::prelude::v1::test;
 
+#[path = "computers_panel.rs"]
+mod computers_panel;
 #[cfg(target_os = "macos")]
 #[path = "iphone_drawer.rs"]
 mod iphone_drawer;
@@ -11,6 +13,8 @@ mod iphone_drawer;
 mod recent_groups;
 #[path = "sidebar_computers.rs"]
 mod sidebar_computers;
+#[path = "system_menu.rs"]
+mod system_menu;
 #[path = "window_panels.rs"]
 mod window_panels;
 

@@ -4,7 +4,7 @@
 //! Agent activity opens that conversation beside the computers without leaving
 //! Home.
 use super::*;
-use crate::features::screen::Glance;
+use crate::{features::screen::Glance, ui::components::Spinner};
 use gpui_kit::component::Sizable as _;
 
 // Dispatch after the pointer event: navigation may swap panes or focus and may
@@ -18,7 +18,8 @@ pub(super) fn activate(
         let (shell, action, position) = (shell.clone(), action.clone(), e.position());
         window.defer(cx, move |w, cx| {
             let _ = shell.update(cx, |s, cx| {
-                if s.agent.overview.open() && !s.modal(cx) {
+                let shown = s.agent.overview.open() || s.sidebar.read(cx).computers_panel().is_some();
+                if shown && !s.modal(cx) {
                     action(s, position, w, cx);
                 }
             });
@@ -31,7 +32,8 @@ pub(super) fn activate(
 pub(super) enum GlassView {
     Here,
     Picture(AnyElement),
-    Last(AnyElement, String),
+    /// What it showed before, a few words, and whether it is on its way back.
+    Last(AnyElement, String, bool),
     Says {
         text: &'static str,
         hint: Option<&'static str>,
@@ -41,6 +43,47 @@ pub(super) enum GlassView {
 
 pub(super) fn glass(view: GlassView) -> Div {
     glass_styled(view, false)
+}
+
+/// States that end by themselves. Their words come with a ring that turns, so
+/// that waiting never looks like a computer that hangs.
+pub(super) fn under_way(state: &str) -> bool {
+    use po_client::application::computers::cloud::Presence;
+    matches!(
+        state,
+        "ade.overview.glass.connecting"
+            | "ade.overview.glass.starting"
+            | "ade.newMachine.creatingBadge"
+    ) || [Presence::Starting, Presence::Connecting, Presence::Creating]
+        .into_iter()
+        .any(|presence| DevicePresence(presence).key() == state)
+}
+
+/// A few words on a picture, on a dark label that keeps them readable.
+/// `busy` says that something is under way, so it turns.
+pub(super) fn stamp(words: SharedString, busy: bool) -> Div {
+    let spacing = visuals::spacing();
+    let ink = theme::screen_overlay_ink();
+    h_flex()
+        .absolute()
+        .left(px(spacing.compact))
+        .bottom(px(spacing.compact))
+        .max_w(relative(0.9))
+        .items_center()
+        .gap(px(spacing.inline))
+        .px(px(spacing.compact))
+        .py(px(spacing.stroke))
+        .rounded(px(visuals::corners().chip))
+        .bg(theme::alpha(
+            theme::screen_bezel_surface(),
+            visuals::tints().overview_stamp,
+        ))
+        .text_size(px(visuals::labels().small))
+        .text_color(ink)
+        .when(busy, |d| {
+            d.child(Spinner::new("stamp-busy", theme::screen_overlay_border(), ink))
+        })
+        .child(div().min_w_0().truncate().child(words))
 }
 
 fn glass_styled(view: GlassView, mini: bool) -> Div {
@@ -85,7 +128,7 @@ fn glass_styled(view: GlassView, mini: bool) -> Div {
                 )
             }),
         GlassView::Picture(picture) => frame.bg(theme::screen_surface()).child(picture),
-        GlassView::Last(picture, stamp) => frame
+        GlassView::Last(picture, label, busy) => frame
             .bg(theme::screen_surface())
             .child(picture)
             // A local timestamp or clock marks a still without tinting its pixels
@@ -107,22 +150,7 @@ fn glass_styled(view: GlassView, mini: bool) -> Div {
                 )
             })
             .when(!mini, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .left(px(spacing.compact))
-                        .bottom(px(spacing.compact))
-                        .px(px(spacing.compact))
-                        .py(px(spacing.stroke))
-                        .rounded(px(visuals::corners().chip))
-                        .bg(theme::alpha(
-                            theme::screen_bezel_surface(),
-                            visuals::tints().overview_stamp,
-                        ))
-                        .text_size(px(visuals::labels().small))
-                        .text_color(theme::screen_overlay_ink())
-                        .child(stamp),
-                )
+                d.child(stamp(label.into(), busy))
             }),
         GlassView::Says { text, hint, lit } => frame
             .flex()
@@ -248,8 +276,18 @@ impl Scene<'_> {
             return says("ade.newMachine.creatingBadge", None, false);
         }
         let focused = self.agent.overview.focused_machine() == Some(&m.machine);
-        if focused && self.agent.overview.lookup_failed {
-            return says("native.screen.disconnected", None, false);
+        if focused && let Some(error) = self.agent.overview.lookup_error {
+            use po_client::cloud_access::computers::sandbox::SandboxError;
+            return says(
+                match error {
+                    SandboxError::HoursExhausted => "cloud.device.restricted",
+                    SandboxError::PlanRequired => "cloud.settings.computer.planRequired",
+                    SandboxError::Busy => "cloud.message.workspace-start-conflict",
+                    SandboxError::Failed => "native.screen.disconnected",
+                },
+                None,
+                false,
+            );
         }
         let connecting = m.connecting || (focused && self.agent.overview.lookup.is_some());
         let screen = self.cloud.read(cx).screen.read(cx);
@@ -258,7 +296,7 @@ impl Scene<'_> {
             Glance::Here => GlassView::Here,
             Glance::Live(picture) => GlassView::Picture(picture),
             Glance::Connecting(picture) => {
-                GlassView::Last(picture, tr("ade.overview.glass.connecting").into())
+                GlassView::Last(picture, tr("ade.overview.glass.connecting").into(), true)
             }
             Glance::Last(picture, at_ms) => GlassView::Last(
                 picture,
@@ -269,6 +307,7 @@ impl Scene<'_> {
                         AgentSidebar::compact_time(at_ms).unwrap_or_default().into(),
                     )],
                 ),
+                false,
             ),
             _ if connecting => says("ade.overview.glass.connecting", None, false),
             Glance::Asleep => says("ade.overview.glass.asleep", None, true),
@@ -280,6 +319,16 @@ impl Scene<'_> {
             ),
             Glance::Off => says("ade.overview.glass.off", None, true),
         }
+    }
+
+    /// When this computer was last used from here: its newest chat or the last
+    /// look at its screen, whichever came later. A live picture is of now.
+    pub(super) fn last_used(&self, m: &Computer, cx: &App) -> Option<i64> {
+        let screen = self.cloud.read(cx).screen.read(cx);
+        let seen = screen
+            .last_picture(&m.machine, 0., false, cx)
+            .map(|(_, at_ms)| at_ms.unwrap_or_else(crate::clock::now_ms));
+        m.last_active.max(seen)
     }
 
     pub(super) fn computer_glass(&self, m: &Computer, cx: &App) -> Div {
@@ -462,6 +511,7 @@ impl Scene<'_> {
             None
         };
         let narrow_card = in_end_pane && width < 220.;
+        let used = self.last_used(&m, cx);
         // Waiting names only the Agents that wait, so the name stays readable.
         let activities: Vec<_> = if waiting {
             m.activities
@@ -475,10 +525,9 @@ impl Scene<'_> {
             m.activities
         };
         let idle = activities.is_empty();
-        let when = m
-            .last_active
-            .clone()
-            .filter(|_| idle && !current && !narrow_card);
+        let when = used
+            .filter(|_| idle && !current && !narrow_card)
+            .and_then(AgentSidebar::compact_time);
         let caption_title = h_flex()
             .id(SharedString::from(format!("ade-overview-name-{}", m.key)))
             .flex_1()
@@ -520,6 +569,13 @@ impl Scene<'_> {
             .px(px(spacing.tight))
             .gap(px(spacing.inline))
             .child(caption_title)
+            .when(matches!(m.machine, Machine::Cloud(_)), |row| {
+                row.child(presence_dot(
+                    format!("overview-status-{}", m.key),
+                    m.presence,
+                    cx,
+                ))
+            })
             .when_some(status, |row, label| {
                 row.child(
                     div()

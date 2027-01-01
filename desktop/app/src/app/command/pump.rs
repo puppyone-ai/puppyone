@@ -32,7 +32,9 @@ impl Shell {
     fn current_cloud_action(&self, project: &str, generation: Option<u64>, cx: &App) -> bool {
         let context = self.active_context(cx);
         generation.is_some_and(|g| context.is_current(g))
-            && (!self.is_agent_view(cx) || context.matches_cloud(project))
+            && (!self.is_agent_view(cx)
+                || context.matches_cloud(project)
+                || self.folder_project(cx).as_deref() == Some(project))
             && self.dialogs.read(cx).top_key().is_none()
     }
     pub(in crate::app) fn route_pumped(
@@ -43,7 +45,8 @@ impl Shell {
     ) {
         if let Some((target, message)) = pumped.device_failure
             && let Some((device, folder)) = target.remote_target()
-            && self.active_context(cx).matches_remote(device, folder)
+            && let Some((_, Some(open))) = self.sidebar.read(cx).place(cx)
+            && open.matches_remote(device, folder)
         {
             self.explorer
                 .session
@@ -70,7 +73,13 @@ impl Shell {
                 .update(cx, |l, cx| l.update_cloud_boot_stage(&project, stage, cx));
         }
         // A Cloud opening that failed says why (`ProjectNavigationFailure`).
-        if let Some(failed) = pumped.cloud_failure {
+        if let Some(failed) = pumped.cloud_failure
+            && self
+                .agent
+                .launcher
+                .read(cx)
+                .accepts_cloud_attempt(&failed.project, failed.attempt)
+        {
             let project = failed.project;
             let failure = failed.failure;
             let present = failure.code != "workspace-hours-exhausted"
@@ -94,7 +103,7 @@ impl Shell {
                 .update(cx, |e, cx| e.fail_switch(&project, reason.clone(), cx));
             self.agent
                 .launcher
-                .update(cx, |l, cx| l.fail_cloud_switch(&project, reason, cx));
+                .update(cx, |l, cx| l.fail_cloud_switch(&project, crate::app::agent_bench::CloudFailure { code: failure.code, message: reason }, cx));
             if present {
                 self.cloud
                     .update(cx, |c, cx| c.show_recovery(project, failure, cx));
@@ -124,6 +133,14 @@ impl Shell {
                 .update(cx, |l, cx| l.mark_cloud_compute_sleeping(&project_id, cx));
         }
         for failed in pumped.failed_prewarms {
+            if !self
+                .agent
+                .launcher
+                .read(cx)
+                .accepts_cloud_attempt(&failed.project, failed.attempt)
+            {
+                continue;
+            }
             let project = failed.project;
             if !crate::features::cloud::account::broker_and_binding(cx).is_some_and(|(_, b)| {
                 crate::documents::AuthorityKey::from_binding(&b) == failed.authority
@@ -135,7 +152,7 @@ impl Shell {
             let handled = self
                 .agent
                 .launcher
-                .update(cx, |l, cx| l.fail_cloud_prewarm(&project, reason, cx));
+                .update(cx, |l, cx| l.fail_cloud_prewarm(&project, crate::app::agent_bench::CloudFailure { code: failure.code, message: reason }, cx));
             // Only a current submit or the foreground boot sheet is actionable.
             // Neither grants permission to start compute or send the draft again.
             if handled
@@ -163,11 +180,21 @@ impl Shell {
             }
         }
         if let Some((ws, nodes)) = pumped.entered {
-            if let Some(target) = ws.target() {
+            // What the right side opened for itself never moves the chat. A chat
+            // with no folder yet can still take one on its own computer.
+            if let Some(target) = ws.target()
+                && (self
+                    .sidebar
+                    .update(cx, |s, cx| s.folder_entered(&target, cx))
+                    || (self.active_context(cx).workspace().is_none()
+                        && self.agent.sessions.read(cx).active_machine() == target.machine()))
+            {
                 self.agent
                     .sessions
                     .update(cx, |s, cx| s.browse_workspace(target, cx));
             }
+            let chat_here = self.sidebar.read(cx).own_place(cx).is_none()
+                || ws.target().as_ref() == self.active_context(cx).workspace();
             if let Some(root) = ws.local_root() {
                 self.finish_import_opening(root, true, cx);
             }
@@ -175,6 +202,9 @@ impl Shell {
             if !self.file_mode() {
                 explorer.update(cx, |e, cx| e.load_workspace(ws.clone(), nodes, cx));
                 self.sync_cloud_home_previews(cx);
+                if let Some(target) = ws.target() {
+                    self.settle_linked_file(&target, cx);
+                }
             }
             // A lone file has no Git or Terminal; an HTML file window binds its
             // parent folder only for the on-demand Local Agent Chat drawer.
@@ -183,7 +213,9 @@ impl Shell {
                 if let Some(root) = ws.local_root() {
                     self.context.set_local_root(root.to_owned(), cx);
                 }
-                self.agent.enter_workspace(&ws, self.is_agent_view(cx), cx);
+                if chat_here || ws.local_root().is_none() {
+                    self.agent.enter_workspace(&ws, self.is_agent_view(cx), cx);
+                }
                 self.sidebar.update(cx, |s, cx| s.enter(hosted, cx));
                 if let Some(entered_root) = ws.local_root() {
                     let entered_canon =
@@ -475,13 +507,13 @@ impl Shell {
             .map(|_| view.name.clone())
             .filter(|n| !n.trim().is_empty());
         self.agent.sidebar.update(cx, |s, cx| {
-            s.set_cloud_context(opening_cloud.clone(), active_cloud_name, cx)
+            s.set_active_cloud_name(active_cloud_name, cx)
         });
         let sidebar_hosted = if self.is_agent_view(cx) {
-            if self.active_context(cx).workspace().is_some() {
-                self.active_context(cx).hosted_project().map(str::to_owned)
-            } else {
-                hosted_id.or_else(|| opening_cloud.clone())
+            match self.sidebar.read(cx).place(cx) {
+                Some((_, Some(folder))) => folder.cloud_project().map(str::to_owned),
+                Some(_) if self.sidebar.read(cx).own_place(cx).is_some() => None,
+                _ => hosted_id.or_else(|| opening_cloud.clone()),
             }
         } else {
             hosted_id
@@ -503,7 +535,8 @@ impl Shell {
             && view.device.is_none())
         .then(|| view.root.clone())
         .flatten();
-        let in_overview = self.agent.overview.open();
+        // The screen of the computer in view is not the workspace's to choose.
+        let in_overview = self.agent.overview.open() || self.computers_shown(cx);
         // A Home monitor can arrive before its file workspace. Until the
         // matching descriptor arrives, don't swap it for a cold/previous one.
         let screen = self.cloud.read(cx).screen.read(cx);

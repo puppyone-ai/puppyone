@@ -361,3 +361,16 @@ fn video_only_cloud_computers_are_available_to_native_decoders() {
         }
     );
 }
+
+#[test]
+fn only_explicit_not_running_is_sleep_evidence() {
+    assert_eq!(map_connect_error(auth::Error::Http(409)), ScreenConnectError::Failed);
+    assert_eq!(
+        map_connect_error(auth::Error::Response(409, Some("workbench_busy"), Default::default())),
+        ScreenConnectError::Failed
+    );
+    assert_eq!(
+        map_connect_error(auth::Error::Response(409, Some("workbench_not_running"), Default::default())),
+        ScreenConnectError::Asleep
+    );
+}

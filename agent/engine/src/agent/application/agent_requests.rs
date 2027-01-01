@@ -195,9 +195,11 @@ impl AgentRequests {
                 let Some(inventory) = self.local_agent_inventory.as_ref() else {
                     return Err(invalid("Local Agent inventory is unavailable."));
                 };
-                inventory
-                    .discover(request.get("refresh") == Some(&Value::Bool(true)), root)
-                    .await
+                if request.get("refresh") == Some(&Value::Bool(true)) {
+                    inventory.discover(true, root).await
+                } else {
+                    Ok(inventory.snapshot())
+                }
             }
             O::ListModels => {
                 let root = self.optional_root(sender, &request).await?;

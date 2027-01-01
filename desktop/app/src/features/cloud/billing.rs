@@ -11,6 +11,15 @@ use std::time::Instant;
 struct Reads(BillingReads);
 impl Global for Reads {}
 
+/// Only fresh permission evidence for this exact workspace and login may
+/// reveal account-specific recovery text. Never fetch billing during render.
+pub(crate) fn can_manage_project_billing(project: &str, cx: &App) -> bool {
+    let Some(cache) = cx.try_global::<Reads>() else { return false };
+    let Some(org) = super::owner_of(project, cx) else { return false };
+    let Some((_, binding)) = super::account::broker_and_binding(cx) else { return false };
+    cache.0.can_manage(&namespace(&binding), &org, Instant::now())
+}
+
 fn reads(cx: &mut App) -> &mut BillingReads {
     if !cx.has_global::<Reads>() {
         cx.set_global(Reads(BillingReads::new()));

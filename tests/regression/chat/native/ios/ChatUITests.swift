@@ -22,7 +22,7 @@ final class ChatUITests: XCTestCase {
     }
 
     func testStartingAndReplyingKeepTheSameComposerGeometry() {
-        app.buttons["computer-todo"].tap()
+        openComputer("todo")
         let starter = composerFrames(leading: "agent-menu", input: "starter-composer")
         attach("Start on computer")
         let menu = app.buttons["agent-menu"]
@@ -123,6 +123,11 @@ final class ChatUITests: XCTestCase {
         XCTAssertTrue(why.frame.minY > mine.frame.maxY, "The failure is not under what you sent")
         XCTAssertFalse(app.buttons["Stop"].exists, "The composer still offers Stop after the send failed")
         attach("3 failed", after: 0.4)
+        app.buttons["Retry"].tap()
+        XCTAssertTrue(waking.waitForExistence(timeout: 5), "Retry did not start a new attempt")
+        XCTAssertTrue(mine.exists, "Retry lost the original message")
+        XCTAssertFalse(why.exists)
+        XCTAssertFalse(app.buttons["Retry"].exists)
     }
 
     func testTheTurnsLineOpensEveryStep() {
@@ -237,11 +242,17 @@ final class ChatUITests: XCTestCase {
         return (left, field.frame, right)
     }
 
-    private func openChat(_ chat: String, on computer: String) {
+    private func openComputer(_ computer: String) {
         let tile = app.buttons["computer-\(computer)"]
         XCTAssertTrue(tile.waitForExistence(timeout: 10), "No tile for \(computer) on Home")
-        tile.tap()
-        Thread.sleep(forTimeInterval: 1.2)
+        XCTAssertTrue(tile.wait(for: \.isHittable, toEqual: true, timeout: 5), "Cannot tap \(computer)")
+        // Match the navigation tests' single short press on busy simulators.
+        tile.press(forDuration: 0.12)
+        XCTAssertTrue(app.buttons["tab-Chats"].waitForExistence(timeout: 5), "No Chats tab on \(computer)")
+    }
+
+    private func openChat(_ chat: String, on computer: String) {
+        openComputer(computer)
         let screen = app.windows.firstMatch.frame
         let rows = app.buttons.matching(identifier: "chat-\(chat)")
         let end = Date().addingTimeInterval(5)
@@ -251,7 +262,10 @@ final class ChatUITests: XCTestCase {
         guard let row = rows.allElementsBoundByIndex.first(where: { screen.contains($0.frame) }) else {
             return XCTFail("No row for \(chat) on \(computer)")
         }
-        row.tap()
+        // A row can be on screen before it accepts gestures. Use the same
+        // single short press as the computer tile, below the context-menu threshold.
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5), "Cannot tap \(chat) on \(computer)")
+        row.press(forDuration: 0.12)
         XCTAssertTrue(app.buttons["chat-title"].waitForExistence(timeout: 5), "The chat did not open")
         Thread.sleep(forTimeInterval: 1)
     }

@@ -355,6 +355,15 @@ pub fn space_dot(tone: usize, dark: bool) -> Rgba {
         oklch(0.64, 0.105 * k, h, 1.)
     }
 }
+/// The light a Space arrives with: its own hue between its two neighbours,
+/// left to right. The right one always leans towards the sky, so no Space
+/// ends in fire.
+pub fn space_light(tone: usize, dark: bool) -> [Rgba; 3] {
+    let (h, k) = space_hue(tone);
+    let to_sky = if (230. - h).rem_euclid(360.) < 180. { 1. } else { -1. };
+    let (l, c) = if dark { (0.76, 0.15) } else { (0.71, 0.15) };
+    [-22., 0., 50.].map(|turn| oklch(l, c * k, h + to_sky * turn, 1.))
+}
 /// Home's restrained unified Space tone: one quiet OKLCH hue for the whole
 /// surface — canvas, text, folders (derived from text and canvas), hover,
 /// dividers, menus and the selected pill — clean, airy and calm without
@@ -449,6 +458,19 @@ pub fn computer_shadow() -> Rgba {
 }
 /// `.pill` (`workbench-redesign-v4.html`): dark translucent glass controls
 /// over the live desktop picture regardless of shell theme.
+/// The palette of controls that stand on a picture: dark whatever the
+/// appearance, since what lies behind them is dark.
+pub fn on_picture(mut t: Theme) -> Theme {
+    t.dark = true;
+    t.text = screen_overlay_ink();
+    t.text_inverse = screen_bezel_surface();
+    t.panel = screen_bezel_surface();
+    t.muted = screen_toolbar_text();
+    t.ink_tertiary = screen_overlay_muted();
+    t.divider = screen_action_border();
+    t.hover = screen_toolbar_hover();
+    t
+}
 pub fn screen_overlay_surface() -> Rgba {
     rgba(visuals::screen().overlay)
 }
@@ -1794,6 +1816,8 @@ pub mod pane {
         DEFAULT_RIGHT_SIDEBAR_WIDTH, MIN_EXPLORER_WIDTH, MIN_RIGHT_SIDEBAR_WIDTH,
     };
     pub const MAX_EXPLORER_WIDTH: f32 = 520.;
+    /// The right sidebar while a computer's screen in it is used directly.
+    pub const WIDE_RIGHT_SIDEBAR_WIDTH: f32 = 570.;
     pub const MIN_MAIN_PANE_WIDTH: f32 = 320.;
     pub const EXPLORER_RESIZE_GUTTER_WIDTH: f32 = 8.;
     /// `EXPLORER_COLLAPSE_THRESHOLD` / `RIGHT_SIDEBAR_COLLAPSE_THRESHOLD`:

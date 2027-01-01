@@ -8,6 +8,7 @@ fn dependency_and_authority_matrix() {
     assert!(installed.valid());
     let mut expected = vec![];
     for (name, enabled) in [
+        ("apps", cfg!(feature = "apps")),
         ("execute", cfg!(feature = "execute")),
         ("files", cfg!(feature = "files")),
         ("git", cfg!(feature = "git")),
@@ -29,7 +30,9 @@ fn dependency_and_authority_matrix() {
     if expected.len() == 1 {
         assert_eq!(
             installed.profile(),
-            if cfg!(feature = "execute") {
+            if cfg!(feature = "apps") {
+                "apps-only"
+            } else if cfg!(feature = "execute") {
                 "execute-only"
             } else {
                 "screen-only"
@@ -85,6 +88,7 @@ fn impossible_combinations_are_rejected() {
         );
     }
     invalid.screen = None;
+    invalid.apps = None;
     assert!(!invalid.valid());
     let mut invalid = modules();
     invalid.agent_runtime = true;

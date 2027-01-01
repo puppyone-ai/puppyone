@@ -57,6 +57,14 @@ pub struct Stream {
     inner: TcpStream,
 }
 
+#[cfg(all(unix, feature = "test-support"))]
+impl Stream {
+    pub fn pair() -> io::Result<(Self, Self)> {
+        let (a, b) = UnixStream::pair()?;
+        Ok((Self { inner: a }, Self { inner: b }))
+    }
+}
+
 impl AsyncRead for Stream {
     fn poll_read(
         mut self: Pin<&mut Self>,
@@ -117,7 +125,9 @@ fn parse_endpoint_descriptor(text: &str) -> io::Result<(u16, Option<u32>)> {
         .trim()
         .parse()
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid control port"))?;
-    let pid = lines.next().and_then(|line| line.trim().parse::<u32>().ok());
+    let pid = lines
+        .next()
+        .and_then(|line| line.trim().parse::<u32>().ok());
     Ok((port, pid))
 }
 

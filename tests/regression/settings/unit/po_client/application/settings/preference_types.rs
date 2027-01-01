@@ -165,24 +165,49 @@ fn legacy_theme_flag_becomes_an_explicit_mode_and_new_fields_default() {
     );
 }
 #[test]
-fn sidebar_session_icons_migrate_once_then_ignore_the_layout() {
-    assert!(
-        !Preferences::default()
-            .experimental
-            .hide_sidebar_session_icons
-    );
-    for together in [false, true] {
-        let mut p = Preferences::from_stored(serde_json::json!({
-            "experimental": {"sidebar_computers": together}
-        }))
-        .unwrap();
-        assert_eq!(p.experimental.hide_sidebar_session_icons, together);
-        p.experimental.hide_sidebar_session_icons = !together;
-        let restored = Preferences::from_stored(serde_json::to_value(p).unwrap()).unwrap();
-        assert_eq!(restored.experimental.sidebar_computers, together);
-        assert_eq!(restored.experimental.hide_sidebar_session_icons, !together);
+fn fresh_and_missing_appearance_settings_use_the_same_defaults() {
+    for p in [
+        Preferences::default(),
+        Preferences::from_stored(serde_json::json!({})).unwrap(),
+        Preferences::from_stored(serde_json::json!({"experimental": {}})).unwrap(),
+    ] {
+        let e = p.experimental;
+        assert!(e.sidebar_computers);
+        assert_eq!(e.computers_panel, ComputersPanel::TwoLevels);
+        assert_eq!(e.device_wall, DeviceWall::Pictures);
+        assert!(e.hide_sidebar_session_icons);
+        assert!(e.iphone_mirroring);
     }
 }
+
+#[test]
+fn saved_appearance_choices_survive_reload_and_missing_fields_are_independent() {
+    let partial = Preferences::from_stored(serde_json::json!({
+        "experimental": {"sidebar_computers": false}
+    }))
+    .unwrap();
+    assert!(!partial.experimental.sidebar_computers);
+    assert!(partial.experimental.hide_sidebar_session_icons);
+
+    let saved = Preferences::from_stored(serde_json::json!({
+        "experimental": {
+            "sidebar_computers": false,
+            "computers_panel": "one-page",
+            "device_wall": "rows",
+            "hide_sidebar_session_icons": false,
+            "iphone_mirroring": false
+        }
+    }))
+    .unwrap();
+    let restored = Preferences::from_stored(serde_json::to_value(saved).unwrap()).unwrap();
+    let e = restored.experimental;
+    assert!(!e.sidebar_computers);
+    assert_eq!(e.computers_panel, ComputersPanel::OnePage);
+    assert_eq!(e.device_wall, DeviceWall::Rows);
+    assert!(!e.hide_sidebar_session_icons);
+    assert!(!e.iphone_mirroring);
+}
+
 #[test]
 fn hidden_file_icons_survive_preference_reload() {
     let p = Preferences::from_stored(serde_json::json!({

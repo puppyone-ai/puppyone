@@ -137,7 +137,6 @@ impl Overview {
                     };
                     CloudProject::new(broker, binding, project, worker)
                         .screen(mode)
-                        .ok()
                 })
                 .await;
             let _ = this.update(cx, |shell, cx| {
@@ -159,14 +158,14 @@ impl Overview {
                     cx.notify();
                     return;
                 }
-                if let Some(target) = target {
+                if let Ok(target) = target {
                     let screen = shell.cloud.read(cx).screen.clone();
                     screen.update(cx, |s, cx| {
                         s.set_target(Some(target), cx);
                         s.show(cx);
                     });
                 } else {
-                    shell.agent.overview.lookup_failed = true;
+                    shell.agent.overview.lookup_error = target.err();
                 }
                 cx.notify();
             });

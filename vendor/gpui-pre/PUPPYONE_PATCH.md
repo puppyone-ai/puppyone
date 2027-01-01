@@ -76,3 +76,20 @@ Other lists keep the default behavior.
 
 The native chat integration tests in `send_stability.rs` use the test clock
 and `Window::simulate_next_frame` to exercise the transition.
+
+# Kept frames
+
+Switching workspace lets the old workspace give way under a passing light. No
+platform outside `test-support` can read a frame back as an image, so
+`Window::keep_frame` keeps the paint operations of the frame on screen and
+`Window::paint_kept_frame` replays them over the new content, down to an edge
+that runs across the window (`FadingEdge` in `scene.rs`). A primitive crossing
+the edge is cut by its content mask into pieces of one opacity each. The pieces
+share one draw order, so nothing inside the kept frame changes places. Paths fade as a whole, and video, which has no opacity,
+disappears halfway.
+
+An image dropped while a frame is kept stays in the atlas until the last kept
+frame is gone. Otherwise its tile could already show another image.
+`Window::with_element_opacity` is public for the light that is painted on top.
+Covered by
+`tests/regression/workbench/component/po_app/app/organization_transition.rs`.

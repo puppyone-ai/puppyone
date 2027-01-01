@@ -541,6 +541,13 @@ impl AgentBench {
                     // A narrow pane can fit a machine name, but not a string of
                     // individually ellipsized path segments. Keep a single label.
                     let narrow = content_size.0 < 520. * theme::ty().left.content / 14.;
+                    let show = place.opens.then(|| {
+                        crate::localization::tf(
+                            "ade.computers.show",
+                            &[("name", place.machine.clone().into())],
+                        )
+                    });
+                    let hover = t.hover;
                     let mut label = place.machine;
                     if !narrow {
                         for segment in place.segments {
@@ -560,6 +567,19 @@ impl AgentBench {
                         .font_weight(FontWeight::NORMAL)
                         .text_color(ink.unwrap_or_else(|| theme::location_ink(&t)))
                         .cursor(CursorStyle::Arrow)
+                        .when_some(show, |d, show| {
+                            d.px(px(visuals::spacing().compact))
+                                .py(px(visuals::spacing().micro))
+                                .rounded(px(visuals::corners().button))
+                                .aria_label(show.clone())
+                                .tooltip(crate::ui::components::tooltip(show))
+                                .cursor(theme::clickable_cursor())
+                                .hover(move |d| d.bg(hover))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.emit(AgentBenchEvent::ShowComputer)
+                                }))
+                        })
                         .child(
                             crate::ui::components::ComputerMark::from_identity(&place.identity)
                                 .size(14.)

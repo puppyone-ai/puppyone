@@ -1,8 +1,8 @@
 //! Exercise the independent Appearance switches for sidebar layout and session icons.
 use super::*;
-use crate::features::settings::{LeftSidebarLayout, Page, Preferences};
+use crate::features::settings::{ComputersPanel, DeviceWall, LeftSidebarLayout, Page, Preferences};
 
-fn click(cx: &mut VisualTestContext, selector: &str) {
+pub(super) fn click(cx: &mut VisualTestContext, selector: &str) {
     let b = cx
         .debug_bounds(Box::leak(selector.to_owned().into_boxed_str()))
         .unwrap_or_else(|| panic!("missing {selector}"));
@@ -11,7 +11,7 @@ fn click(cx: &mut VisualTestContext, selector: &str) {
     draw(cx);
 }
 
-fn setup_default(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
+fn setup_grid(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     // The shared integration harness explicitly pins Tree for legacy tests.
     let (view, cx) = setup_agent_view(cx);
     view.update(cx, |s, cx| {
@@ -27,7 +27,7 @@ fn setup_default(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestCont
     (view, cx)
 }
 
-fn enable(view: &Entity<Shell>, cx: &mut VisualTestContext, enabled: bool) {
+pub(super) fn enable(view: &Entity<Shell>, cx: &mut VisualTestContext, enabled: bool) {
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(
@@ -70,29 +70,41 @@ fn hide_icons(view: &Entity<Shell>, cx: &mut VisualTestContext, hidden: bool) {
 
 #[gpui::test]
 fn appearance_switch_round_trips_without_overwriting_the_current_layout(cx: &mut TestAppContext) {
-    let (view, cx) = setup_default(cx);
+    // Start a new Agent window with the shipping preferences, without the tree fixture.
+    let (view, cx) = setup_with_shell(cx, Shell::new);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1440.), px(960.)));
+    cx.run_until_parked();
+    draw(cx);
     let selector = "experimental-switch-sidebarComputers";
     let initial = view.read_with(cx, |s, cx| {
         let prefs = &s.prefs.store.read(cx).state;
-        assert!(!prefs.experimental.sidebar_computers);
+        assert!(prefs.experimental.sidebar_computers);
+        assert_eq!(prefs.experimental.computers_panel, ComputersPanel::TwoLevels);
+        assert_eq!(prefs.experimental.device_wall, DeviceWall::Pictures);
+        assert!(prefs.experimental.hide_sidebar_session_icons);
+        assert!(prefs.experimental.iphone_mirroring);
         let mut legacy = serde_json::to_value(prefs).unwrap();
         legacy["experimental"]
             .as_object_mut()
             .unwrap()
             .remove("sidebar_computers");
         let legacy: Preferences = serde_json::from_value(legacy).unwrap();
-        assert!(!legacy.experimental.sidebar_computers);
+        assert!(legacy.experimental.sidebar_computers);
         s.agent.sessions.read(cx).shown_for_test()
     });
-    assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_some());
-    for enabled in [true, false] {
+    assert!(cx.debug_bounds("agent-sidebar-device-local").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_none());
+    click(cx, "toggle-right-sidebar");
+    assert!(cx.debug_bounds("computers-panel-wall").is_some());
+    click(cx, "inspector-computer-identity");
+    assert!(cx.debug_bounds("computers-panel-wall").is_none());
+    for enabled in [false, true] {
         toggle_experiment(&view, cx, selector);
         view.read_with(cx, |s, cx| {
             let prefs = &s.prefs.store.read(cx).state;
             assert_eq!(prefs.experimental.sidebar_computers, enabled);
-            assert!(!prefs.experimental.hide_sidebar_session_icons);
+            assert!(prefs.experimental.hide_sidebar_session_icons);
             assert_eq!(
                 prefs.experimental.left_sidebar_layout,
                 LeftSidebarLayout::ComputerGrid
@@ -106,7 +118,12 @@ fn appearance_switch_round_trips_without_overwriting_the_current_layout(cx: &mut
             cx.debug_bounds("agent-sidebar-device-local").is_some(),
             enabled
         );
-        assert_eq!(cx.debug_bounds("agent-sidebar-overview").is_some(), enabled);
+        // The computers open beside the chat, from the button at the top right.
+        assert!(cx.debug_bounds("agent-sidebar-overview").is_none());
+        assert_eq!(
+            cx.debug_bounds("toggle-right-sidebar-mark").is_none(),
+            enabled
+        );
         assert_eq!(
             cx.debug_bounds("agent-sidebar-computer-grid").is_some(),
             !enabled
@@ -123,7 +140,7 @@ fn appearance_switch_round_trips_without_overwriting_the_current_layout(cx: &mut
 #[gpui::test]
 fn sidebar_icon_switch_is_independent_of_the_computer_sidebar(cx: &mut TestAppContext) {
     let selector = "experimental-switch-hideSidebarSessionIcons";
-    let (view, cx) = setup_default(cx);
+    let (view, cx) = setup_grid(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let card = view.update(cx, |s, cx| {
         s.agent.sessions.update(cx, |sessions, cx| {
@@ -180,7 +197,7 @@ fn sidebar_icon_switch_is_independent_of_the_computer_sidebar(cx: &mut TestAppCo
 #[gpui::test]
 fn sidebar_icon_visibility_follows_the_choice_across_all_default_layouts(cx: &mut TestAppContext) {
     use LeftSidebarLayout::*;
-    let (view, cx) = setup_default(cx);
+    let (view, cx) = setup_grid(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let card = view.update(cx, |s, cx| {
         s.agent.sessions.update(cx, |sessions, cx| {
@@ -239,7 +256,7 @@ fn computer_sidebar_aligns_terminal_and_chat_titles_without_icons(cx: &mut TestA
     use crate::features::terminal::{TerminalItem, TerminalView};
     use crate::platform::terminal::Terminal;
 
-    let (view, cx) = setup_default(cx);
+    let (view, cx) = setup_grid(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let (sessions, bench) =
         view.read_with(cx, |s, _| (s.agent.sessions.clone(), s.agent.bench.clone()));
@@ -287,7 +304,7 @@ fn computer_sidebar_keeps_splits_without_overwriting_the_provider_badge_style(
     use crate::features::agent_bench::{AgentBenchEvent, Edge};
     use crate::features::settings::LeftSidebarCardMark;
 
-    let (view, cx) = setup_default(cx);
+    let (view, cx) = setup_grid(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let (sessions, bench) = view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
@@ -324,16 +341,16 @@ fn computer_sidebar_keeps_splits_without_overwriting_the_provider_badge_style(
 }
 
 #[gpui::test]
-fn device_home_opens_each_chat_and_returns_to_the_same_workspace(cx: &mut TestAppContext) {
-    let (view, cx) = setup_default(cx);
+fn a_launch_goes_straight_to_the_chat_beside_the_computers(cx: &mut TestAppContext) {
+    let (view, cx) = setup_grid(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1180.), px(760.)));
-    let (first, second) = view.update(cx, |s, cx| {
+    let first = view.update(cx, |s, cx| {
         s.agent.sessions.update(cx, |sessions, cx| {
             let first = sessions.add_saved_session_for_test("Review", None);
-            let second = sessions.add_saved_session_for_test("Draft", None);
+            sessions.add_saved_session_for_test("Draft", None);
             cx.notify();
-            (first, second)
+            first
         })
     });
     enable(&view, cx, true);
@@ -343,23 +360,16 @@ fn device_home_opens_each_chat_and_returns_to_the_same_workspace(cx: &mut TestAp
     assert!(cx.debug_bounds("agent-sidebar-rail-header-local").is_none());
     assert!(cx.debug_bounds("agent-sidebar-account-footer").is_some());
     enter_ade_startup(&view, cx);
-    let wall = cx
-        .debug_bounds("device-home")
-        .expect("device home at launch");
-    assert_eq!(wall.left(), px(0.));
-    assert_eq!(wall.size.width, px(1180.));
-    assert!(cx.debug_bounds("agent-sidebar-device-local").is_none());
-    assert!(cx.debug_bounds("agent-sidebar-account-footer").is_some());
-    assert!(cx.debug_bounds("launcher-composer-input").is_none());
-    let preview = cx.debug_bounds("ade-overview-screen-local").unwrap();
-    assert!(cx.debug_bounds("device-home-new-local").is_none());
-    for id in [&first, &second] {
-        let selector = Box::leak(format!("device-chat-{id}").into_boxed_str());
-        assert!(cx.debug_bounds(selector).unwrap().top() > preview.bottom());
-    }
-    click(cx, &format!("device-chat-{first}"));
+    assert!(cx.debug_bounds("device-home").is_none());
+    assert!(cx.debug_bounds("launcher-composer-input").is_some());
+    view.update_in(cx, |s, w, cx| {
+        s.agent
+            .sidebar
+            .update(cx, |side, cx| side.show_card(&first, None, w, cx));
+    });
+    cx.run_until_parked();
+    draw(cx);
     view.read_with(cx, |s, cx| {
-        assert!(!s.agent.overview.open());
         assert_eq!(s.agent.sessions.read(cx).shown(), Some(first.as_str()));
     });
     assert!(cx.debug_bounds("agent-sidebar-device-local").is_some());
@@ -369,16 +379,7 @@ fn device_home_opens_each_chat_and_returns_to_the_same_workspace(cx: &mut TestAp
     click(cx, "agent-sidebar-device-new-chat");
     assert!(cx.debug_bounds("agent-sidebar-device-draft").is_some());
     let draft = view.read_with(cx, |s, cx| s.agent.sessions.read(cx).shown_for_test());
-    click(cx, "agent-sidebar-overview");
-    assert!(cx.debug_bounds("device-home").is_some());
-    click(cx, "ade-overview-name-local");
-    assert_eq!(
-        view.read_with(cx, |s, cx| s.agent.sessions.read(cx).shown_for_test()),
-        draft
-    );
-    click(cx, "agent-sidebar-overview");
     enable(&view, cx, false);
-    assert!(cx.debug_bounds("device-home").is_none());
     assert!(
         cx.debug_bounds("agent-sidebar-grid-machine-local")
             .is_some()
@@ -390,8 +391,8 @@ fn device_home_opens_each_chat_and_returns_to_the_same_workspace(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn device_home_respects_onboarding_and_handles_an_empty_machine(cx: &mut TestAppContext) {
-    let (view, cx) = setup_default(cx);
+fn the_introduction_ends_in_the_chat(cx: &mut TestAppContext) {
+    let (view, cx) = setup_grid(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
@@ -415,14 +416,10 @@ fn device_home_respects_onboarding_and_handles_an_empty_machine(cx: &mut TestApp
     });
     cx.run_until_parked();
     draw(cx);
-    assert!(cx.debug_bounds("device-home").is_some());
-    click(cx, "device-home-new-local");
+    assert!(cx.debug_bounds("ade-onboarding-board").is_none());
     assert!(cx.debug_bounds("device-home").is_none());
-    assert!(cx.debug_bounds("agent-sidebar-device-draft").is_some());
-    click(cx, "agent-sidebar-overview");
-    click(cx, "ade-overview-screen-local");
-    assert!(cx.debug_bounds("device-home").is_none());
-    assert!(view.read_with(cx, |s, cx| s.right_shows(Surface::Files, cx)));
+    assert!(cx.debug_bounds("agent-sidebar-device-local").is_some());
+    assert!(cx.debug_bounds("launcher-composer-input").is_some());
 }
 
 #[gpui::test]
@@ -460,9 +457,9 @@ fn device_sidebar_temporarily_replaces_the_dock(cx: &mut TestAppContext) {
     );
 }
 
-fn seven_computers(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
+pub(super) fn seven_computers(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     use crate::features::cloud::{CatalogState, account};
-    let (view, cx) = setup_default(cx);
+    let (view, cx) = setup_grid(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     enable(&view, cx, true);
     let base = cloud_project_responder();
@@ -479,7 +476,15 @@ fn seven_computers(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestCo
                     .collect::<Vec<_>>();
                 return Ok(serde_json::json!({"code":0, "data":projects}));
             }
-            base(request)
+            // Each of the six answers for itself.
+            let project = request
+                .path
+                .split(['/', '?'])
+                .find(|part| part.starts_with("project-"))
+                .unwrap_or("project-a")
+                .to_owned();
+            let answer = base(request)?.to_string().replace("project-a", &project);
+            Ok(serde_json::from_str(&answer).unwrap())
         });
     let (broker, browser, _live) =
         po_client::cloud_access::account::responding_live_account_fixture(responder);
@@ -492,9 +497,7 @@ fn seven_computers(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestCo
 }
 
 #[gpui::test]
-fn connecting_computer_uses_the_more_button_position_without_moving_the_title(
-    cx: &mut TestAppContext,
-) {
+fn computer_status_uses_the_more_button_position_without_moving_the_title(cx: &mut TestAppContext) {
     use crate::app::panes::Side;
     use crate::theme::metric;
 
@@ -506,11 +509,8 @@ fn connecting_computer_uses_the_more_button_position_without_moving_the_title(
     let more = "agent-sidebar-device-more-project-3";
     let connecting = |cx: &mut VisualTestContext, busy: bool| {
         launcher.update(cx, |l, cx| {
-            if busy {
-                l.begin_cloud_compute_wake("project-3", cx);
-            } else {
-                l.clear_pending_cloud(cx);
-            }
+            let tasks = busy.then(|| ("project-3".to_owned(), 1));
+            l.sync_cloud_attempts(tasks.as_slice(), cx);
         });
         cx.run_until_parked();
         draw(cx);
@@ -524,35 +524,48 @@ fn connecting_computer_uses_the_more_button_position_without_moving_the_title(
         draw(cx);
         let heading = cx.debug_bounds(row).unwrap();
         let name = cx.debug_bounds(title).unwrap();
+        let dot = cx
+            .debug_bounds(status)
+            .expect("idle computers also have a status");
+        assert!(dot.size.width <= px(8.));
+        assert_eq!(dot.size.width, dot.size.height);
         connecting(cx, true);
-        let ring = cx.debug_bounds(status).expect("connecting indicator");
+        assert_eq!(cx.debug_bounds(status), Some(dot));
+        assert!(
+            cx.debug_bounds("agent-sidebar-presence-connecting-project-3")
+                .is_some()
+        );
         assert_eq!(cx.debug_bounds(title), Some(name));
         let inset = metric::TREE_ROW_ACTION_INSET + metric::TREE_ROW_ACTION_SIZE / 2.;
-        assert!((heading.right() - ring.center().x - px(inset)).abs() <= px(1.));
-        assert!((heading.center().y - ring.center().y).abs() <= px(1.));
+        assert!((heading.right() - dot.center().x - px(inset)).abs() <= px(1.));
+        assert!((heading.center().y - dot.center().y).abs() <= px(1.));
 
         cx.simulate_mouse_move(name.center(), None, Modifiers::none());
         draw(cx);
-        assert!(cx.debug_bounds(status).is_none(), "menu replaces the ring");
+        assert!(cx.debug_bounds(status).is_none(), "menu replaces the dot");
         let button = cx.debug_bounds(more).unwrap();
-        assert!((ring.center().x - button.center().x).abs() <= px(1.));
-        assert!((ring.center().y - button.center().y).abs() <= px(1.));
+        assert!((dot.center().x - button.center().x).abs() <= px(1.));
+        assert!((dot.center().y - button.center().y).abs() <= px(1.));
         assert!(name.right() <= button.left());
         assert_eq!(cx.debug_bounds(title), Some(name));
         cx.simulate_mouse_move(point(px(600.), px(100.)), None, Modifiers::none());
         draw(cx);
-        assert_eq!(cx.debug_bounds(status), Some(ring));
+        assert_eq!(cx.debug_bounds(status), Some(dot));
         connecting(cx, false);
-        assert!(cx.debug_bounds(status).is_none());
+        assert_eq!(cx.debug_bounds(status), Some(dot));
+        assert!(
+            cx.debug_bounds("agent-sidebar-presence-connecting-project-3")
+                .is_none()
+        );
         assert_eq!(cx.debug_bounds(title), Some(name));
     }
 
     let before = view.read_with(cx, |s, cx| s.active_context(cx).clone());
     connecting(cx, true);
-    let ring = cx.debug_bounds(status).unwrap();
-    cx.simulate_mouse_move(ring.center(), None, Modifiers::none());
+    let dot = cx.debug_bounds(status).unwrap();
+    cx.simulate_mouse_move(dot.center(), None, Modifiers::none());
     draw(cx);
-    cx.simulate_click(ring.center(), Modifiers::none());
+    cx.simulate_click(dot.center(), Modifiers::none());
     cx.run_until_parked();
     draw(cx);
     assert!(
@@ -566,7 +579,120 @@ fn connecting_computer_uses_the_more_button_position_without_moving_the_title(
 }
 
 #[gpui::test]
-fn seven_computers_reflow_and_search_returns_to_the_sidebar(cx: &mut TestAppContext) {
+fn computer_presence_follows_each_connection_independently_of_navigation(cx: &mut TestAppContext) {
+    use po_client::application::computers::cloud::{ComputerState, ComputeStatus, Observation};
+    let (view, cx) = seven_computers(cx);
+    let (launcher, sidebar) = view.read_with(cx, |s, _| {
+        (s.agent.launcher.clone(), s.agent.sidebar.clone())
+    });
+    let store = cx.update(|_, cx| crate::features::cloud::global_computer_agents(cx));
+    store.update(cx, |s, cx| {
+        s.lab_set_state(
+            "project-1",
+            ComputerState::Observed(Observation {
+                power: ComputeStatus::Asleep,
+                ..Default::default()
+            }),
+        );
+        s.lab_set_state("project-2", ComputerState::Unknown);
+        cx.notify();
+    });
+    sidebar.update(cx, |s, cx| {
+        s.set_active_cloud_name(Some("Project 1".into()), cx)
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-presence-online-local")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-presence-asleep-project-1")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-presence-unknown-project-2")
+            .is_some()
+    );
+    launcher.update(cx, |l, cx| {
+        l.begin_cloud_compute_wake("project-1", cx);
+        l.begin_cloud_compute_wake("project-2", cx);
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-presence-connecting-project-1")
+            .is_some()
+    );
+    launcher.update(cx, |l, cx| {
+        assert!(l.fail_cloud_prewarm("project-1", "unavailable".into(), cx));
+        l.open_cloud_project_for_test("project-2");
+        cx.notify();
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-presence-failed-project-1")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-presence-online-project-2")
+            .is_some()
+    );
+    launcher.update(cx, |l, cx| l.begin_cloud_compute_wake("project-1", cx));
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-presence-connecting-project-1")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-presence-online-project-2")
+            .is_some()
+    );
+}
+
+#[gpui::test]
+fn computer_presence_tracks_remote_and_unopened_cloud_registrations(cx: &mut TestAppContext) {
+    use po_client::application::computers::cloud::ComputerState;
+    let (_view, cx) = seven_computers(cx);
+    // The account fixture normally answers probes with an asleep computer.
+    // This one has only a registration and no server-probe result yet.
+    let store = cx.update(|_, cx| crate::features::cloud::global_computer_agents(cx));
+    store.update(cx, |s, cx| {
+        s.lab_set_state("project-4", ComputerState::Unknown);
+        cx.notify();
+    });
+    let directory = cx.update(|_, cx| crate::features::computers::global(cx));
+    let peer = "aaaa0000-0000-4111-8111-000000000002";
+    let local = "aaaa0000-0000-4111-8111-000000000001";
+    for (online, paused, status) in [
+        (true, false, "online"),
+        (false, false, "offline"),
+        (true, true, "paused"),
+    ] {
+        let catalog = serde_json::json!({"devices": [
+            {"id":local, "name":"Local", "platform":"darwin", "state":"active", "online":true},
+            {"id":peer, "name":"Desk", "platform":"windows", "state":"active", "online":online, "inbound_paused":paused},
+            {"id":"aaaa0000-0000-4111-8111-000000000003", "device_id":"vm:project-4", "name":"Cloud", "platform":"linux", "state":"active", "online":online}
+        ]});
+        directory.update(cx, |d, cx| {
+            d.install_fixture(&catalog, local, cx);
+            cx.notify();
+        });
+        draw(cx);
+        let key = format!("agent-sidebar-presence-{status}-{peer}");
+        assert!(
+            cx.debug_bounds(Box::leak(key.into_boxed_str())).is_some(),
+            "{status}"
+        );
+        let vm = if online {
+            "agent-sidebar-presence-online-project-4"
+        } else {
+            "agent-sidebar-presence-offline-project-4"
+        };
+        assert!(cx.debug_bounds(vm).is_some(), "missing {vm}");
+    }
+}
+
+#[gpui::test]
+fn seven_computers_stack_in_the_sidebar_and_search_opens_there(cx: &mut TestAppContext) {
     let (view, cx) = seven_computers(cx);
     cx.simulate_resize(size(px(1180.), px(760.)));
     draw(cx);
@@ -585,30 +711,9 @@ fn seven_computers_reflow_and_search_returns_to_the_sidebar(cx: &mut TestAppCont
     for pair in rows.windows(2) {
         assert!(pair[0].bottom() <= pair[1].top());
     }
-    click(cx, "agent-sidebar-overview");
-    for (w, h, cols) in [(1180., 760., 4), (890., 660., 3), (700., 530., 2)] {
-        cx.simulate_resize(size(px(w), px(h)));
-        cx.run_until_parked();
-        draw(cx);
-        let cards = devices
-            .iter()
-            .map(|d| bounds(cx, "ade-overview-screen", d))
-            .collect::<Vec<_>>();
-        let first = cards[0];
-        assert_eq!(
-            cards.iter().filter(|b| b.top() == first.top()).count(),
-            cols
-        );
-        for (i, card) in cards.iter().enumerate() {
-            assert!(card.left() >= px(0.) && card.right() <= px(w));
-            assert!((card.size.width - first.size.width).abs() <= px(1.));
-            assert!(cards[..i].iter().all(|b| !card.intersects(b)));
-        }
-    }
     command(&view, cx, Command::SearchSessions);
     cx.run_until_parked();
     draw(cx);
-    assert!(cx.debug_bounds("device-home").is_none());
     assert!(cx.debug_bounds("agent-sidebar-search").is_some());
 }
 
@@ -740,6 +845,24 @@ fn long_histories_scroll_between_all_seven_fixed_computer_rows(cx: &mut TestAppC
     cx.simulate_resize(size(px(700.), px(320.)));
     draw(cx);
     let rows = headings(cx);
+    for key in [
+        "local",
+        "project-1",
+        "project-2",
+        "project-3",
+        "project-4",
+        "project-5",
+        "project-6",
+    ] {
+        let dot = format!("agent-sidebar-device-status-{key}");
+        let row = format!("agent-sidebar-device-{key}");
+        let bounds = cx.debug_bounds(Box::leak(row.into_boxed_str())).unwrap();
+        let light = cx.debug_bounds(Box::leak(dot.into_boxed_str())).unwrap();
+        assert!(
+            bounds.contains(&light.center()),
+            "status stays in the compact heading for {key}"
+        );
+    }
     assert!(
         cx.debug_bounds("agent-sidebar-device-title-project-3")
             .is_some()
@@ -755,6 +878,54 @@ fn long_histories_scroll_between_all_seven_fixed_computer_rows(cx: &mut TestAppC
             .size
             .height
             >= px(24.)
+    );
+}
+
+#[gpui::test]
+fn browsing_an_empty_cloud_computer_never_fakes_a_connection(cx: &mut TestAppContext) {
+    use crate::app::agent_bench::CloudConnectionState;
+    use po_client::application::computers::cloud::{ComputerState, ComputeStatus, Observation};
+    let (view, cx) = seven_computers(cx);
+    let store = cx.update(|_, cx| crate::features::cloud::global_computer_agents(cx));
+    let asleep = |cx: &mut VisualTestContext| {
+        store.update(cx, |s, cx| {
+            s.lab_set_state(
+                "project-3",
+                ComputerState::Observed(Observation {
+                    power: ComputeStatus::Asleep,
+                    ..Default::default()
+                }),
+            );
+            cx.notify();
+        });
+        draw(cx);
+    };
+    asleep(cx);
+    click(cx, "agent-sidebar-device-project-3");
+    assert!(cx.debug_bounds("agent-sidebar-device-empty").is_some());
+    // A fresh probe should still reach both views after the draft is mounted.
+    asleep(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(s.files(cx).cloud_opening().is_none());
+        let card = s
+            .agent
+            .sidebar
+            .read(cx)
+            .computers(cx)
+            .into_iter()
+            .find(|m| m.key == "project-3")
+            .unwrap();
+        assert_eq!(
+            (
+                s.agent.launcher.read(cx).cloud_state("project-3"),
+                card.connecting
+            ),
+            (CloudConnectionState::Cold, false),
+        );
+    });
+    assert!(
+        cx.debug_bounds("agent-sidebar-presence-asleep-project-3")
+            .is_some()
     );
 }
 
@@ -882,7 +1053,7 @@ fn computer_disclosure_shares_space_and_reverses_in_place(cx: &mut TestAppContex
 
 #[gpui::test]
 fn local_empty_state_folds_without_navigating(cx: &mut TestAppContext) {
-    let (view, cx) = setup_default(cx);
+    let (view, cx) = setup_grid(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     enable(&view, cx, true);
     let before = view.read_with(cx, |s, cx| s.active_context(cx).clone());

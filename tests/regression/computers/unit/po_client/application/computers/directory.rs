@@ -144,6 +144,61 @@ fn rollout_and_malformed_grants_never_hide_the_machine_or_add_permissions() {
 }
 
 #[test]
+fn a_folder_admission_survives_metadata_but_not_revocation_and_readmission() {
+    let mut dir = ComputerDirectory::default();
+    read(&mut dir, &[computer()]);
+    let device = dir.admission(DEVICE).unwrap().to_owned();
+    let original = dir.folder_admission(DEVICE, PATH).unwrap().to_owned();
+    let mut renamed = computer();
+    renamed["folders"][0]["name"] = json!("New label");
+    read(&mut dir, &[renamed]);
+    assert_eq!(dir.folder_admission(DEVICE, PATH), Some(&original));
+    let mut revoked = computer();
+    revoked["folders"] = json!([]);
+    read(&mut dir, &[revoked]);
+    assert_eq!(dir.folder_admission(DEVICE, PATH), None);
+    read(&mut dir, &[computer()]);
+    assert_eq!(dir.admission(DEVICE), Some(device.as_str()));
+    assert_ne!(dir.folder_admission(DEVICE, PATH).unwrap(), &original);
+    let second = dir.folder_admission(DEVICE, PATH).unwrap().to_owned();
+    let mut changed = computer();
+    changed["folders"][0]["revision"] = json!(3);
+    read(&mut dir, &[changed]);
+    assert_ne!(dir.folder_admission(DEVICE, PATH).unwrap(), &second);
+    dir.reset();
+    assert!(dir.admission(DEVICE).is_none());
+    read(&mut dir, &[computer()]);
+    assert_ne!(dir.admission(DEVICE).unwrap(), device);
+}
+
+#[test]
+fn read_write_and_execution_have_independent_continuous_lifetimes() {
+    use po_contracts::server::protocol::Capability::{Agent, Read, Write};
+    let mut dir = ComputerDirectory::default();
+    read(&mut dir, &[computer()]);
+    let original = dir.folder_admission(DEVICE, PATH).unwrap().clone();
+    let mut row = computer();
+    row["folders"][0]["capabilities"] = json!(["folder.write", "folder.read"]);
+    read(&mut dir, &[row.clone()]);
+    let no_agent = dir.folder_admission(DEVICE, PATH).unwrap().clone();
+    assert!(no_agent.retains(&original, Read));
+    assert!(no_agent.retains(&original, Write));
+    assert!(!no_agent.retains(&original, Agent));
+    assert!(!no_agent.retains(&no_agent, Agent));
+    row["folders"][0]["capabilities"] = json!(["folder.read", "folder.agent"]);
+    read(&mut dir, &[row]);
+    let read_only = dir.folder_admission(DEVICE, PATH).unwrap();
+    assert!(read_only.retains(&original, Read));
+    assert!(!read_only.retains(&original, Write));
+    assert!(read_only.key(Agent).is_none());
+    read(&mut dir, &[computer()]);
+    let restored = dir.folder_admission(DEVICE, PATH).unwrap();
+    assert!(restored.retains(&original, Read));
+    assert!(!restored.retains(&original, Write));
+    assert!(!restored.retains(&original, Agent));
+}
+
+#[test]
 fn a_new_registration_or_more_restrictive_grant_retires_open_paths() {
     let mut dir = ComputerDirectory::default();
     read(&mut dir, &[computer()]);

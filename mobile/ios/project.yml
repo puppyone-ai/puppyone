@@ -4,13 +4,14 @@ options:
   deploymentTarget:
     iOS: "26.0"
   createIntermediateGroups: true
+configFiles:
+  Debug: Bridge/Version.xcconfig
+  Release: Bridge/Version.xcconfig
 settings:
   base:
     SWIFT_VERSION: "6"
     CODE_SIGN_STYLE: Automatic
-    CODE_SIGN_IDENTITY: "-"
-    DEVELOPMENT_TEAM: ""
-    MARKETING_VERSION: "0.1.0"
+    "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 targets:
@@ -67,6 +68,8 @@ targets:
     info:
       path: Widgets/Info.plist
       properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
         NSSupportsLiveActivities: true
@@ -76,6 +79,9 @@ targets:
     sources:
       - path: ../../tests/regression/workbench/unit/ios
         group: PuppyOneTests
+      - path: ../../tests/regression/chat/unit/fixtures/mobile-chat.json
+        group: PuppyOneTests
+        buildPhase: resources
     dependencies:
       - target: PuppyOne
     settings:

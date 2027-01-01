@@ -10,8 +10,55 @@ use std::collections::HashMap;
 use std::sync::{Condvar, OnceLock};
 use std::time::{Duration, Instant};
 
+fn cloud_target(mobile: &Mobile, id: &str) -> MachineTarget {
+    mobile.computers().into_iter().find(|row| row.target.id == id)
+        .expect("admitted project").target
+}
+
+fn sessions(mobile: &Mobile, id: &str) -> Vec<SessionInfo> {
+    mobile.session_page(cloud_target(mobile, id)).map(|p| p.rows).unwrap_or_default()
+}
+
+#[test]
+fn computer_marks_and_suggestions_follow_the_client_catalog_even_for_legacy_ids() {
+    let marks = computer_marks();
+    let first = suggest_appearance(vec![]);
+    assert_eq!(first.shapes, marks.picker_order);
+    assert_eq!(first.color, marks.colors[1]);
+    for item in &marks.shapes {
+        assert!(!item.nickname.is_empty() && !item.nickname.starts_with("puppytwo."));
+        assert!(
+            matches!((&item.screen, &item.led), (Some(v), None) if v.len() == 4)
+                || matches!((&item.screen, &item.led), (None, Some(v)) if v.len() == 2)
+        );
+    }
+    let imac = first.names["imacg3"].clone();
+    let next = suggest_appearance(vec![AppearanceInUse {
+        shape: "imac".into(),
+        color: first.color.to_lowercase(),
+        name: format!(" {imac} "),
+    }]);
+    assert_eq!(next.shapes, first.shapes[1..]);
+    assert_eq!(next.color, marks.colors[2]);
+    assert_eq!(next.names["imacg3"], format!("{imac} 2"));
+    let all = suggest_appearance(
+        marks
+            .shapes
+            .into_iter()
+            .map(|mark| AppearanceInUse {
+                shape: mark.id,
+                color: "missing".into(),
+                name: mark.nickname,
+            })
+            .collect(),
+    );
+    assert_eq!(all.shapes, marks.picker_order);
+}
+
 #[test]
 fn only_a_fresh_unambiguous_server_draft_takes_a_default() {
+    use StarterPreference::{PreferModel, SoleProvider};
+    let fresh = ServerDraft::default();
     use po_contracts::agent::contract::session_port::{
         AgentAvailability, AgentListing, MachineCapabilities, ProviderCapability,
     };
@@ -37,8 +84,8 @@ fn only_a_fresh_unambiguous_server_draft_takes_a_default() {
         capabilities: caps.clone(),
         checking_logins: false,
     };
-    assert!(summary.selection(None, true).is_none());
-    assert!(summary.draft_default().is_none());
+    assert!(summary.reconcile(fresh.clone(), SoleProvider).choice.is_none());
+    assert!(summary.reconcile(fresh.clone(), PreferModel).choice.is_none());
     assert_eq!(summary.rows().iter().map(|r| r.state).collect::<Vec<_>>(), [
         ServerAgentState::Detected, ServerAgentState::SignInRequired,
         ServerAgentState::NotInstalled, ServerAgentState::Unavailable,
@@ -51,17 +98,19 @@ fn only_a_fresh_unambiguous_server_draft_takes_a_default() {
     let preview = ServerAgentCatalog { capabilities: caps.clone(), checking_logins: true };
     assert_eq!(preview.rows().len(), 1);
     assert_eq!(preview.rows()[0].id, "hermes");
-    assert!(preview.selection(None, true).is_none());
-    assert!(preview.draft_default().is_none());
+    assert!(preview.reconcile(fresh.clone(), SoleProvider).choice.is_none());
+    assert!(preview.reconcile(fresh.clone(), PreferModel).choice.is_none());
     let live = ServerAgentCatalog { capabilities: caps, checking_logins: false };
-    let mut pick = live.selection(None, true).unwrap();
-    assert!(preview.selection(Some(pick.clone()), false).is_some());
+    let selected = live.reconcile(fresh, SoleProvider);
+    let mut pick = selected.choice.clone().unwrap();
+    assert!(preview.reconcile(selected, SoleProvider).choice.is_some());
     assert_eq!(pick.provider, "hermes");
     assert_eq!(pick.model.as_deref(), Some("my-model"));
     assert_eq!(live.rows().len(), 4);
-    assert!(live.selection(None, false).is_none());
+    assert!(live.reconcile(ServerDraft { choice: None, needs_selection: true }, SoleProvider).choice.is_none());
     pick.provider = "removed".into();
-    assert!(live.selection(Some(pick), true).is_none());
+    let invalid = live.reconcile(ServerDraft { choice: Some(pick), needs_selection: false }, SoleProvider);
+    assert!(invalid.choice.is_none() && invalid.needs_selection);
 }
 
 struct MemorySecureStore {
@@ -135,8 +184,6 @@ impl MobileEvents for RecordingMobileEvents {
 struct NoopAgentsEvents;
 impl AgentsEvents for NoopAgentsEvents {
     fn changed(&self, _computer_id: String) {}
-    fn copy_code(&self, _computer_id: String, _code: String) {}
-    fn open_url(&self, _url: String) {}
 }
 
 struct NoopChatEvents;
@@ -224,13 +271,13 @@ fn install_secure_store_and_mobile_new_validate_config_and_initialize_cleanly() 
     assert_eq!(mobile.load_state(), LoadState::Idle);
     assert!(mobile.spaces().is_empty());
     assert!(mobile.computers().is_empty());
-    assert!(mobile.sessions("comp-1".into()).is_empty());
-    assert_eq!(mobile.files_state("comp-1".into()), FilesState::Closed);
+    assert!(mobile.session_page(MachineTarget::cloud("comp-1".into(), "stale")).is_none());
+    assert_eq!(mobile.files_state(MachineTarget::cloud("comp-1".into(), "expired")), FilesState::Closed);
 
     // Agents handle attaches cleanly via Mobile::agents.
     let agents = mobile.agents(Arc::new(NoopAgentsEvents));
-    let info = agents.computer_info("comp-1".into(), "Box".into());
-    assert_eq!(info.computer_id, "comp-1");
+    let target = MachineTarget::cloud("comp-1".into(), "stale");
+    assert!(agents.computer_info(target, "Box".into()).is_none());
     agents.leave();
 }
 
@@ -292,17 +339,17 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
                 .await
                 .is_err()
         );
-        assert!(out_mobile.list_files("p1".into(), "".into()).await.is_err());
+        assert!(out_mobile.list_files(MachineTarget::cloud("p1".into(), "expired"), "".into()).await.is_err());
         assert!(
             out_mobile
-                .read_file("p1".into(), "README.md".into())
+                .read_file(MachineTarget::cloud("p1".into(), "expired"), "README.md".into())
                 .await
                 .is_err()
         );
-        assert!(out_mobile.versions("p1".into(), false).await.is_err());
+        assert!(out_mobile.versions(MachineTarget::cloud("p1".into(), "expired"), false).await.is_err());
         assert!(
             out_mobile
-                .version("p1".into(), "1".repeat(40))
+                .version(MachineTarget::cloud("p1".into(), "expired"), "1".repeat(40))
                 .await
                 .is_err()
         );
@@ -310,7 +357,7 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
     assert!(
         out_mobile
             .open_chat(
-                "p1".into(),
+                MachineTarget::cloud("p1".into(), "expired"),
                 None,
                 None,
                 None,
@@ -321,11 +368,11 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
     );
     assert!(
         out_mobile
-            .open_screen("p1".into(), true, Arc::new(NoopScreenEvents), None)
+            .open_screen(MachineTarget::cloud("p1".into(), "expired"), true, Arc::new(NoopScreenEvents), None)
             .is_err()
     );
-    out_mobile.open_files("p1".into(), false);
-    assert_eq!(out_mobile.files_state("p1".into()), FilesState::Closed);
+    out_mobile.open_files(MachineTarget::cloud("p1".into(), "expired"), false);
+    assert_eq!(out_mobile.files_state(MachineTarget::cloud("p1".into(), "expired")), FilesState::Closed);
 
     // Signed-in Mobile with fake Cloud API responder loads spaces, computers, creates a computer, and fetches versions.
     let snap = "b".repeat(64);
@@ -426,7 +473,7 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
     assert_eq!(mobile.spaces().len(), 1);
     assert_eq!(mobile.spaces()[0].id, "org-personal");
     assert_eq!(mobile.computers().len(), 1);
-    assert_eq!(mobile.computers()[0].id, "proj-existing");
+    assert_eq!(mobile.computers()[0].target.id, "proj-existing");
 
     let created_id = runtime::get()
         .block_on(mobile.create_computer(
@@ -437,14 +484,14 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
         ))
         .expect("create_computer");
     assert_eq!(created_id, "proj-created");
-    assert!(mobile.computers().iter().any(|c| c.id == "proj-created"));
+    assert!(mobile.computers().iter().any(|c| c.target.id == "proj-created"));
 
     let list = runtime::get()
-        .block_on(mobile.versions("proj-existing".into(), false))
+        .block_on(mobile.versions(cloud_target(&mobile, "proj-existing"), false))
         .expect("versions");
     assert_eq!(list.versions.len(), 1);
     let detail = runtime::get()
-        .block_on(mobile.version("proj-existing".into(), cid))
+        .block_on(mobile.version(cloud_target(&mobile, "proj-existing"), cid))
         .expect("version detail");
     assert_eq!(detail.changes.len(), 1);
     assert_eq!(detail.changes[0].path, "README.md");
@@ -452,7 +499,7 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
     // open_chat and open_screen succeed for a signed-in account.
     let live_chat = mobile
         .open_chat(
-            "proj-existing".into(),
+            cloud_target(&mobile, "proj-existing"),
             None,
             None,
             None,
@@ -471,7 +518,7 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
 
     let live_screen = mobile
         .open_screen(
-            "proj-existing".into(),
+            cloud_target(&mobile, "proj-existing"),
             true,
             Arc::new(NoopScreenEvents),
             None,
@@ -553,7 +600,7 @@ fn mobile_load_sessions_and_sessions_expose_server_chats_sorted_newest_first() {
 
     let draft = mobile
         .open_chat(
-            "proj-1".into(),
+            cloud_target(&mobile, "proj-1"),
             None,
             None,
             None,
@@ -566,7 +613,10 @@ fn mobile_load_sessions_and_sessions_expose_server_chats_sorted_newest_first() {
     assert!(draft.choose(None, None, None));
     // Revocation must invalidate the open handle, including after a new list
     // admits the same id. A fresh handle can choose its own provider.
-    let stale = mobile.open_chat("proj-1".into(), None, None, None, None, Arc::new(NoopChatEvents)).unwrap();
+    let previous = cloud_target(&mobile, "proj-1");
+    let cli = mobile.agents(Arc::new(NoopAgentsEvents));
+    assert_eq!(cli.computer_info(previous.clone(), "Box".into()).unwrap().target, previous);
+    let stale = mobile.open_chat(previous.clone(), None, None, None, None, Arc::new(NoopChatEvents)).unwrap();
     crate::places::clear(&mobile.shared);
     assert!(stale.send("stale".into()).is_err());
     assert!(!stale.choose(None, None, None));
@@ -578,12 +628,28 @@ fn mobile_load_sessions_and_sessions_expose_server_chats_sorted_newest_first() {
     }));
     assert!(!stale.choose(Some("codex".into()), None, None));
     assert!(stale.send("do not resume".into()).is_err());
+    let current = cloud_target(&mobile, "proj-1");
+    assert_ne!(previous, current);
+    assert!(cli.computer_info(previous.clone(), "Box".into()).is_none());
+    let before = cli.computer_info(current.clone(), "Box".into()).unwrap();
+    assert!(!cli.probe_status(previous.clone()));
+    assert!(!cli.select_agent(previous.clone(), Some("claude".into()), None, None));
+    assert!(!cli.retry(previous.clone(), "claude".into()));
+    assert_eq!(cli.computer_info(current.clone(), "Box".into()).unwrap(), before);
+    let active = mobile.agents(Arc::new(NoopAgentsEvents));
+    assert!(!cli.select_agent(current.clone(), Some("claude".into()), None, None));
+    assert!(cli.computer_info(current.clone(), "Box".into()).is_none());
+    assert_eq!(active.computer_info(current.clone(), "Box".into()).unwrap(), before);
+    active.leave();
+    assert!(active.computer_info(current, "Box".into()).is_none());
+    assert!(mobile.open_chat(previous.clone(), None, None, None, None, Arc::new(NoopChatEvents)).is_err());
+    assert!(mobile.session_page(previous).is_none());
     draft.leave();
     assert!(!draft.choose(Some("codex".into()), None, None));
     assert!(draft.send("closed".into()).is_err());
     let pinned = mobile
         .open_chat(
-            "proj-1".into(),
+            cloud_target(&mobile, "proj-1"),
             Some("sess-older".into()),
             Some("codex".into()),
             None,
@@ -593,12 +659,12 @@ fn mobile_load_sessions_and_sessions_expose_server_chats_sorted_newest_first() {
         .unwrap();
     assert!(!pinned.choose(None, None, None));
     pinned.leave();
-    mobile.load_sessions("proj-1".into());
+    mobile.load_sessions(cloud_target(&mobile, "proj-1"));
     assert!(events.wait_until(Duration::from_secs(10), |_| {
-        mobile.sessions("proj-1".into()).len() == 2
+        sessions(&mobile, "proj-1").len() == 2
     }));
     assert_eq!(mobile.computers()[0].compute, ComputeStatus::Asleep);
-    let rows = mobile.sessions("proj-1".into());
+    let rows = sessions(&mobile, "proj-1");
     assert_eq!(rows[0].id, "sess-newer");
     assert_eq!(rows[0].activity, Some(SessionActivity::NeedsReview));
     assert_eq!(rows[1].activity, None);
@@ -609,20 +675,21 @@ fn mobile_load_sessions_and_sessions_expose_server_chats_sorted_newest_first() {
     }).count();
     assert!(events.wait_until(Duration::from_secs(5), |changes| transitions(changes) == 2));
     // A failed refresh ends the tile's progress without discarding the cached rows.
-    mobile.load_sessions("proj-1".into());
+    mobile.load_sessions(cloud_target(&mobile, "proj-1"));
     assert!(events.wait_until(Duration::from_secs(5), |changes| transitions(changes) == 4));
     assert!(!mobile.sessions_loading("proj-1".into()));
-    assert_eq!(mobile.sessions("proj-1".into()).len(), 2);
-    mobile.load_sessions("proj-1".into());
+    assert_eq!(sessions(&mobile, "proj-1").len(), 2);
+    mobile.load_sessions(cloud_target(&mobile, "proj-1"));
     assert!(events.wait_until(Duration::from_secs(5), |changes| transitions(changes) == 6));
-    assert!(mobile.sessions("proj-1".into()).is_empty(), "a refusal withdraws the old rows");
-    mobile.load_sessions("proj-1".into());
+    assert!(sessions(&mobile, "proj-1").is_empty(), "a refusal withdraws the old rows");
+    assert_eq!(mobile.session_page(cloud_target(&mobile, "proj-1")).unwrap().status, DirectoryStatus::Denied);
+    mobile.load_sessions(cloud_target(&mobile, "proj-1"));
     assert!(events.wait_until(Duration::from_secs(5), |changes| transitions(changes) == 8));
-    assert_eq!(mobile.sessions("proj-1".into()).len(), 2);
-    mobile.load_sessions("proj-1".into());
+    assert_eq!(sessions(&mobile, "proj-1").len(), 2);
+    mobile.load_sessions(cloud_target(&mobile, "proj-1"));
     assert!(
         events.wait_until(Duration::from_secs(5), |_| {
-            mobile.sessions("proj-1".into()).is_empty()
+            sessions(&mobile, "proj-1").is_empty()
         }),
         "a refresh must observe remote deletion even while asleep"
     );

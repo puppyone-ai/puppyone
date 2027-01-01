@@ -45,6 +45,12 @@ export async function renderGuide(versionNumber = cliVersion, native = readNativ
   return [
     `[puppyone:skill] ${SKILL_NAME} usage guide v${versionNumber}`,
     remote,
+    ...(!native?.body ? [
+      "Phones are host resources. This CLI has no verified phone directory. " +
+      "Stop here for phone requests. Computer Use requires the Cua Driver CLI (`cua-driver`) " +
+      "on the owning computer, never MCP. iPhone Mirroring requires that Mac. " +
+      "Android requires verified ADB access or an authorized mirror. Never substitute the current desktop.",
+    ] : []),
     `# npm CLI v${versionNumber} · File preview`,
     preview,
     `[puppyone:skill] end of guide v${versionNumber}`,

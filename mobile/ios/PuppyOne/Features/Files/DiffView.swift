@@ -69,7 +69,7 @@ struct DiffView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 8) {
-                    FileTile(kind: FileItem.kind(ext: (name as NSString).pathExtension.lowercased()), size: 20)
+                    FileTile(kind: fileDisplayKind(name: name), size: 20)
                     Text(name).font(.system(size: 16, weight: .semibold)).foregroundStyle(PO.ink).lineLimit(1)
                 }
             }

@@ -376,6 +376,8 @@ pub struct Button {
     /// Its popover is open (`aria-expanded`).
     open: bool,
     disabled: bool,
+    /// It stands on a dark picture (`theme::on_picture`).
+    on_picture: bool,
     tooltip: Option<SharedString>,
     tooltip_shortcut: Option<SharedString>,
     /// A focus handle its owner keeps.
@@ -400,11 +402,17 @@ impl Button {
             selected: false,
             open: false,
             disabled: false,
+            on_picture: false,
             tooltip: None,
             tooltip_shortcut: None,
             focus: None,
             on_click: None,
         }
+    }
+    /// Its colours for a dark picture, in both appearances.
+    pub fn on_picture(mut self, on_picture: bool) -> Self {
+        self.on_picture = on_picture;
+        self
     }
     pub fn variant(mut self, variant: ButtonVariant) -> Self {
         self.variant = variant;
@@ -508,7 +516,10 @@ impl RenderOnce for Button {
             .clone()
             .filter(|_| !self.disabled && !self.open && hint::open(&focus, window, cx))
             .map(|text| hint::below(&self.id, text, self.tooltip_shortcut.clone(), window, cx));
-        let t = cx.palette();
+        let mut t = cx.palette();
+        if self.on_picture {
+            t = theme::on_picture(t);
+        }
         let variant = self.variant;
         let disabled = self.disabled;
         let p = paint(variant, self.selected, self.open, disabled, t);

@@ -7,6 +7,7 @@ pub mod tray;
 pub mod app_link;
 pub mod app_preview;
 pub mod application_identity;
+pub mod attached_devices;
 pub mod build_identity;
 pub mod cancellation;
 pub mod capabilities;
@@ -40,10 +41,14 @@ pub mod server_login;
 pub mod html_page_store;
 pub mod image_transcode;
 #[cfg(feature = "desktop-video")]
-pub mod iphone_mirroring;
+pub use attached_devices::iphone_mirroring;
 pub mod key_repeat;
 pub mod local_agent_setup;
 pub mod local_ipc;
+#[cfg(all(unix, feature = "test-support"))]
+pub mod chat_ipc;
+#[cfg(not(all(unix, feature = "test-support")))]
+pub use local_ipc as chat_ipc;
 pub mod local_vm;
 pub use local_vm as local_computers;
 pub mod locale;

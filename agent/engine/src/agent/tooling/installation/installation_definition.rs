@@ -35,8 +35,7 @@ static MANIFEST_FILE: LazyLock<Regex> =
 static MANIFEST_PROPERTY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z][A-Za-z0-9_]{0,79}$").expect("pattern"));
 
-/// One `executableNames` entry: the executable and its leading arguments,
-/// `"cursor agent"`. (The product's object form has no definition using it.)
+/// One executable name and any leading arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NameSpec {
     Text(String),
@@ -105,6 +104,9 @@ pub struct ManifestPolicy {
 /// `identityPolicy`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IdentityPolicy {
+    /// If set, both the executable and its resolved target must be direct
+    /// invocations of one of these programs, including configured overrides.
+    pub direct_executables: Vec<String>,
     pub required_for_invocations: Vec<String>,
     pub package_names: Vec<String>,
     pub path_fragments: Vec<String>,
@@ -166,6 +168,7 @@ impl IdentityPolicy {
         file_markers: &[&str],
     ) -> Self {
         Self {
+            direct_executables: Vec::new(),
             required_for_invocations: strings(required_for_invocations),
             package_names: strings(package_names),
             path_fragments: strings(path_fragments),
@@ -228,6 +231,7 @@ fn validate_identity_policy(definition: &InstallationDefinition) -> AgentResult<
         return Ok(());
     };
     for (field, values) in [
+        ("directExecutables", &policy.direct_executables),
         ("requiredForInvocations", &policy.required_for_invocations),
         ("packageNames", &policy.package_names),
         ("pathFragments", &policy.path_fragments),
@@ -266,6 +270,7 @@ fn validate_identity_policy(definition: &InstallationDefinition) -> AgentResult<
     if policy
         .required_for_invocations
         .iter()
+        .chain(&policy.direct_executables)
         .any(|value| !invocations.contains(value))
     {
         return Err(type_error(format!(

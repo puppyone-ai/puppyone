@@ -36,7 +36,6 @@ impl SettingsWorkspaceSurface {
                                     cx.notify();
                                 });
                             }
-                            crate::app::background::login_changed(cx);
                             let _ = surface.update(cx, |_, cx| cx.notify());
                         }),
                 ),

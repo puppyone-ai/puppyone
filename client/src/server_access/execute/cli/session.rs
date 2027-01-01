@@ -1,6 +1,6 @@
 //! A local adapter owns a private, replaceable index of the current turn's
 //! leases. No login credentials, tokens or tool arguments live in the index.
-use super::{ComputerShell, Target, invoke};
+use super::invoke;
 use crate::agent::contract::session_port::ComputerReferences;
 use crate::application::computers::Device;
 use crate::platform::process::{COMPUTER_CONTEXT_ENV, MANAGED_AGENT_ENV};
@@ -31,6 +31,11 @@ pub fn managed() -> Option<Result<Managed, String>> {
 }
 
 impl Managed {
+    #[cfg(feature = "test-support")]
+    pub fn from_lease(lease: &super::Lease) -> Self {
+        Self(Some(ComputerReferences::One(lease.reference.clone())))
+    }
+
     pub(super) fn load(dir: &Path) -> io::Result<Self> {
         if !dir.is_absolute()
             || !dir
@@ -59,23 +64,26 @@ impl Managed {
         Ok(Self(Some(refs)))
     }
 
-    pub async fn execute(
+    pub async fn apps(
         &self,
         computer: &str,
-        script: &str,
-        out: &mut (impl Write + Send),
-        err: &mut (impl Write + Send),
-    ) -> Result<u32, String> {
+    ) -> Result<crate::server_access::apps::Session, String> {
         let reference = self
             .0
             .as_ref()
             .and_then(|r| r.find(computer))
-            .ok_or("Computer not selected for this chat. No command was sent.")?;
-        let args = ["execute".into(), computer.into(), script.into()];
-        invoke(Path::new(&reference.endpoint), &args, out, err)
+            .ok_or("not_allowed: Computer not selected for this chat.")?;
+        let args = ["apps".into(), computer.into()];
+        let (mut stream, data) = super::prepare_invocation(Path::new(&reference.endpoint), &args)
             .await
-            .map(|status| status as u32)
-            .map_err(|e| e.to_string())
+            .map_err(|e| super::InvocationError::Local(e).to_string())?;
+        let status = super::exchange(&mut stream, &data, &mut Vec::new(), &mut Vec::new())
+            .await
+            .map_err(|_| UNAVAILABLE)?;
+        if status != 0 {
+            return Err("not_allowed: Apps unavailable for this selection.".into());
+        }
+        Ok(crate::server_access::apps::Session::ipc(stream))
     }
 
     pub async fn inspect(&self, alias: &str) -> Result<Listing, String> {
@@ -123,41 +131,42 @@ impl Managed {
 pub struct Listing {
     pub name: String,
     pub os: String,
-    pub shell: String,
+    #[serde(rename = "type")]
+    pub kind: String,
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// Only an owner catalog can supply attachments. A per-turn IPC response
+    /// cannot inject directory data into the selected-chat listing.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<po_contracts::attached_devices::Attachment>>,
 }
 
 impl Listing {
-    pub(super) fn selected(name: &str, platform: &str, shell: ComputerShell) -> Self {
+    pub(super) fn selected(name: &str, platform: &str) -> Self {
         let os = match platform {
             "win32" | "windows" => "Windows",
             "darwin" | "macos" => "macOS",
             "linux" => "Linux",
             _ => "Unknown",
         };
-        let shell = super::super::shell_name(platform, shell);
         Self {
             name: name.into(),
             os: os.into(),
-            shell: shell.into(),
+            kind: "personal".into(),
             status: "selected".into(),
             id: None,
+            attachments: None,
         }
     }
 
     pub fn device(d: &Device) -> Self {
-        let mut scopes = Target::device(d)
-            .into_iter()
-            .chain(d.folders.iter().filter_map(|f| Target::resolve(d, &f.id)))
-            .map(|t| t.shell);
-        let first = scopes.next();
-        let shell = first
-            .filter(|s| scopes.all(|other| other == *s))
-            .unwrap_or(ComputerShell::Multiple);
-        let mut row = Self::selected(&d.name, &d.platform, shell);
+        let mut row = Self::selected(&d.name, &d.platform);
+        if d.managed_by.is_some() || d.id.starts_with("vm:") {
+            row.kind = "cloud".into();
+        }
         row.id = Some(d.id.clone());
+        row.attachments = d.attachments.clone();
         row.status = if d.inbound_paused == Some(true) || d.state == "paused" {
             "paused"
         } else if !d.online || d.state != "active" {
@@ -166,16 +175,19 @@ impl Listing {
             "online"
         }
         .into();
-        if first.is_none() {
-            row.shell = "-".into();
-        }
         row
     }
 }
 
 pub fn write_list(rows: &[Listing], json: bool, out: &mut impl Write) -> Result<(), String> {
     if json {
-        serde_json::to_writer(&mut *out, rows).map_err(|e| e.to_string())?;
+        let mut data = serde_json::to_value(rows).map_err(|e| e.to_string())?;
+        for row in data.as_array_mut().unwrap() {
+            if let Some(devices) = row.get("attachments").cloned() {
+                row["resources"] = serde_json::json!({"devices":devices});
+            }
+        }
+        serde_json::to_writer(&mut *out, &data).map_err(|e| e.to_string())?;
         return writeln!(out).map_err(|e| e.to_string());
     }
     let clean = |s: &str| {
@@ -189,7 +201,7 @@ pub fn write_list(rows: &[Listing], json: bool, out: &mut impl Write) -> Result<
         "{:<22} {:<10} {:<12} {:<10}{}",
         "NAME",
         "OS",
-        "SHELL",
+        "TYPE",
         "STATUS",
         if show_ids { " ID" } else { "" }
     )
@@ -200,7 +212,7 @@ pub fn write_list(rows: &[Listing], json: bool, out: &mut impl Write) -> Result<
             "{:<22} {:<10} {:<12} {:<10}{}",
             clean(&r.name),
             r.os,
-            r.shell,
+            r.kind,
             r.status,
             r.id.as_ref()
                 .map(|id| format!(" {}", clean(id)))

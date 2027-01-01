@@ -48,7 +48,7 @@ private struct ScreenFace: View {
             switch c.status {
             case .creating, .waking, .restarting:
                 BootFace(progress: c.status == .creating ? store.createProgress(c.id) : nil)
-            case .asleep, .offline:
+            case .asleep, .offline, .retained, .notCreated, .pausing:
                 LinearGradient(colors: [Color(hex: "#1D1E22"), Color(hex: "#121316")], startPoint: .topLeading, endPoint: .bottomTrailing)
             default:
                 if face == .plain {

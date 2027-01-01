@@ -116,7 +116,10 @@ pub async fn probe_cursor_local(
     env: &EnvMap,
     signal: Option<CancelSignal>,
 ) -> Value {
-    let Some(candidate) = candidate else {
+    // Reject old editor launch recipes even if supplied by a cached resolver.
+    let Some(candidate) =
+        candidate.filter(|candidate| super::installation::is_cli_invocation(candidate))
+    else {
         return base_cursor(None)
             .set("installation", "not-found")
             .set("version", Value::Null)
@@ -146,18 +149,13 @@ pub async fn probe_cursor_local(
         }
     };
     let probe_environment = create_probe_environment(env);
-    let command = |args: &[&str]| -> Vec<String> {
-        let mut command = candidate.args_prefix.clone();
-        command.extend(args.iter().map(|arg| arg.to_string()));
-        command
-    };
     let version_result: AgentResult<ProbeResult> = async {
         use crate::agent::tooling::discovery::executable_fingerprint_cache::{
             lookup_global_static_probe, store_global_static_probe,
         };
         let checked = run_command.is_none();
         let path = executable(candidate).await?;
-        let args = command(&["--version"]);
+        let args = vec!["--version".into()];
         if checked && let Some(cached) = lookup_global_static_probe(&path, &args) {
             return Ok(cached);
         }
@@ -202,7 +200,7 @@ pub async fn probe_cursor_local(
         let path = executable(candidate).await?;
         run(
             path,
-            command(&["status"]),
+            vec!["status".into()],
             ProbeOptions {
                 env: Some(probe_environment.clone()),
                 signal: signal.clone(),

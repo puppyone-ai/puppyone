@@ -1,8 +1,8 @@
 //! Server entry points shared by Desktop and the standalone binary.
 //! Only the composition root selects modules. Protocol and app versions
 //! remain independent of the Server release.
-#[cfg(not(any(feature = "execute", feature = "screen")))]
-compile_error!("Server requires at least one module (execute or screen)");
+#[cfg(not(any(feature = "execute", feature = "screen", feature = "apps")))]
+compile_error!("Server requires at least one module (execute, screen or apps)");
 
 pub use po_server_runtime::config::{ServerConfig, KeyStorage, Records};
 use po_server_runtime::process::ServerModules;
@@ -50,6 +50,10 @@ pub fn run_with(config: &ServerConfig, seams: Seams) -> i32 {
 /// The single composition root for both standalone and embedded ServerConnections.
 pub fn modules() -> ServerModules {
     ServerModules {
+        #[cfg(feature = "apps")]
+        apps: Some(po_server_apps::service),
+        #[cfg(not(feature = "apps"))]
+        apps: None,
         server_version: Some(SERVER_VERSION),
         #[cfg(feature = "execute")]
         execute: Some(Arc::new(po_server_execute::NativeShell)),
@@ -77,6 +81,15 @@ pub fn modules() -> ServerModules {
 
 fn start(config: &ServerConfig, seams: Seams, stop_on_signals: bool) -> i32 {
     po_server_runtime::start(config, modules(), stop_on_signals, |options, machine| {
+        #[cfg(feature = "apps")]
+        if let Err(reason) =
+            po_server_apps::reconcile(&po_transport::profile::state_dir(&config.data_dir))
+        {
+            po_platform::diagnosticln!(
+                "Unable to reconcile the installation profile: {}",
+                reason.code()
+            );
+        }
         #[cfg(feature = "agent-runtime")]
         {
             po_server_agent_runtime::runtime::serve::serve(config, options, machine, seams)

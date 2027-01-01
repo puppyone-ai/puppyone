@@ -1,0 +1,855 @@
+//! Every device on the right side: what it last showed, which system it runs,
+//! what happened there last and when. The person picks one of three looks
+//! (`DeviceWall`). They share the picture and the words, and differ only in
+//! where these go.
+use super::{grid::activate, *};
+use crate::{
+    features::{
+        flags,
+        settings::{DeviceWall, Page},
+    },
+    ui::components::{Button, ButtonVariant},
+};
+use gpui_kit::component::Sizable as _;
+use std::time::Instant;
+
+const ASLEEP: &str = "ade.overview.glass.asleep";
+/// Pictures that cannot be brought up to date step back.
+const DIM: f32 = 0.5;
+/// How dark it is behind the first and under the last line of words on a
+/// picture. White words have to stay readable on a white window; our own
+/// plates are dark already.
+const SHADE: (f32, f32) = (0.82, 0.94);
+const PLATE_SHADE: (f32, f32) = (0.3, 0.42);
+
+fn name_line() -> f32 {
+    let line = theme::ty().right.control_line_height;
+    line.max(visuals::lines().title)
+}
+
+fn note_line() -> f32 {
+    theme::ty().right.meta_line_height
+}
+
+/// The name. Only a phone has a line below it, for the Mac it comes through.
+fn caption_height(note: bool) -> f32 {
+    name_line() + if note { note_line() } else { 0. }
+}
+
+/// One chat beside a picture, in rows.
+fn chat_line() -> f32 {
+    theme::ty().right.control_line_height + visuals::spacing().control
+}
+
+/// The columns and cells of one look in `room`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Tracks {
+    columns: usize,
+    width: f32,
+    height: f32,
+    gap: f32,
+    row_gap: f32,
+}
+
+impl Tracks {
+    fn of(look: DeviceWall, room: f32, devices: usize, previous: usize) -> Self {
+        let space = visuals::spacing();
+        let cells = |least, gap, height: fn(f32) -> f32, row_gap| {
+            let columns = Self::columns(room, least, gap, previous);
+            let width = ((room + gap) / columns as f32 - gap).max(1.);
+            Self {
+                columns,
+                width,
+                height: height(width),
+                gap,
+                row_gap,
+            }
+        };
+        match look {
+            // Two large columns. With many devices a third is worth more
+            // than size, once every picture can still be recognised.
+            DeviceWall::Pictures => {
+                let (least, gap) = if devices > 5 {
+                    (150., space.section)
+                } else {
+                    (200., space.panel)
+                };
+                let height = |w: f32| {
+                    (w / ASPECT).round() + visuals::spacing().normal + caption_height(false)
+                };
+                cells(least, gap, height, space.nested)
+            }
+            DeviceWall::Overlay => {
+                cells(170., space.content, |w| (w * 0.74).round(), space.content)
+            }
+            DeviceWall::Rows => Self {
+                columns: 1,
+                width: room.max(1.),
+                height: (row_picture(room) / ASPECT).round(),
+                gap: 0.,
+                row_gap: space.dialog,
+            },
+        }
+    }
+
+    /// A new column needs a little spare room, and stays until it no longer
+    /// fits. A second one comes earlier than the ones after it.
+    fn columns(room: f32, least: f32, gap: f32, previous: usize) -> usize {
+        const SPARE: f32 = 10.;
+        const READABLE: f32 = 132.;
+        let fit = |space: f32| {
+            let of = |width: f32| ((space + gap) / (width + gap)).floor().max(0.) as usize;
+            of(least).max(of(READABLE).min(2))
+        };
+        fit(room - SPARE).max(previous.min(fit(room))).max(1)
+    }
+}
+
+/// How wide the picture of a row is: it gives way to the words.
+fn row_picture(room: f32) -> f32 {
+    (room * 0.42).clamp(140., 196.).min(room)
+}
+
+/// Interpolate the actual cells, so their hit areas and measured pictures
+/// stay together. Only a change of tracks starts a transition, never each
+/// pixel of a drag. Reversing starts at the last frame on screen.
+#[derive(Default)]
+pub(super) struct WallGrid {
+    look: DeviceWall,
+    columns: usize,
+    displayed: Vec<Rect>,
+    transition: Option<(Instant, Vec<Rect>)>,
+}
+
+impl WallGrid {
+    #[allow(clippy::too_many_arguments)]
+    fn layout(
+        &mut self,
+        look: DeviceWall,
+        room: f32,
+        computers: usize,
+        attachments: usize,
+        adds: usize,
+        window: &Window,
+        cx: &App,
+    ) {
+        if self.look != look {
+            *self = Self {
+                look,
+                ..Self::default()
+            };
+        }
+        let devices = computers + attachments;
+        let tracks = Tracks::of(look, room, devices, self.columns);
+        let count = devices + adds;
+        let now = cx.background_executor().now();
+        if cx.reduce_motion() || self.displayed.len() != count {
+            self.transition = None;
+        } else if self.columns != tracks.columns {
+            self.transition = Some((now, std::mem::take(&mut self.displayed)));
+        }
+        self.columns = tracks.columns;
+        let progress = self.transition.as_ref().map_or(1., |(start, _)| {
+            now.saturating_duration_since(*start).as_secs_f32() / 0.18
+        });
+        if progress >= 1. {
+            self.transition = None;
+        } else {
+            window.request_animation_frame();
+        }
+
+        // Every row with attached devices reserves space for the host label.
+        let noted = |i| look == DeviceWall::Pictures && (computers..devices).contains(&i);
+        self.displayed.clear();
+        let mut top = 0.;
+        for i in 0..count {
+            let column = i % self.columns;
+            if i > 0 && column == 0 {
+                let taller = (i - self.columns..i).any(noted);
+                top += tracks.height + tracks.row_gap + if taller { note_line() } else { 0. };
+            }
+            let height = if look == DeviceWall::Rows && i >= devices {
+                theme::control() + visuals::spacing().section
+            } else if noted(i) {
+                tracks.height + note_line()
+            } else {
+                tracks.height
+            };
+            let x = column as f32 * (tracks.width + tracks.gap);
+            let target = Rect::new(x, top, tracks.width, height);
+            let rect = match &self.transition {
+                Some((_, from)) => motion::interpolate(from[i], target, progress),
+                None => target,
+            };
+            self.displayed.push(rect);
+        }
+    }
+}
+
+/// What is at the end of a device's name.
+enum End {
+    Nothing,
+    Time(SharedString),
+    Busy,
+    /// Someone has to answer this chat.
+    View(String),
+    Wake(String),
+}
+
+/// What a device says for itself, the same in every look.
+struct Caption {
+    presence: Option<DevicePresence>,
+    name: SharedString,
+    /// The mark of its system, before the name.
+    system: Option<&'static str>,
+    note: Option<SharedString>,
+    end: End,
+    /// Its system and state in words, for a screen reader. On the page the
+    /// mark, the picture and the end of the line say it.
+    spoken: String,
+}
+
+/// The computer's own screen, or the best there is instead.
+struct Picture {
+    element: Div,
+    /// Whatever a screen shows can be bright; our own plates never are.
+    bright: bool,
+}
+
+struct Cell {
+    available: bool,
+    id: String,
+    machine: Option<Machine>,
+    picture: Div,
+    bright: bool,
+    caption: Caption,
+    chats: Vec<(Option<String>, SharedString)>,
+}
+
+type Act = fn(&mut Shell, &mut Window, &mut Context<Shell>);
+
+/// A free cell: any device, or one kind when there is room to say which.
+#[derive(Clone, Copy)]
+struct Add {
+    id: &'static str,
+    art: Option<(&'static str, f32)>,
+    name: &'static str,
+    act: Act,
+}
+
+/// The inks of the words, on the page or on a picture.
+#[derive(Clone, Copy)]
+struct Inks {
+    name: Rgba,
+    note: Rgba,
+    on_picture: bool,
+}
+
+impl Scene<'_> {
+    pub(super) fn wall(
+        &mut self,
+        computers: &[Computer],
+        attachments: &[AttachedCard],
+        room: f32,
+        window: &Window,
+        cx: &Context<Shell>,
+    ) -> Stateful<Div> {
+        let space = visuals::spacing();
+        let look = self.agent.sidebar.read(cx).device_wall(cx);
+        let adds = self.wall_adds(look, computers.len(), !attachments.is_empty(), cx);
+        self.agent.overview.wall_grid.layout(
+            look,
+            room,
+            computers.len(),
+            attachments.len(),
+            adds.len(),
+            window,
+            cx,
+        );
+        let cells = &self.agent.overview.wall_grid.displayed;
+        let height = cells.iter().map(|r| r.bottom()).fold(0., f32::max);
+        let cards = cells.iter().enumerate().map(|(i, &rect)| {
+            let card = match computers.get(i) {
+                Some(m) => self.computer_cell(look, m, rect, cx),
+                None if i < computers.len() + attachments.len() => {
+                    self.attachment_cell(look, rect, &attachments[i - computers.len()], cx)
+                }
+                None => {
+                    let add = adds[i - computers.len() - attachments.len()];
+                    Self::add_cell(look, add, rect, cx)
+                }
+            };
+            at(rect).child(card)
+        });
+        v_flex()
+            .id("computers-panel-wall")
+            .debug_selector(|| "computers-panel-wall".into())
+            .flex_1()
+            .min_h_0()
+            .track_scroll(&self.agent.overview.panel_scroll)
+            .overflow_y_scroll()
+            .items_center()
+            .py(px(space.group))
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .w(px(room))
+                    .h(px(height))
+                    .children(cards),
+            )
+    }
+
+    fn wall_adds(
+        &self,
+        look: DeviceWall,
+        computers: usize,
+        phone: bool,
+        cx: &Context<Shell>,
+    ) -> Vec<Add> {
+        let any = Add {
+            id: "computers-panel-add",
+            art: None,
+            name: "ade.setup.add",
+            act: Shell::add_device,
+        };
+        // Alone, this computer leaves room to show what else could be here.
+        if look != DeviceWall::Pictures || computers > 1 || phone {
+            return vec![any];
+        }
+        let own = flags::personal_computers_available(cx).then_some(Add {
+            id: "computers-panel-add-own",
+            art: Some(("home/add-own.svg", 0.44)),
+            name: "ade.computers.addOther",
+            act: |s, w, cx| s.open_settings(Page::OtherComputers, w, cx),
+        });
+        let cloud = flags::cloud_setup_visible(cx).then_some(Add {
+            id: "computers-panel-add-cloud",
+            art: Some(("home/add-cloud.svg", 0.54)),
+            name: "ade.computers.addCloud",
+            act: Shell::open_new_cloud_machine,
+        });
+        let iphone = self
+            .sidebar
+            .read(cx)
+            .supports_local_phone(cx)
+            .then_some(Add {
+                id: "computers-panel-add-iphone",
+                art: Some(("home/add-iphone.svg", 0.42)),
+                name: "ade.setup.iphone",
+                act: Shell::add_iphone,
+            });
+        let android = Add {
+            id: "computers-panel-add-android",
+            art: Some(("home/add-android.svg", 0.42)),
+            name: "ade.setup.android",
+            act: Shell::add_android,
+        };
+        if own.is_none() && cloud.is_none() {
+            return vec![any];
+        }
+        cloud
+            .into_iter()
+            .chain(iphone)
+            .chain([android])
+            .chain(own)
+            .collect()
+    }
+
+    fn computer_cell(
+        &self,
+        look: DeviceWall,
+        m: &Computer,
+        rect: Rect,
+        cx: &Context<Shell>,
+    ) -> AnyElement {
+        let view = self.glass_view(m, 0., cx);
+        let state = Self::state_words(m, &view);
+        let picture = self.last_seen(look, m, state, rect, cx);
+        let chats: Vec<_> = if look == DeviceWall::Rows && !m.offline && !m.creating {
+            m.activities
+                .iter()
+                .map(|a| (a.icon.clone(), a.title.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let caption = self.computer_caption(m, state, cx);
+        let machine = m.machine.clone();
+        self.cell(
+            look,
+            rect,
+            Cell {
+                available: true,
+                id: format!("computers-panel-tile-{}", m.key),
+                machine: Some(m.machine.clone()),
+                picture: picture.element,
+                bright: picture.bright,
+                caption,
+                chats,
+            },
+            move |s, w, cx| s.look_at_computer(&machine, w, cx),
+            cx,
+        )
+    }
+
+    /// The last picture of its screen, or a plate with its mark when nobody
+    /// has looked at it yet. Nothing else is written on a screen.
+    fn last_seen(
+        &self,
+        look: DeviceWall,
+        m: &Computer,
+        state: Option<&'static str>,
+        rect: Rect,
+        cx: &Context<Shell>,
+    ) -> Picture {
+        let radius = visuals::corners().dialog;
+        let away = m.offline || state == Some(ASLEEP) || (state.is_some() && state == m.away);
+        let screen = self.cloud.read(cx).screen.read(cx);
+        if !m.creating
+            && let Some((screen, _)) = screen.last_picture(&m.machine, radius, away, cx)
+        {
+            return Picture {
+                element: div()
+                    .size_full()
+                    .relative()
+                    .rounded(px(radius))
+                    .bg(theme::screen_surface())
+                    .child(
+                        div()
+                            .size_full()
+                            .when(away, |d| d.opacity(DIM))
+                            .child(screen.size_full()),
+                    ),
+                bright: true,
+            };
+        }
+        let (width, words) = match look {
+            DeviceWall::Pictures => (rect.w, 0.),
+            DeviceWall::Overlay => (rect.w, caption_height(false)),
+            DeviceWall::Rows => (row_picture(rect.w), 0.),
+        };
+        Picture {
+            element: div()
+                .size_full()
+                .rounded(px(radius))
+                .bg(theme::screen_surface())
+                .child(backdrop::computer(m, width, words, away).when(away, |d| d.opacity(DIM))),
+            bright: false,
+        }
+    }
+
+    fn computer_caption(
+        &self,
+        m: &Computer,
+        state: Option<&'static str>,
+        cx: &Context<Shell>,
+    ) -> Caption {
+        use po_client::application::computers::cloud::Presence;
+        let time = || {
+            self.last_used(m, cx)
+                .and_then(AgentSidebar::compact_time)
+                .map_or(End::Nothing, |time| End::Time(time.into()))
+        };
+        let marked = |mark| m.activities.iter().find(|a| a.mark == Some(mark));
+        // Someone who waits can be answered even if the computer went away.
+        let state = state.filter(|s| m.away != Some(*s) || marked(Mark::Waiting).is_none());
+        let (words, end) = if let Some(state) = state {
+            let end = match (state, &m.machine) {
+                (ASLEEP, Machine::Cloud(id)) => End::Wake(id.clone()),
+                _ if m.offline || state == ASLEEP || m.away == Some(state) => time(),
+                _ => End::Busy,
+            };
+            (state, end)
+        } else if let Some(chat) = marked(Mark::Waiting) {
+            let shown = self.agent.sessions.read(cx).shown() == Some(chat.card.as_str());
+            let end = if shown {
+                End::Nothing
+            } else {
+                End::View(chat.card.clone())
+            };
+            ("ade.computers.waiting", end)
+        } else if marked(Mark::Running).is_some() {
+            ("cloud.presence.working", End::Busy)
+        } else if matches!(m.presence.0, Presence::Running | Presence::Partial) {
+            (m.presence.key(), time())
+        } else if m.machine.is_local() {
+            ("ade.overview.glass.here", End::Nothing)
+        } else {
+            ("ade.computers.idle", time())
+        };
+        let system = m.system.as_deref();
+        let system_name = crate::features::computers::system_name(system.unwrap_or_default());
+        Caption {
+            presence: matches!(m.machine, Machine::Cloud(_)).then_some(m.presence),
+            name: m.title.clone(),
+            system: (!system_name.is_empty())
+                .then(|| crate::app::agent_sidebar::system_icon(system)),
+            note: None,
+            end,
+            spoken: format!("{} · {system_name} · {}", m.title, tr(words)),
+        }
+    }
+
+    fn attachment_cell(
+        &self,
+        look: DeviceWall,
+        rect: Rect,
+        card: &AttachedCard,
+        cx: &Context<Shell>,
+    ) -> AnyElement {
+        let (width, height) = picture_size(look, rect);
+        let preview = card.local_preview;
+        let last = preview
+            .filter(|target| target.apple())
+            .and_then(|_| self.sidebar.read(cx).phone_last(cx));
+        let picture = backdrop::attachment(width, height, card, last, cx);
+        let end = last
+            .and_then(|(_, at_ms)| AgentSidebar::compact_time(*at_ms))
+            .map_or(End::Nothing, |time| End::Time(time.into()));
+        self.cell(
+            look,
+            rect,
+            Cell {
+                available: preview.is_some(),
+                id: format!("computers-panel-{}", card.key),
+                machine: None,
+                picture,
+                bright: last.is_some(),
+                caption: Caption {
+                    presence: None,
+                    name: card.name.clone().into(),
+                    system: card.system(),
+                    note: Some(card.note.clone().into()),
+                    end,
+                    spoken: format!("{} · {}", card.name, card.note),
+                },
+                chats: Vec::new(),
+            },
+            move |s, w, cx| {
+                if let Some(target) = preview {
+                    s.open_attachment(target, w, cx);
+                }
+            },
+            cx,
+        )
+    }
+
+    /// One button under the picture and the words. What can be done about the
+    /// device is its own button above it.
+    fn cell(
+        &self,
+        look: DeviceWall,
+        rect: Rect,
+        cell: Cell,
+        open: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + Clone + 'static,
+        cx: &Context<Shell>,
+    ) -> AnyElement {
+        let t = cx.palette();
+        let space = visuals::spacing();
+        let group = SharedString::from(cell.id.clone());
+        let selector = cell.id.clone();
+        let button = gpui_kit::base::Button::new(group.clone())
+            .debug_selector(move || selector.clone())
+            .absolute()
+            .inset_0()
+            .accessibility_label(cell.caption.spoken.clone())
+            .when(cell.available, |button| {
+                button
+                    .cursor(theme::clickable_cursor())
+                    .on_click(activate(cx, move |s, _, w, cx| open(s, w, cx)))
+            })
+            .when(!cell.available, |button| {
+                button.tooltip(tooltip(tr("ade.computers.attachmentUnavailable")))
+            });
+        let (width, height) = picture_size(look, rect);
+        let radius = visuals::corners().dialog;
+        let picture = div()
+            .relative()
+            .flex_none()
+            .w(px(width))
+            .h(px(height))
+            .child(cell.picture)
+            .children(
+                cell.machine
+                    .as_ref()
+                    .map(|m| self.agent.overview.measure_tile(m, None)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset(px(-space.mark))
+                    .rounded(px(radius + space.mark))
+                    .border(px(space.mark))
+                    .border_color(theme::alpha(t.selected, 0.))
+                    .group_hover(group.clone(), move |d| d.border_color(t.selected)),
+            );
+        let inks = if look == DeviceWall::Overlay {
+            Inks {
+                name: theme::screen_overlay_ink(),
+                note: theme::screen_toolbar_text(),
+                on_picture: true,
+            }
+        } else {
+            Inks {
+                name: t.text,
+                note: t.muted,
+                on_picture: false,
+            }
+        };
+        let words = || Self::caption(&cell.id, &cell.caption, cell.machine.as_ref(), inks, cx);
+        let root = div().relative().size_full().group(group).child(button);
+        let (over, under) = if cell.bright { SHADE } else { PLATE_SHADE };
+        match look {
+            DeviceWall::Pictures => root.child(picture).child(words().mt(px(space.normal))),
+            DeviceWall::Overlay => root.child(picture).child(
+                v_flex()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .child(shade(space.outer * 2., 0., over, None))
+                    .child(
+                        shade(
+                            caption_height(cell.caption.note.is_some()) + space.content,
+                            over,
+                            under,
+                            Some(radius),
+                        )
+                        .px(px(space.section))
+                        .child(words()),
+                    ),
+            ),
+            DeviceWall::Rows => {
+                let left = height - space.mark - caption_height(false) - space.compact;
+                let shown = (left / chat_line()).floor().clamp(0., 2.) as usize;
+                let ty = theme::ty().right;
+                root.child(
+                    h_flex()
+                        .size_full()
+                        .items_start()
+                        .gap(px(space.panel))
+                        .child(picture)
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .pt(px(space.mark))
+                                .child(words().mb(px(space.compact)))
+                                .children(cell.chats.iter().take(shown).map(|(icon, title)| {
+                                    h_flex()
+                                        .h(px(chat_line()))
+                                        .items_center()
+                                        .gap(px(space.normal))
+                                        .text_size(px(ty.content))
+                                        .text_color(t.ink_secondary())
+                                        .child(AgentSidebar::overview_glyph(icon.as_deref(), &t))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .child(title.clone()),
+                                        )
+                                })),
+                        ),
+                )
+            }
+        }
+        .into_any_element()
+    }
+
+    fn caption(
+        id: &str,
+        caption: &Caption,
+        machine: Option<&Machine>,
+        inks: Inks,
+        cx: &Context<Shell>,
+    ) -> Div {
+        let ty = theme::ty().right;
+        let space = visuals::spacing();
+        let end = match &caption.end {
+            End::Nothing => None,
+            End::Time(time) => Some(
+                div()
+                    .debug_selector(|| format!("{id}-time-{time}"))
+                    .flex_none()
+                    .text_size(px(ty.meta))
+                    .text_color(inks.note)
+                    .child(time.clone())
+                    .into_any_element(),
+            ),
+            End::Busy => Some(AgentSidebar::styled_status_mark(
+                Mark::Running,
+                id,
+                visuals::sidebar().rail_icon,
+                inks.on_picture.then_some(inks.name),
+            )),
+            End::View(card) => machine.map(|machine| {
+                let (machine, card) = (machine.clone(), card.clone());
+                Self::action(id, "view", "ade.computers.view", true)
+                    .on_picture(inks.on_picture)
+                    .on_click(activate(cx, move |s, _, w, cx| {
+                        s.open_computer_chat(&machine, &card, w, cx)
+                    }))
+                    .into_any_element()
+            }),
+            End::Wake(project) => {
+                let project = project.clone();
+                Some(
+                    Self::action(id, "wake", "ade.computers.wake", false)
+                        .on_picture(inks.on_picture)
+                        .on_click(activate(cx, move |s, _, _, cx| {
+                            s.wake_computer(&project, cx)
+                        }))
+                        .into_any_element(),
+                )
+            }
+        };
+        let acts = matches!(caption.end, End::View(_) | End::Wake(_));
+        v_flex()
+            .min_w_0()
+            .child(
+                h_flex()
+                    .h(px(name_line()))
+                    .items_center()
+                    .gap(px(space.normal))
+                    .children(caption.system.map(|mark| {
+                        Icon::new(mark)
+                            .with_size(px(visuals::sidebar().rail_icon))
+                            .color(inks.name)
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(ty.content))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(inks.name)
+                            .child(caption.name.clone()),
+                    )
+                    .when_some(caption.presence, |row, presence| {
+                        row.child(presence_dot(format!("{id}-status"), presence, cx))
+                    })
+                    // The cell below must not take this click too.
+                    .children(
+                        end.map(|end| div().flex_none().when(acts, |d| d.occlude()).child(end)),
+                    ),
+            )
+            // The note lines up with the name, not with the mark before it.
+            .children(caption.note.clone().map(|note| {
+                div()
+                    .when(caption.system.is_some(), |d| {
+                        d.pl(px(visuals::sidebar().rail_icon + space.normal))
+                    })
+                    .h(px(note_line()))
+                    .line_height(px(note_line()))
+                    .truncate()
+                    .text_size(px(ty.meta))
+                    .text_color(inks.note)
+                    .child(note)
+            }))
+    }
+
+    fn action(id: &str, kind: &str, label: &str, solid: bool) -> Button {
+        let id = format!("{id}-{kind}");
+        let selector = id.clone();
+        Button::new(SharedString::from(id))
+            .debug_selector(move || selector.clone())
+            .line_height(relative(1.4))
+            .xsmall()
+            .when(solid, |b| b.variant(ButtonVariant::Solid))
+            .label(tr(label))
+    }
+
+    fn add_cell(look: DeviceWall, add: Add, rect: Rect, cx: &Context<Shell>) -> AnyElement {
+        let t = cx.palette();
+        let space = visuals::spacing();
+        let ty = theme::ty().right;
+        let group = SharedString::from(add.id);
+        let name = tr(add.name);
+        let plus = |size: f32| Icon::new("plus").with_size(px(size));
+        let plate = h_flex()
+            .items_center()
+            .justify_center()
+            .gap(px(space.normal))
+            .rounded(px(visuals::corners().dialog))
+            .bg(t.hover)
+            .group_hover(group.clone(), move |d| d.bg(t.selected));
+        let button = gpui_kit::base::Button::new(group.clone())
+            .debug_selector(move || add.id.into())
+            .group(group)
+            .size_full()
+            .flex_col()
+            .accessibility_label(name)
+            .cursor(theme::clickable_cursor())
+            .text_size(px(ty.content))
+            .text_color(t.muted)
+            .hover(move |d| d.text_color(t.text))
+            .on_click(activate(cx, move |s, _, w, cx| (add.act)(s, w, cx)));
+        match look {
+            DeviceWall::Rows => button.child(plate.size_full().child(plus(15.)).child(name)),
+            DeviceWall::Overlay => {
+                button.child(plate.flex_col().size_full().child(plus(22.)).child(name))
+            }
+            DeviceWall::Pictures => {
+                let (width, height) = picture_size(look, rect);
+                button
+                    .items_start()
+                    .justify_start()
+                    .child(
+                        plate
+                            .flex_none()
+                            .w(px(width))
+                            .h(px(height))
+                            .map(|d| match add.art {
+                                Some((art, share)) => d.child(
+                                    svg().path(art).size(px(height * share)).text_color(t.muted),
+                                ),
+                                None => d.child(plus((width * 0.1).clamp(18., 26.))),
+                            }),
+                    )
+                    .child(
+                        div()
+                            .mt(px(space.normal))
+                            .h(px(name_line()))
+                            .line_height(px(name_line()))
+                            .max_w_full()
+                            .truncate()
+                            .child(name),
+                    )
+            }
+        }
+        .into_any_element()
+    }
+}
+
+fn picture_size(look: DeviceWall, rect: Rect) -> (f32, f32) {
+    match look {
+        DeviceWall::Pictures => (rect.w, (rect.w / ASPECT).round()),
+        DeviceWall::Rows => {
+            let width = row_picture(rect.w);
+            (width, (width / ASPECT).round())
+        }
+        DeviceWall::Overlay => (rect.w, rect.h),
+    }
+}
+
+/// Part of the shade that keeps words readable on any picture.
+fn shade(height: f32, from: f32, to: f32, corner: Option<f32>) -> Div {
+    let dark = theme::screen_bezel_surface();
+    div()
+        .h(px(height))
+        .flex_none()
+        .when_some(corner, |d, corner| d.rounded_b(px(corner)))
+        .bg(linear_gradient(
+            180.,
+            linear_color_stop(theme::alpha(dark, from), 0.),
+            linear_color_stop(theme::alpha(dark, to), 1.),
+        ))
+}
+
+#[cfg(test)]
+#[path = "../../../../../tests/regression/workbench/unit/po_app/app/overview_wall.rs"]
+mod unit_tests;

@@ -4,9 +4,9 @@
 //! a [`DockEvent`]; the docks keep the answers being written.
 use super::theme::AgentTheme;
 use crate::agent::contract::dto::{Approval, Question};
-use crate::agent::contract::session_port::AgentControllerState;
 use crate::features::chat_session::domain::session_controls::QuestionResolution;
 use crate::features::chat_session::domain::view_model::AgentChatViewModel;
+use crate::features::chat_session::session::ReplyTarget;
 use crate::theme::visuals;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -32,25 +32,17 @@ pub struct DocksInput {
     pub can_approve_in_slack: bool,
 }
 impl DocksInput {
-    pub fn of(state: &AgentControllerState, view: &AgentChatViewModel) -> Self {
+    pub fn of(view: &AgentChatViewModel) -> Self {
+        let current = &view.interactions;
+        let question = current.primary_question();
         Self {
-            // Respect the view's read-only / terminal gate, even when the
-            // projection still contains requests from a previous snapshot.
-            approvals: state
-                .projection
-                .approvals
-                .iter()
-                .filter(|request| {
-                    view.approval
-                        .as_ref()
-                        .is_some_and(|top| top.turn_id == request.turn_id)
-                })
-                .cloned()
-                .collect(),
-            approval_resolving: view.approval_resolving,
-            question: view.question.clone(),
-            questions: state.projection.questions.len(),
-            question_resolving: view.question_resolving,
+            approvals: current.approvals.clone(),
+            // Each approval has its own delivery state. A queued reply to one
+            // request must not disable navigation to its sibling requests.
+            approval_resolving: current.resolving,
+            question: question.cloned(),
+            questions: current.questions.len(),
+            question_resolving: question.is_some_and(|q| current.question_pending(q)),
             runtime_label: view.runtime.runtime_label.clone(),
             can_approve_in_slack: false,
         }
@@ -59,13 +51,12 @@ impl DocksInput {
 
 /// The person's decision.
 pub enum DockEvent {
-    /// `decision` (`accept`, `acceptForSession`, `decline`, …) on `request_id`.
     Approve {
-        request_id: String,
+        seen: ReplyTarget,
         decision: &'static str,
     },
     Answer {
-        request_id: String,
+        seen: ReplyTarget,
         resolution: QuestionResolution,
     },
 }
@@ -116,9 +107,11 @@ impl DocksView {
         // A different request or a revised command starts collapsed at the top.
         let current = self.data.approvals.get(self.approval_index);
         let index = current.and_then(|old| {
-            data.approvals
-                .iter()
-                .position(|new| old.turn_id == new.turn_id && old.request_id == new.request_id)
+            data.approvals.iter().position(|new| {
+                old.turn_id == new.turn_id
+                    && old.request_id == new.request_id
+                    && old.sequence == new.sequence
+            })
         });
         match (current, index) {
             (Some(old), Some(i))
@@ -141,6 +134,7 @@ impl DocksView {
             .is_some_and(|(old, new)| {
                 old.request_id == new.request_id
                     && old.turn_id == new.turn_id
+                    && old.sequence == new.sequence
                     && old.questions == new.questions
             });
         if !same_request && (self.data.question.is_some() || data.question.is_some()) {

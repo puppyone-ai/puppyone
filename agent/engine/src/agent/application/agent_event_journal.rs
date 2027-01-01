@@ -13,7 +13,7 @@ use crate::agent::domain::agent_event_checkpoint::{
 use crate::agent::domain::agent_event_workspace_paths::normalize_agent_event_workspace_paths;
 use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::domain::agent_session_actor::EventInput;
-use crate::agent::domain::agent_session_model::{SessionRef, terminal_state_from_control};
+use crate::agent::domain::agent_session_model::{RecordBatch, SessionRef, terminal_state_from_control};
 use crate::agent::runtime::tasks::spawn_after;
 use crate::text;
 use serde_json::{Value, json};
@@ -77,7 +77,7 @@ impl AgentEventJournal {
             return;
         };
         let health = records.health();
-        if !health.is_ready() {
+        if !health.is_ready() && !records.can_reconnect() {
             self.warn_records_unavailable(session, &health, None);
             return;
         }
@@ -326,69 +326,61 @@ impl AgentEventJournal {
         }
         let gate = session.state().record_flush_gate.clone();
         let _serialized = gate.lock().await;
-        let meta = record_row_metadata(session);
-        let (row_written, has_prompt, nothing_new) = {
-            let state = session.state();
-            (
-                state.record_row_written,
-                state.record_pending_events.iter().any(is_prompt_event),
-                state.record_pending_events.is_empty()
-                    && state.record_written_meta.as_ref() == Some(&meta),
-            )
-        };
-        // A tab that never got a prompt writes nothing.
-        if (!row_written && !has_prompt) || (row_written && nothing_new) {
-            return;
-        }
-        let health = records.health();
-        if !health.is_ready() {
-            self.warn_records_unavailable(session, &health, None);
-            return;
-        }
-        let (session_id, start_sequence, batch, updated_at) = {
-            let mut state = session.state_mut();
-            let batch = std::mem::take(&mut state.record_pending_events);
-            let start_sequence = state.record_next_sequence;
-            state.record_next_sequence += batch.len() as i64;
-            (
-                state.id.clone(),
-                start_sequence,
-                batch,
-                state.updated_at.clone(),
-            )
-        };
-        if !row_written {
-            let row = session_record_from_live(session, &meta, start_sequence - 1);
-            if let Err(error) = records.create_session(row).await {
-                // Keep the batch so the next flush can retry the row and events.
+        // At most one replay and one new batch. Deltas arriving during a
+        // request must never merge into an already submitted event.
+        let replaying = session.state().record_in_flight.is_some();
+        for _ in 0..=usize::from(replaying) {
+            let meta = record_row_metadata(session);
+            let (session_id, row_written, start_sequence) = {
+                let state = session.state();
+                if state.record_in_flight.is_none()
+                    && ((!state.record_row_written && !state.record_pending_events.iter().any(is_prompt_event))
+                        || (state.record_pending_events.is_empty()
+                            && state.record_written_meta.as_ref() == Some(&meta)))
                 {
-                    let mut state = session.state_mut();
-                    let newer = std::mem::take(&mut state.record_pending_events);
-                    state.record_pending_events = batch;
-                    state.record_pending_events.extend(newer);
-                    state.record_next_sequence = start_sequence;
+                    return;
                 }
-                let current = records.health();
-                self.warn_records_unavailable(session, &current, Some(&error.message));
+                (state.id.clone(), state.record_row_written, state.record_next_sequence)
+            };
+            let health = records.health();
+            if !health.is_ready() && !records.can_reconnect() {
+                self.warn_records_unavailable(session, &health, None);
                 return;
             }
-            session.state_mut().record_row_written = true;
-        }
-        let patch = record_row_patch(&meta, updated_at);
-        let result = if batch.is_empty() {
-            records.update_session(session_id, patch).await
-        } else {
-            records
-                .append_events(session_id, start_sequence, batch, Some(patch))
-                .await
-                .map(drop)
-        };
-        match result {
-            Ok(()) => session.state_mut().record_written_meta = Some(meta),
-            Err(error) => {
-                let current = records.health();
-                self.warn_records_unavailable(session, &current, Some(&error.message));
+            if !row_written {
+                let row = session_record_from_live(session, &meta, start_sequence - 1);
+                if let Err(error) = records.create_session(row).await {
+                    self.warn_records_unavailable(session, &records.health(), Some(&error.message));
+                    return;
+                }
+                session.state_mut().record_row_written = true;
             }
+            let batch = {
+                let mut state = session.state_mut();
+                if state.record_in_flight.is_none() {
+                    state.record_in_flight = Some(RecordBatch {
+                        events: std::mem::take(&mut state.record_pending_events),
+                        meta,
+                        updated_at: state.updated_at.clone(),
+                    });
+                }
+                state.record_in_flight.as_ref().expect("prepared batch").clone()
+            };
+            let count = batch.events.len() as i64;
+            let patch = record_row_patch(&batch.meta, batch.updated_at);
+            let result = if count == 0 {
+                records.update_session(session_id, patch).await
+            } else {
+                records.append_events(session_id, start_sequence, batch.events, Some(patch)).await.map(drop)
+            };
+            if let Err(error) = result {
+                self.warn_records_unavailable(session, &records.health(), Some(&error.message));
+                return;
+            }
+            let mut state = session.state_mut();
+            state.record_next_sequence = start_sequence + count;
+            state.record_written_meta = Some(batch.meta);
+            state.record_in_flight = None;
         }
     }
 

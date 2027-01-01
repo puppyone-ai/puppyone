@@ -2147,14 +2147,21 @@ impl ServerRuntimeDriver for AgentEngineDriver {
         if let Some(rt) = runtime_id.filter(|s| !s.trim().is_empty()) {
             payload["runtimeId"] = Value::String(rt.to_owned());
         }
-        let account = self
-            .request_transport(AgentOperation::ReadAccount, payload.clone())
-            .ok()
-            .and_then(|val| serde_json::from_value::<AccountState>(val).ok());
-        let local_connections = self
-            .request_transport(AgentOperation::DiscoverLocalConnections, payload)
-            .ok()
-            .and_then(|val| serde_json::from_value::<LocalConnectionsSnapshot>(val).ok());
+        // A scoped account request must not probe every other installation.
+        // An unbound request has no selected account in the first place.
+        let (account, local_connections) = if payload.get("runtimeId").is_some() {
+            let account = self
+                .request_transport(AgentOperation::ReadAccount, payload)
+                .ok()
+                .and_then(|val| serde_json::from_value::<AccountState>(val).ok());
+            (account, None)
+        } else {
+            let snapshot = self
+                .request_transport(AgentOperation::DiscoverLocalConnections, payload)
+                .ok()
+                .and_then(|val| serde_json::from_value::<LocalConnectionsSnapshot>(val).ok());
+            (None, snapshot)
+        };
         Ok(Some(ProviderAccountStatus {
             runtime_id: runtime_id.map(str::to_owned),
             account,

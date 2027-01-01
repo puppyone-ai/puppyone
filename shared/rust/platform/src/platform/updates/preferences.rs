@@ -30,7 +30,40 @@ fn regular_bounded(metadata: &fs::Metadata) -> io::Result<()> {
     Ok(())
 }
 
-fn read(data: &Path) -> io::Result<bool> {
+// A concurrent Windows replacement can briefly deny access to the old file.
+// Reopen and revalidate the path before falling back to automatic downloads.
+#[cfg(any(windows, test))]
+fn retry_windows_read<T>(mut read_once: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    for _ in 0..4 {
+        match read_once() {
+            Err(error)
+                if matches!(
+                    error.raw_os_error(),
+                    Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+                ) =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            result => return result,
+        }
+    }
+    read_once()
+}
+
+fn read_document_bytes(data: &Path) -> io::Result<Vec<u8>> {
+    #[cfg(windows)]
+    {
+        retry_windows_read(|| read_document_once(data))
+    }
+    #[cfg(not(windows))]
+    {
+        read_document_once(data)
+    }
+}
+
+fn read_document_once(data: &Path) -> io::Result<Vec<u8>> {
     validate_directory(data)?;
     let path = data.join(NAME);
     regular_bounded(&fs::symlink_metadata(&path)?)?;
@@ -58,7 +91,11 @@ fn read(data: &Path) -> io::Result<bool> {
             "Desktop update preferences exceed their limit.",
         ));
     }
-    let value: Value = serde_json::from_slice(&bytes)?;
+    Ok(bytes)
+}
+
+fn read(data: &Path) -> io::Result<bool> {
+    let value: Value = serde_json::from_slice(&read_document_bytes(data)?)?;
     // The first native writer omitted schemaVersion. Preserve only its exact
     // single-boolean document; the next successful write migrates it to v1.
     let legacy = value.as_object().is_some_and(|v| {

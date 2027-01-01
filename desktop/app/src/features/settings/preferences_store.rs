@@ -229,13 +229,30 @@ impl PreferencesStore {
     fn loaded_with(&mut self, result: Result<Option<serde_json::Value>, String>) {
         match result {
             Ok(Some(v)) => match Preferences::from_stored(v) {
-                Ok(p) => self.state = p,
+                Ok(mut p) => {
+                    use po_client::application::computers::attached_devices::{Kind, Source};
+                    let upgrade = !p.local_iphone_owners.is_empty();
+                    for scope in std::mem::take(&mut p.local_iphone_owners) {
+                        p.attached_devices.add(
+                            &scope,
+                            "darwin",
+                            Source::AppleMirroring,
+                            Kind::Phone,
+                            "iPhone",
+                        );
+                    }
+                    self.state = p;
+                    if upgrade && self.writer.is_some() {
+                        self.revision += 1;
+                    }
+                }
                 Err(e) => self.error = Some(e.to_string()),
             },
             Ok(None) => {}
             Err(e) => self.error = Some(e),
         }
         self.loaded = true;
+        self.pump();
     }
     fn receive(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {

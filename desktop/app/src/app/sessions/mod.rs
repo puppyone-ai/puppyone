@@ -193,7 +193,7 @@ pub(in crate::app) struct Sessions {
     /// Cloud Machine looks being saved in the cloud, and their retry clock.
     appearance_outbox: appearance_sync::AppearanceOutbox,
     /// Dev captures: sessions shown as running, waiting or unread.
-    #[cfg(feature = "dev-capture")]
+    #[cfg(any(test, feature = "dev-capture"))]
     lab: HashMap<String, Mark>,
 }
 impl EventEmitter<SessionsEvent> for Sessions {}
@@ -303,7 +303,7 @@ impl Sessions {
             retired_remote: HashMap::new(),
             remote_unread: HashSet::new(),
             appearance_outbox: Default::default(),
-            #[cfg(feature = "dev-capture")]
+            #[cfg(any(test, feature = "dev-capture"))]
             lab: HashMap::new(),
         }
     }
@@ -356,6 +356,11 @@ impl Sessions {
     }
 
     fn cloud_visible(&self, project: &str) -> bool {
+        // The computers of a capture belong to no account.
+        #[cfg(feature = "dev-capture")]
+        if project.starts_with("lab-") {
+            return true;
+        }
         self.visible_cloud
             .as_ref()
             .is_none_or(|ids| ids.contains(project))
@@ -683,6 +688,11 @@ impl Sessions {
     }
 
     // ------------------------------------------------------------- reading
+
+    /// The saved chats have been read. Before that an empty list says nothing.
+    pub fn loaded(&self) -> bool {
+        self.loaded
+    }
 
     /// How the user arranged the sessions.
     pub fn library(&self) -> &Library {
@@ -1032,7 +1042,7 @@ impl Sessions {
 
     /// What session `session`'s row shows.
     pub fn mark(&self, session: &str) -> Option<Mark> {
-        #[cfg(feature = "dev-capture")]
+        #[cfg(any(test, feature = "dev-capture"))]
         if let Some(mark) = self.lab.get(session) {
             return Some(*mark);
         }
@@ -1052,7 +1062,7 @@ impl Sessions {
     /// Whether one of card `card`'s sessions is doing something closing
     /// it would cut off.
     pub fn card_busy(&self, card: &Card) -> bool {
-        #[cfg(feature = "dev-capture")]
+        #[cfg(any(test, feature = "dev-capture"))]
         if card
             .sessions
             .iter()
@@ -2677,6 +2687,45 @@ impl Sessions {
         cx.notify();
     }
 
+    /// Dev captures (`computers-panel:chat=…`): one chat on one computer.
+    pub(in crate::app) fn lab_computer_chat(
+        &mut self,
+        machine: Machine,
+        agent: &str,
+        mark: &str,
+        minutes: i64,
+        title: &str,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::agent::contract::runtime::Runtime;
+        self.loaded = false;
+        let runtime = match agent {
+            "codex" => Runtime::from_static("codex"),
+            _ => Runtime::from_static("claude"),
+        };
+        let mut session = match &machine {
+            Machine::Cloud(project) => Session::cloud_draft(project),
+            _ => Session::draft(None),
+        };
+        session.title = title.into();
+        session.updated_at_ms = Some(crate::clock::now_ms() - minutes * 60_000);
+        session.saved = Some(RetainedItem::Chat {
+            runtime: runtime.to_provider_id(),
+            thread: Some(format!("lab-{title}")),
+            runtime_id: Some(runtime.icon_key()),
+        });
+        let mark = match mark {
+            "waiting" => Some(Mark::Waiting),
+            "running" => Some(Mark::Running),
+            _ => None,
+        };
+        if let Some(mark) = mark {
+            self.lab.insert(session.id.clone(), mark);
+        }
+        self.library.insert_first(Card::of(machine, None, session));
+        cx.notify();
+    }
+
     /// Dev captures (`chat-card-fixture:kyoto`): reconciles Cloud sessions with
     /// raw `[Slack · …]\n…` titles so offscreen captures verify both B1 (multiple
     /// thread cards + Slack badges + active blue dot) and B5 (prefix stripping).
@@ -2802,6 +2851,17 @@ impl Sessions {
         self.library.insert_first(card);
         id
     }
+    /// Re-saves card `card_id`'s sessions as plain shells.
+    pub(in crate::app) fn make_terminal_for_test(&mut self, card_id: &str) {
+        if let Some(card) = self.library.card_mut(card_id) {
+            for session in &mut card.sessions {
+                session.saved = Some(RetainedItem::Terminal {
+                    title: session.title.clone(),
+                    runtime: None,
+                });
+            }
+        }
+    }
     /// Re-saves card `card_id`'s sessions as chats of `runtime`.
     pub(in crate::app) fn set_runtime_for_test(
         &mut self,
@@ -2821,6 +2881,16 @@ impl Sessions {
                 }
             }
         }
+    }
+    pub(in crate::app) fn mark_for_test(&mut self, card: &str, mark: Mark) {
+        let session = self
+            .library
+            .cards
+            .iter()
+            .find(|c| c.id == card)
+            .and_then(|c| c.sessions.first())
+            .map(|s| s.id.clone());
+        self.lab.extend(session.map(|id| (id, mark)));
     }
     pub(in crate::app) fn set_card_updated_at_for_test(&mut self, card_id: &str, ms: i64) {
         if let Some(card) = self.library.card_mut(card_id) {

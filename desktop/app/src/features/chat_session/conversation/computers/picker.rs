@@ -123,7 +123,7 @@ impl DraftComputer {
         options.sort_by_key(|peer| {
             (
                 peer.status.is_some(),
-                added(peer) || peer.folders.iter().all(|f| f.command.is_none()),
+                added(peer) || peer.folders.iter().all(|f| f.apps.is_none()),
             )
         });
         let peer = self
@@ -136,12 +136,10 @@ impl DraftComputer {
         let mut folders = Vec::new();
         if let Some(peer) = peer {
             for (i, folder) in peer.folders.iter().enumerate() {
-                if let Some(target) = &folder.command {
-                    entries.push((folders.len(), Pick::Choose(peer.choice(Some(target)))));
+                if folder.apps.is_some() {
+                    entries.push((folders.len(), Pick::Choose(peer.choice())));
                     folders.push((i, folder));
-                }
-                if !folder.id.starts_with("device:")
-                    && let Some(root) = computers::AttachmentRoot::capture(&peer.id, &folder.id, cx)
+                } else if let Some(root) = computers::AttachmentRoot::capture(&peer.id, &folder.id, cx)
                 {
                     entries.push((folders.len(), Pick::Browse(root)));
                     folders.push((i, folder));
@@ -153,12 +151,7 @@ impl DraftComputer {
                 .enumerate()
                 .filter(|(_, p)| p.status.is_none())
             {
-                let device = p
-                    .folders
-                    .iter()
-                    .find(|f| f.id.starts_with("device:"))
-                    .and_then(|f| f.command.as_ref());
-                let choice = p.choice(device);
+                let choice = p.choice();
                 let pick = if choice.targets.is_empty() || added(p) {
                     Pick::Peer(Some(p.id.clone()))
                 } else {
@@ -319,8 +312,8 @@ impl DraftComputer {
                         .child(dismiss),
                 )
                 .child(divider(a));
-            if peer.status.is_none() && peer.folders.iter().all(|f| f.command.is_none()) {
-                list = list.child(hint(t("agent.computer.needsCommand"), a));
+            if peer.status.is_none() && peer.folders.iter().all(|f| f.apps.is_none()) {
+                list = list.child(hint(t("agent.computer.needsApps"), a));
             } else if peer.folders.is_empty() {
                 list = list.child(hint(
                     peer.status.unwrap_or_else(|| t("agent.computer.noFolders")),
@@ -328,8 +321,8 @@ impl DraftComputer {
                 ));
             }
             for ((i, folder), (index, pick)) in folders.into_iter().zip(entries) {
-                let shell = matches!(&pick, Pick::Choose(_));
-                let kind = if shell {
+                let apps = matches!(&pick, Pick::Choose(_));
+                let kind = if apps {
                     "select-computer"
                 } else {
                     "browse-computer"
@@ -342,7 +335,7 @@ impl DraftComputer {
                         .cursor_pointer()
                         .when(active == Some(index), |r| r.bg(selected))
                         .when(active != Some(index), |r| r.hover(move |s| s.bg(hover)))
-                        .child(icon(if shell { "terminal" } else { "folder-open" }, a))
+                        .child(icon(if apps { "layers" } else { "folder-open" }, a))
                         .child(
                             div()
                                 .min_w_0()
@@ -350,15 +343,10 @@ impl DraftComputer {
                                 .truncate()
                                 .child(folder.name.clone()),
                         )
-                        .child(tag(
-                            t(if shell {
-                                "hosts.tools.terminal"
-                            } else {
-                                "puppytwo.inspector.files"
-                            }),
-                            a,
-                        ))
-                        .when(!shell, |r| r.child(icon("chevron-right", a)))
+                        .when(!apps, |r| {
+                            r.child(tag(t("puppytwo.inspector.files"), a))
+                                .child(icon("chevron-right", a))
+                        })
                         .on_click(
                             cx.listener(move |this, _, w, cx| choose(this, pick.clone(), w, cx)),
                         ),
@@ -390,13 +378,13 @@ impl DraftComputer {
                         row.cursor_pointer()
                             .when(attached, |r| r.child(tag(t("agent.computer.added"), a)))
                             .when(
-                                !attached && peer.folders.iter().all(|f| f.command.is_none()),
+                                !attached && peer.folders.iter().all(|f| f.apps.is_none()),
                                 |r| r.child(tag(t("agent.computer.denied"), a)),
                             )
                             .when(
                                 !attached
-                                    && peer.folders.iter().any(|f| f.id.starts_with("device:")),
-                                |r| r.child(tag(t("hosts.exec.computer"), a)),
+                                    && peer.folders.iter().any(|f| f.apps.is_some()),
+                                |r| r.child(tag(t("agent.computer.apps"), a)),
                             )
                             .when(active != Some(i), |r| r.hover(move |d| d.bg(hover)))
                             .child(
@@ -534,7 +522,7 @@ impl ComputerBar {
             let status = match peer {
                 None => Some(t("agent.computer.unavailable")),
                 Some(p) if p.status.is_some() => p.status,
-                Some(p) if p.folders.iter().all(|f| f.command.is_none()) => {
+                Some(p) if p.folders.iter().all(|f| f.apps.is_none()) => {
                     Some(t("agent.computer.denied"))
                 }
                 Some(p) if p.restore(c).is_none() => Some(t("agent.computer.confirm")),

@@ -35,6 +35,7 @@ impl ReceivedRequest {
 pub struct CloudRecords {
     pub sessions: BTreeMap<String, (Value, Vec<Value>)>,
     pub requests: Vec<ReceivedRequest>,
+    pub drop_next_append_ack: bool,
 }
 
 pub type SharedRecords = Arc<Mutex<CloudRecords>>;
@@ -261,6 +262,11 @@ pub async fn serve(records: SharedRecords) -> String {
                 } else {
                     (404, json!({"detail": "not a records route"}))
                 };
+                if target.ends_with("/events") && method == "POST" && status == 200
+                    && std::mem::take(&mut records.lock().unwrap().drop_next_append_ack)
+                {
+                    return;
+                }
                 let text = if answer.is_null() { String::new() } else { answer.to_string() };
                 let response = format!(
                     "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",

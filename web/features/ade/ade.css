@@ -279,11 +279,7 @@
   height: 18px;
   display: block;
   flex-shrink: 0;
-  background: url('/assets/brand/puppy/puppy-lite.svg') center / contain no-repeat;
-}
-
-.dark .ade-brand-mark {
-  background-image: url('/assets/brand/puppy/puppy-dark.svg');
+  background: url('/puppyone-logo.svg') center / contain no-repeat;
 }
 
 .ade-sidebar-brand-name {

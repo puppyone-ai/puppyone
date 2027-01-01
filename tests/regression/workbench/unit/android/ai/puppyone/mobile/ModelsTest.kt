@@ -13,7 +13,6 @@ import ai.puppyone.mobile.model.Status
 import ai.puppyone.mobile.model.Step
 import ai.puppyone.mobile.model.StepKind
 import ai.puppyone.mobile.model.Turn
-import ai.puppyone.mobile.model.agentKey
 import ai.puppyone.mobile.model.clock
 import ai.puppyone.mobile.model.fmtSeconds
 import ai.puppyone.mobile.model.hexColor
@@ -30,6 +29,7 @@ import org.junit.Test
 import org.mockito.Mockito.`when`
 import org.mockito.Mockito.mock
 import uniffi.po_mobile.ComputerInfo
+import uniffi.po_mobile.MachineTarget
 import uniffi.po_mobile.ComputeStatus
 import uniffi.po_mobile.ComputerKind
 import uniffi.po_mobile.SessionInfo
@@ -99,17 +99,17 @@ class ModelsTest {
     }
 
     @Test
-    fun fileNodePropertiesHandleFoldersExtensionsAndPluralization() {
+    fun fileNodePropertiesHandleFoldersAndPluralization() {
         val file = FileNode("Report.Final.MD", "Today", "12 KB", null)
         assertFalse(file.isFolder)
-        assertEquals("md", file.ext)
         assertEquals("0 items", file.itemCount)
 
         val noExt = FileNode("Makefile", "Today", "1 KB", null)
-        assertEquals("", noExt.ext)
+        assertFalse(noExt.isFolder)
 
         val singleFolder = FileNode("docs", "Today", null, listOf(file))
         assertTrue(singleFolder.isFolder)
+        assertEquals("folder", singleFolder.kind)
         assertEquals("1 item", singleFolder.itemCount)
 
         val multiFolder = FileNode("src", "Today", null, listOf(file, noExt))
@@ -180,19 +180,13 @@ class ModelsTest {
 
     @Test
     fun coreConversionsMapBridgeDtosToAndroidModels() {
-        assertEquals("claude", agentKey("claude-code"))
-        assertEquals("codex", agentKey("CODEX"))
-        assertEquals("copilot", agentKey("github-copilot"))
-        assertEquals("puppy", agentKey("cloud_pi"))
-        assertEquals("unknown", agentKey("unknown"))
-        assertEquals("my-claude-adapter", agentKey("my-claude-adapter"))
-
         assertNotNull(parseTime("2026-12-11T01:02:03Z"))
         assertNull(parseTime("not-a-timestamp"))
 
         val comp = Computer.of(
             ComputerInfo(
-                id = "p-1", name = "Cloud Box", kind = ComputerKind.CLOUD, compute = ComputeStatus.ASLEEP,
+                target = MachineTarget("p-1", ComputerKind.CLOUD, "project"), name = "Cloud Box",
+                compute = ComputeStatus.ASLEEP, computeIssue = "Disk unavailable",
                 shape = "nextcube", color = "#5D7D9C", spaceId = "sp-1",
                 spaceName = "Personal", updatedMs = 1_700_000_000_000L,
                 canRename = true, canDelete = true,
@@ -201,16 +195,22 @@ class ModelsTest {
         assertTrue(comp.isCloud)
         assertEquals("Personal", comp.space)
         assertEquals(Status.ASLEEP, comp.status)
+        assertEquals("Disk unavailable", comp.computeIssue)
 
         val device = Computer.of(
             ComputerInfo(
-                id = "d-1", name = "My Mac", kind = ComputerKind.DEVICE, compute = ComputeStatus.UNKNOWN,
+                target = MachineTarget("d-1", ComputerKind.DEVICE, "peer"), name = "My Mac",
+                compute = ComputeStatus.UNKNOWN, computeIssue = null,
                 shape = "macbook", color = "#5F6670", spaceId = null,
                 spaceName = null, updatedMs = null, canRename = false, canDelete = false,
             ),
         )
         assertFalse(device.isCloud)
+        assertTrue(device.personal)
+        assertEquals("project", comp.chatAdmission(null))
+        assertNull(device.chatAdmission("not-granted"))
         assertEquals(Status.UNKNOWN, device.status)
+        assertNull(device.computeIssue)
 
         val chat = Chat.of(
             SessionInfo(
@@ -220,6 +220,9 @@ class ModelsTest {
             ),
         )
         assertEquals("codex", chat.a)
+        assertEquals("s-1", chat.sessionId)
+        assertFalse(chat.id == chat.sessionId)
+        assertTrue(chat.directoryOnly)
         assertEquals("Alice", chat.owner)
         assertTrue(chat.shared)
         assertNotNull(chat.updated)
@@ -248,7 +251,7 @@ class ModelsTest {
         val turn = Turn.of(
             TurnInfo(
                 id = "t-1", prompt = "Hello", sender = null, steps = emptyList(),
-                answer = "World", answerBlocks = emptyList(), running = false,
+                answer = "World", answerBlocks = emptyList(), running = false, queued = false,
                 status = "completed", startedAtMs = 1_700_000_000_000.0, durationMs = 2340.0,
             ),
         )

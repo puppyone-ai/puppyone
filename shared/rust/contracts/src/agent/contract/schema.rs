@@ -79,6 +79,14 @@ fn parse_agent_request_body(channel: &str, value: &Value) -> Contract<Value> {
             )
             .opt("runtimeId", optional_runtime_id(field("runtimeId"))?)
             .opt("refresh", optional_boolean(field("refresh"), "refresh")?)
+            .opt(
+                "probeAll",
+                if channel == "agent:providers-discover" {
+                    optional_boolean(field("probeAll"), "probeAll")?
+                } else {
+                    None
+                },
+            )
             .build(),
         "agent:session-create" => Obj::new()
             .set("rootPath", root_path(&input)?)

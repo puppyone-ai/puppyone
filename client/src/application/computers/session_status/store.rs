@@ -327,6 +327,12 @@ impl RemoteStatusStore {
         notifications
     }
 
+    /// A snapshot without the feed that brings it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reconcile_for_test(&mut self, devices: Vec<RemoteDeviceStatuses>) {
+        self.apply_reconcile(None, devices);
+    }
+
     /// Applies one incremental SSE frame from `GET /hosts/statuses/stream`.
     pub(super) fn apply_stream_event(
         &mut self,

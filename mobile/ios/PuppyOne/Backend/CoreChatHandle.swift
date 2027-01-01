@@ -20,19 +20,13 @@ actor CoreChatReader {
             for row in info.turns { rows[row.id] = row }
             let ordered = update.order.compactMap { rows[$0] }
             if rows.count != ordered.count { rows = Dictionary(uniqueKeysWithValues: ordered.map { ($0.id, $0) }) }
-            return turnCache.merge(turns: ordered, pendingPrompt: info.pendingPrompt, approval: info.approval)
+            return turnCache.merge(turns: ordered, outgoing: info.outgoing, approval: info.approval)
         }
-        // A message that could not go stays on the page with why; nothing works on it.
-        let sending = info.pendingPrompt != nil && info.error == nil
-        let state: ChatState
-        if info.approval != nil {
-            state = .approval
-        } else if info.running && !info.submitting && !sending
-                    && turns.contains(where: { $0.queued }) && !turns.contains(where: { $0.live != nil }) {
-            // The Host still owns waiting work between two native turns.
-            state = .queued
-        } else {
-            state = info.running || info.submitting || sending ? .working : .done
+        let state: ChatState = switch info.progress {
+        case .idle: .done
+        case .working, .question: .working
+        case .queued: .queued
+        case .approval: .approval
         }
         return ChatSnapshot(
             turns: turns,
@@ -40,12 +34,13 @@ actor CoreChatReader {
             sessionId: info.sessionId,
             title: info.title,
             timeLabel: nil,
-            approvalId: info.approval?.requestId,
-            canAllowAlways: info.approval?.canAllowAlways ?? true,
-            teammate: info.teammate,
+            approvalId: info.approval?.actionId,
+            readOnly: info.readOnly,
             error: info.error,
             loading: info.loading,
-            reaching: info.reach.map { $0 == .connecting ? .connecting : .waking }
+            reaching: info.reach.map { $0 == .connecting ? .connecting : .waking },
+            needsAnswer: info.progress == .question,
+            activityRowId: info.activityRowId
         )
     }
 }
@@ -60,7 +55,7 @@ final class ChatListener: ChatEvents, Sendable {
 }
 
 @MainActor
-final class CoreChatHandle: ChatHandle, ChatSelection {
+final class CoreChatHandle: ChatSubmissionRetry, ChatSelection {
     func refreshHistory() -> Bool { live.refreshHistory() }
 
     func choose(cliId: String?, model: String?, effort: String?) -> Bool {
@@ -85,11 +80,13 @@ final class CoreChatHandle: ChatHandle, ChatSelection {
         else { try live.sendWorkspaceFiles(text: text, paths: attachments) }
     }
 
+    func retryRefused(requestId: String) throws { try live.retryRefused(requestId: requestId) }
+
     func stop() { live.stop() }
 
     func approve(requestId: String, decision: Decision) {
         live.approve(
-            requestId: requestId,
+            action: requestId,
             decision: decision == .once ? .once : decision == .always ? .always : .deny
         )
     }

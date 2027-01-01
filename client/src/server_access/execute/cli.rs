@@ -1,12 +1,13 @@
 //! Private per-turn transport behind PuppyOne CLI. Only the owner of the
-//! live lease can dispatch a command to the selected remote Server.
+//! live lease can connect to the selected Headless App Server.
 mod session;
-use super::{ComputerShell, ServerConnections, Output, Target};
+use super::{ServerConnections, Target};
 use crate::agent::contract::session_port::ComputerReference;
-use crate::platform::{fs, local_ipc};
+use crate::platform::fs;
+use crate::platform::chat_ipc as local_ipc;
 use crate::server_access::connections::runtime;
-use futures_util::future::{BoxFuture, FutureExt, Shared};
-pub use session::{ChatSession, Listing, managed, write_list};
+use futures_util::future::BoxFuture;
+pub use session::{ChatSession, Listing, Managed, managed, write_list};
 use std::{
     io::{self, Write},
     path::Path,
@@ -14,22 +15,8 @@ use std::{
     time::Duration,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
-
-/// Private IPC wire grammar. The public @target syntax is parsed at the CLI boundary.
-fn parse_execute(args: &[String]) -> Option<(&str, &str)> {
-    let [op, name, script] = args else {
-        return None;
-    };
-    (op == "execute"
-        && !name.trim().is_empty()
-        && !name.starts_with('-')
-        && !name.chars().any(char::is_control)
-        && valid_command(script))
-    .then_some((name.as_str(), script.as_str()))
-}
 
 pub fn valid_command(script: &str) -> bool {
     !script.trim().is_empty() && !script.contains('\0') && script.len() <= 65536
@@ -41,42 +28,6 @@ const STDERR: u8 = 2;
 const EXIT: u8 = 3;
 const UNKNOWN: &str = "Computer command outcome unknown. Do not retry automatically.";
 const LIFETIME: Duration = Duration::from_secs(30 * 60);
-
-/// A mention names a computer. The target Server controls the authorized scope.
-/// For an ambiguous selection the client returns an index into the pinned
-/// candidates. Neither the agent nor a later catalog update can add a target.
-pub enum CommandAccess {
-    Folder(Target),
-    Ask {
-        folders: Vec<Target>,
-        request: oneshot::Sender<oneshot::Sender<usize>>,
-    },
-}
-
-impl From<Target> for CommandAccess {
-    fn from(target: Target) -> Self {
-        Self::Folder(target)
-    }
-}
-
-type TurnFolder = Shared<BoxFuture<'static, Result<Target, &'static str>>>;
-
-impl CommandAccess {
-    // Poll lazily on the first valid exec. Even concurrent callers share
-    // one decision, including cancellation, until the lease is dropped.
-    async fn resolve(self) -> Result<Target, &'static str> {
-        let denied = "No scope was selected for this turn. Do not run this command elsewhere.";
-        match self {
-            Self::Folder(target) => Ok(target),
-            Self::Ask { folders, request } => {
-                let (reply, answer) = oneshot::channel();
-                request.send(reply).map_err(|_| denied)?;
-                let index = answer.await.map_err(|_| denied)?;
-                folders.get(index).cloned().ok_or(denied)
-            }
-        }
-    }
-}
 
 /// Recheck the chat's current selection just before dispatch.
 pub type CheckAttachment = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
@@ -100,34 +51,24 @@ impl Drop for Lease {
 impl Lease {
     pub async fn open(
         servers: Arc<ServerConnections>,
-        access: impl Into<CommandAccess>,
+        target: Target,
         alias: String,
     ) -> io::Result<Self> {
-        Self::open_checked(servers, access.into(), alias, None).await
+        Self::open_checked(servers, target, alias, None).await
     }
 
     pub async fn open_checked(
         servers: Arc<ServerConnections>,
-        access: CommandAccess,
+        target: Target,
         alias: String,
         check: Option<CheckAttachment>,
     ) -> io::Result<Self> {
-        let shell = match &access {
-            CommandAccess::Folder(target) => target.shell,
-            CommandAccess::Ask { folders, .. } => folders
-                .first()
-                .filter(|first| folders.iter().all(|t| t.shell == first.shell))
-                .map_or(ComputerShell::Multiple, |t| t.shell),
-        };
-        let platform = match &access {
-            CommandAccess::Folder(target) => target.platform.clone(),
-            CommandAccess::Ask { folders, .. } => folders
-                .first()
-                .map(|t| t.platform.clone())
-                .unwrap_or_default(),
-        };
-        let listing = Arc::new(Listing::selected(&alias, &platform, shell));
-        let folder = access.resolve().boxed().shared();
+        // An old folder or machine-command selection cannot create an Apps lease.
+        if target.purpose != po_transport::relay::CertificateScope::Apps {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let shell = target.shell;
+        let listing = Arc::new(Listing::selected(&alias, &target.platform));
         let directory = tempfile::Builder::new()
             .prefix("po-turn-")
             .rand_bytes(20)
@@ -162,13 +103,13 @@ impl Lease {
                         _ = requests.join_next(), if !requests.is_empty() => {}
                         stream = listener.accept(), if requests.len() < 8 => {
                             let Ok(mut stream) = stream else { break };
-                            let (servers, folder) = (servers.clone(), folder.clone());
+                            let (servers, target) = (servers.clone(), target.clone());
                             let check = check.clone();
                             let listing = listing.clone();
                             requests.spawn(async move {
                                 let ready = timeout(Duration::from_secs(5), request(&mut stream, &token)).await;
                                 if let Ok(Ok(args)) = ready {
-                                    let _ = respond(&mut stream, &servers, folder, &listing, &args, check).await;
+                                    let _ = respond(&mut stream, &servers, target, &listing, &args, check).await;
                                 }
                             });
                         }
@@ -214,7 +155,7 @@ async fn frame(stream: &mut local_ipc::Stream, kind: u8, data: &[u8]) -> io::Res
 async fn respond(
     stream: &mut local_ipc::Stream,
     servers: &ServerConnections,
-    folder: TurnFolder,
+    target: Target,
     listing: &Listing,
     args: &[String],
     check: Option<CheckAttachment>,
@@ -229,77 +170,52 @@ async fn respond(
         frame(stream, STDOUT, &serde_json::to_vec(listing)?).await?;
         return exit_status(stream, 0).await;
     }
-    let alias = &listing.name;
-    let code = match parse_execute(args) {
-        Some((name, script)) if name == alias => {
-            let target = tokio::select! {
-                _ = stream.read_u8() => return Ok(()),
-                result = folder => result,
-            };
-            let target = match target {
-                Ok(target) => target,
-                Err(reason) => {
-                    frame(stream, STDERR, reason.as_bytes()).await?;
-                    return exit_status(stream, 125).await;
-                }
-            };
-            // Recheck after any delayed project/Provider approval and
-            // immediately before the SSH dispatch. Never reuse a stale grant.
-            if let Some(check) = &check {
-                let allowed = tokio::select! {
-                    _ = stream.read_u8() => return Ok(()),
-                    allowed = check() => allowed,
-                };
-                if !allowed {
-                    frame(
-                        stream,
-                        STDERR,
-                        b"Chat computer access changed. No command sent.",
-                    )
-                    .await?;
-                    return exit_status(stream, 125).await;
-                }
+    let [op, name] = args else {
+        return exit_status(stream, 2).await;
+    };
+    if op != "apps" || name != &listing.name {
+        return exit_status(stream, 2).await;
+    }
+    if let Some(allowed) = &check
+        && !allowed().await
+    {
+        return exit_status(stream, 125).await;
+    }
+    let Ok(rows) = servers.catalog().await else {
+        return exit_status(stream, 125).await;
+    };
+    let Some(device) = rows
+        .iter()
+        .find(|d| Target::apps(d).as_ref() == Some(&target))
+    else {
+        return exit_status(stream, 125).await;
+    };
+    let Ok(channel) = crate::server_access::apps::Session::remote(servers, device, true).await
+    else {
+        return exit_status(stream, 125).await;
+    };
+    if let Some(allowed) = &check
+        && !allowed().await
+    {
+        return exit_status(stream, 125).await;
+    }
+    exit_status(stream, 0).await?;
+    // One bounded App exchange. The lease owns both streams, never a login.
+    let detached = async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if servers.check_login().is_err()
+                || (if let Some(allowed) = &check {
+                    !allowed().await
+                } else {
+                    false
+                })
+            {
+                break;
             }
-            let result = tokio::select! {
-                _ = stream.read_u8() => return Ok(()),
-                result = servers.execute_client(&target).dispatch(script, check) => result,
-            };
-            match result {
-                Ok(mut command) => loop {
-                    let output = tokio::select! {
-                        _ = stream.read_u8() => return Ok(()),
-                        output = command.next_output() => output,
-                    };
-                    match output {
-                        Ok(Output::Stdout(bytes)) => frame(stream, STDOUT, &bytes).await?,
-                        Ok(Output::Stderr(bytes)) => frame(stream, STDERR, &bytes).await?,
-                        Ok(Output::Exit(status)) => break status,
-                        Err(_) => return Err(io::Error::other(UNKNOWN)),
-                    }
-                },
-                Err(e) if e.outcome_unknown => return Err(io::Error::other(UNKNOWN)),
-                Err(e) => {
-                    frame(
-                        stream,
-                        STDERR,
-                        format!("Computer command refused ({})\n", e.code).as_bytes(),
-                    )
-                    .await?;
-                    125
-                }
-            }
-        }
-        _ => {
-            frame(
-                stream,
-                STDERR,
-                format!("Usage: puppyone '@{alias}' execute 'COMMAND'\n").as_bytes(),
-            )
-            .await?;
-            2
         }
     };
-    exit_status(stream, code).await
+    tokio::select! {r=channel.relay(stream)=>r,_=detached=>Ok(())}
 }
 
 async fn exit_status(stream: &mut local_ipc::Stream, code: u32) -> io::Result<()> {

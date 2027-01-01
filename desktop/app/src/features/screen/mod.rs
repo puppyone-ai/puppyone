@@ -13,6 +13,7 @@ mod component_tests;
 mod input;
 mod previews;
 mod session;
+mod stills;
 mod ui;
 
 use crate::platform::{screen::WEBRTC_LABEL, views::screen::ScreenSurface};
@@ -41,11 +42,18 @@ use std::{
     cell::{Cell, RefCell},
     time::{Duration, Instant},
 };
+pub(crate) use stills::Stills;
 pub use ui::ScreenState;
 use ui::{
     glyph,
     motion::{self, Place, Pose, ScreenMotion, Shown},
 };
+
+/// Test windows can share a temporary root for their saved screen and phone frames.
+#[cfg(test)]
+pub(crate) struct KeepIn(pub(crate) std::path::PathBuf);
+#[cfg(test)]
+impl gpui::Global for KeepIn {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenEvent {
@@ -105,11 +113,18 @@ pub struct MachineScreen {
     pub(crate) drawer_skin: Option<std::sync::Arc<crate::features::ui_templates::Skin>>,
     preferences: Entity<PreferencesStore>,
     focus: FocusHandle,
+    #[cfg(feature = "dev-capture")]
+    lab_screens: std::collections::HashMap<
+        po_client::application::computers::ConnectionTarget,
+        ScreenSurface,
+    >,
     personal: Option<(String, Binding)>,
     /// What this window last saw of other machines: a small still (never This
     /// Mac's, never after the person switched it off) or that it has no screen.
-    /// Memory only; the overview never connects to refresh it.
+    /// The overview never connects to refresh it.
     seen: std::collections::HashMap<po_client::application::computers::ConnectionTarget, Seen>,
+    /// The same stills on disk, for the next launch.
+    stills: stills::Stills,
     display_id: Option<String>,
     previews: previews::Previews,
     capabilities: Option<po_client::application::screen::ScreenCapabilities>,
@@ -225,6 +240,7 @@ impl MachineScreen {
                 stop.cancel();
             }
             if let Some(old) = s.surface.take() {
+                s.remember_frame(&old, cx);
                 old.drop_gpu_resources(cx);
             }
             for (_, seen) in s.seen.drain() {
@@ -234,17 +250,29 @@ impl MachineScreen {
             }
         })
         .detach();
+        cx.on_app_quit(|s, cx| {
+            if let Some(live) = s.surface.clone() {
+                s.remember_frame(&live, cx);
+            }
+            s.stills.finish();
+            async {}
+        })
+        .detach();
         let computers = computer_mode::global(&preferences, cx);
         cx.observe(&computers, |s, _, cx| s.refresh_local(cx))
             .detach();
+        let stills = stills::Stills::new("screen-stills", cx);
 
-        Self {
+        let mut screen = Self {
             presentation: Presentation::Workspace,
             drawer_skin: None,
             preferences,
             focus,
+            #[cfg(feature = "dev-capture")]
+            lab_screens: Default::default(),
             personal: None,
             seen: Default::default(),
+            stills,
             display_id: None,
             previews: Default::default(),
             capabilities: None,
@@ -290,7 +318,9 @@ impl MachineScreen {
             led_epoch: Instant::now(),
             viewport_bounds: None,
             input: InputState::default(),
-        }
+        };
+        screen.restore_stills(cx);
+        screen
     }
 
     pub fn is_shown(&self, cx: &App) -> bool {
@@ -1045,6 +1075,7 @@ impl MachineScreen {
                 surface.drop_gpu_resources(cx);
             }
         }
+        self.restore_stills(cx);
         cx.notify();
     }
 
@@ -1054,6 +1085,10 @@ impl MachineScreen {
 
     fn inline(&self) -> bool {
         self.in_home() || self.drawer_skin.is_some()
+    }
+
+    pub(crate) fn holds_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
     }
 
     pub(crate) fn home_monitor_ready(&self, cx: &App) -> bool {
@@ -1232,8 +1267,13 @@ impl MachineScreen {
         {
             return;
         }
-        if let Some(still) = surface.still(480) {
+        // Twice the widest place it is shown in, on a dense display.
+        if let Some(still) = surface.still(640) {
             let at_ms = crate::clock::now_ms();
+            if let Some(device) = stills::parts(&key) {
+                self.stills
+                    .save(device, &still, at_ms, self.display_id.clone());
+            }
             if let Some(Seen::Frame { surface, .. }) = self.seen.insert(
                 key,
                 Seen::Frame {
@@ -1249,6 +1289,17 @@ impl MachineScreen {
     }
 
     fn forget(&mut self, key: &po_client::application::computers::ConnectionTarget, cx: &mut App) {
+        if let Some(device) = stills::parts(key) {
+            self.stills.remove(device);
+        }
+        self.drop_still(key, cx);
+    }
+
+    fn drop_still(
+        &mut self,
+        key: &po_client::application::computers::ConnectionTarget,
+        cx: &mut App,
+    ) {
         if let Some(Seen::Frame { surface, .. }) = self.seen.remove(key) {
             surface.drop_gpu_resources(cx);
         }
@@ -1285,6 +1336,15 @@ impl MachineScreen {
     ) -> Glance {
         if target.is_local() {
             return Glance::Here;
+        }
+        #[cfg(feature = "dev-capture")]
+        if let Some(surface) = self.lab_screens.get(target) {
+            return Glance::Live(
+                surface
+                    .paint_contained(radius)
+                    .size_full()
+                    .into_any_element(),
+            );
         }
         if self.bound_machine().as_ref() == Some(target) {
             if self.live(cx)
@@ -1332,6 +1392,43 @@ impl MachineScreen {
             ),
             Some(Seen::NoScreen) => Glance::NoScreen,
             _ => Glance::Off,
+        }
+    }
+
+    /// The newest picture this window has of `target`, and when it was seen
+    /// (`None` while it is live). It fills its place and is cut, not framed.
+    /// `faded` leaves out the colour, for a computer that cannot be reached.
+    pub(crate) fn last_picture(
+        &self,
+        target: &po_client::application::computers::ConnectionTarget,
+        radius: f32,
+        faded: bool,
+        cx: &App,
+    ) -> Option<(Canvas<()>, Option<i64>)> {
+        #[cfg(feature = "dev-capture")]
+        if let Some(surface) = self.lab_screens.get(target) {
+            return Some((surface.paint_filling(radius, faded), None));
+        }
+        if self.bound_machine().as_ref() == Some(target) {
+            if self.display_sleeping {
+                return None;
+            }
+            if self.live(cx)
+                && let Some(surface) = &self.surface
+            {
+                return Some((surface.paint_filling(radius, faded), None));
+            }
+        }
+        match self.seen.get(target)? {
+            Seen::Frame {
+                surface,
+                at_ms,
+                binding,
+                ..
+            } if crate::features::cloud::account::binding_is_current(cx, binding) => {
+                Some((surface.paint_filling(radius, faded), Some(*at_ms)))
+            }
+            _ => None,
         }
     }
 
@@ -1703,6 +1800,67 @@ impl MachineScreen {
     #[cfg(feature = "dev-capture")]
     pub fn open_for_lab(&mut self, cx: &mut Context<Self>) {
         self.show(cx);
+    }
+
+    /// The screen in view stays on its way.
+    #[cfg(feature = "dev-capture")]
+    pub fn connecting_for_lab(&mut self, cx: &mut Context<Self>) {
+        self.session_task = None;
+        self.failure = None;
+        self.phase = StreamPhase::Connecting;
+        cx.notify();
+    }
+
+    /// A still picture stands in for the stream of `target`.
+    #[cfg(feature = "dev-capture")]
+    pub fn show_for_lab(
+        &mut self,
+        target: po_client::application::computers::ConnectionTarget,
+        png: &[u8],
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(picture) = image::load_from_memory(png) else {
+            return;
+        };
+        let mut picture = picture.to_rgba8();
+        let (width, height) = picture.dimensions();
+        for pixel in picture.pixels_mut() {
+            pixel.0.swap(0, 2);
+        }
+        if let Some(surface) =
+            ScreenSurface::from_bgra_frame(po_client::server_access::screen::stream::ScreenFrame {
+                width,
+                height,
+                bgra: picture.into_raw(),
+            })
+        {
+            self.lab_screens.insert(target, surface);
+        }
+        cx.notify();
+    }
+
+    /// The picture kept of `target` from three hours ago.
+    #[cfg(any(test, feature = "dev-capture"))]
+    pub fn lab_last(
+        &mut self,
+        target: po_client::application::computers::ConnectionTarget,
+        png: &[u8],
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx)
+            && let Some(surface) = ScreenSurface::from_png(png)
+        {
+            self.seen.insert(
+                target,
+                Seen::Frame {
+                    surface,
+                    at_ms: crate::clock::now_ms() - 3 * 60 * 60 * 1_000,
+                    binding,
+                    display_id: None,
+                },
+            );
+            cx.notify();
+        }
     }
 
     #[cfg(feature = "dev-capture")]

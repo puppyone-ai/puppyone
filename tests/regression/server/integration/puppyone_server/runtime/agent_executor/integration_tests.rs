@@ -2499,6 +2499,10 @@ fn server_catalog_summary_refresh_and_invalidation_are_shared_across_principals(
         capabilities
     };
     let summary = list(&local, AgentCatalogMode::Summary, false);
+    assert!(
+        discoveries.lock().unwrap().is_empty(),
+        "cold summary ran a CLI"
+    );
     assert!(summary.providers.is_empty());
     let entries = summary.agent_list.unwrap();
     assert_eq!(entries.len(), 2);
@@ -2516,15 +2520,17 @@ fn server_catalog_summary_refresh_and_invalidation_are_shared_across_principals(
     list(&local, AgentCatalogMode::Summary, true);
     assert!(changes.has_changed().unwrap());
     assert!(
+        discoveries.lock().unwrap().is_empty(),
+        "rescanning installations ran a CLI"
+    );
+    list(&peer, AgentCatalogMode::Detailed, false);
+    assert!(
         discoveries
             .lock()
             .unwrap()
             .iter()
             .any(|(_, refresh)| *refresh)
     );
-    discoveries.lock().unwrap().clear();
-    list(&peer, AgentCatalogMode::Detailed, false);
-    assert!(!discoveries.lock().unwrap().is_empty());
     runtime().block_on(engine.shutdown());
 }
 

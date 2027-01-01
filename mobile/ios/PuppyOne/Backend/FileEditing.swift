@@ -5,38 +5,42 @@ extension MobileFileWatch: FileWatch {}
 extension CoreBackend {
     var fileAccount: String? { core?.fileAccountScope() }
 
-    func fileGrants() -> (read: Set<String>, write: Set<String>) {
-        personal.fileGrants()
-    }
-
-    func preview(computerId: String, path: [String]) async throws -> MobileFilePreview {
+    func client(for target: MachineTarget) throws -> Mobile {
         guard let core else { throw MobileError.Configuration }
-        if computerId.hasPrefix("device:") {
-            let folder = try personal.folder(computerId, path.first)
-            return try await folder.filePreview(path: path.dropFirst().joined(separator: "/"))
+        guard targets[target.id] == target else {
+            throw MobileError.Failed(reason: String(localized: "Computer access changed."))
         }
-        return try await core.filePreview(computerId: computerId, path: path.joined(separator: "/"))
+        return core
     }
 
-    func watchFile(computerId: String, path: [String]) async throws -> any FileWatch {
-        guard let core else { throw MobileError.Configuration }
-        if computerId.hasPrefix("device:") {
-            let folder = try personal.folder(computerId, path.first)
-            return try await folder.watchFile(path: path.dropFirst().joined(separator: "/"))
+    func preview(_ file: FileLocation) async throws -> MobileFilePreview {
+        let core = try client(for: file.target)
+        if file.target.kind == .device {
+            let folder = try personal.folder(for: file)
+            return try await folder.filePreview(path: file.relativePath)
         }
-        return try await core.watchFile(computerId: computerId, path: path.joined(separator: "/"))
+        return try await core.filePreview(target: file.target, path: file.relativePath)
     }
 
-    func edit(computerId: String, path: [String]) async throws -> FileWriter {
-        guard let core else { throw MobileError.Configuration }
+    func watchFile(_ file: FileLocation) async throws -> any FileWatch {
+        let core = try client(for: file.target)
+        if file.target.kind == .device {
+            let folder = try personal.folder(for: file)
+            return try await folder.watchFile(path: file.relativePath)
+        }
+        return try await core.watchFile(target: file.target, path: file.relativePath)
+    }
+
+    func edit(_ file: FileLocation) async throws -> FileWriter {
+        let core = try client(for: file.target)
         let opened: OpenFileEdit
-        if computerId.hasPrefix("device:") {
-            let folder = try personal.folder(computerId, path.first)
-            opened = try await folder.editFile(path: path.dropFirst().joined(separator: "/"))
+        if file.target.kind == .device {
+            let folder = try personal.folder(for: file, writing: true)
+            opened = try await folder.editFile(path: file.relativePath)
         } else {
-            opened = try await core.editFile(computerId: computerId, path: path.joined(separator: "/"))
+            opened = try await core.editFile(target: file.target, path: file.relativePath)
         }
-        return FileWriter(base: opened.text) { base, text in
+        return FileWriter(base: opened.text, maxBytes: opened.maxBytes) { base, text in
             try await opened.handle.save(base: base, text: text)
         }
     }

@@ -9,6 +9,7 @@ use crate::agent::tooling::connections::runtime_discovery_cache::{
     CacheOptions, CachedRuntimeDiscovery,
 };
 use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::tooling::connections::probes::bounded_probe_command::create_probe_environment_for_platform;
 use crate::agent::tooling::discovery::executable_discovery_port::ReadEnvironment;
 use crate::agent::transports::bounded_process_probe::ProbeRunner;
 use crate::agent::transports::executable_discovery::{
@@ -113,7 +114,25 @@ pub fn create_work_buddy_discovery(
 }
 
 /// `workBuddyProbeEnvironment(environment)`.
-fn work_buddy_probe_environment(mut environment: EnvMap) -> EnvMap {
+fn work_buddy_probe_environment(base: &EnvMap, platform: &str) -> EnvMap {
+    let mut environment = create_probe_environment_for_platform(base, platform);
+    // The verified Windows bundle is an Electron host running its CLI as Node.
+    // Losing this override would start the desktop application.
+    for key in [
+        "ELECTRON_RUN_AS_NODE",
+        WORKBUDDY_LITE_WB_ENV,
+        "WORKBUDDY_CONFIG_DIR",
+        "CODEBUDDY_CONFIG_DIR",
+        "CODEBUDDY_INTERNET_ENVIRONMENT",
+        "PUPPYONE_AGENT_BACKEND",
+    ] {
+        if let Some(value) = base.get(key) {
+            environment.insert(key.into(), value.clone());
+        }
+    }
+    for &(key, value) in WORKBUDDY_HOST_ENVIRONMENT {
+        environment.insert(key.into(), value.into());
+    }
     environment.insert("CODEBUDDY_DISABLE_COMPILE_CACHE".into(), "1".into());
     environment
 }
@@ -137,8 +156,8 @@ pub async fn discover_work_buddy_executable(
     discovery.build_environment = Some(Rc::new(move |base, login, homedir, platform| {
         build_work_buddy_environment(&channel, base, login, Some(homedir), platform)
     }));
-    discovery.build_probe_environment = Some(Rc::new(|environment, _, _, _| {
-        Box::pin(async move { Ok(work_buddy_probe_environment(environment)) })
+    discovery.build_probe_environment = Some(Rc::new(|environment, _, _, platform| {
+        Box::pin(async move { Ok(work_buddy_probe_environment(&environment, &platform)) })
     }));
     let result = match options.discover.as_ref() {
         Some(discover) => discover(discovery).await?,
@@ -177,7 +196,13 @@ pub async fn discover_work_buddy_executable(
         let run = BoundedRun {
             file: executable_path.to_string(),
             args,
-            env: work_buddy_probe_environment(runtime_env),
+            env: work_buddy_probe_environment(
+                &runtime_env,
+                options
+                    .platform
+                    .as_deref()
+                    .unwrap_or(crate::agent::transports::bounded_process_probe::node_platform()),
+            ),
             timeout_ms: limits::ACP_PROBE_TIMEOUT_MS,
             max_bytes: limits::ACP_PROBE_MAX_BYTES,
             label: format!("{} ACP", channel.display_name),

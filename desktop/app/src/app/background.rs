@@ -1,26 +1,40 @@
 //! Process-owned desktop controls. Windows may all go away while the local
 //! server link, preferences and system menu remain alive.
-use super::{Command, windows};
+mod glyphs;
+mod menu;
+pub(in crate::app) mod overview;
+pub(in crate::app) mod visit;
+
+pub(in crate::app) use overview::{Chat, Device, Thread};
+
+use super::windows;
 use crate::{
-    features::{cloud::account, computers},
+    features::{
+        cloud::{self, account},
+        computers, flags,
+        settings::PreferencesStore,
+    },
     localization::t as tr,
-    platform::tray::{Action, Badge, Menu, Row, Tray},
+    platform::tray::{Action, Menu, Tray},
 };
 use gpui::*;
+use overview::Overview;
 use std::time::Duration;
+use visit::{Target, visit};
 
-#[derive(Clone, Copy)]
-struct Login {
-    enabled: bool,
-    desktop: bool,
-}
+/// An Agent at work changes something many times a second.
+const SETTLE: Duration = Duration::from_millis(250);
 
 struct Background {
     tray: Tray,
     menu: Menu,
-    tasks_running: bool,
-    login: Option<Login>,
-    login_error: Option<&'static str>,
+    /// What the menu was made from. With every window closed it is also the
+    /// only record of what their chats left for the user.
+    overview: Overview,
+    /// Whose chats and computers those are.
+    account: Option<String>,
+    glyphs: glyphs::Glyphs,
+    refreshing: Option<Task<()>>,
     // Dropping this subscription cancels the requested stop if saving fails.
     shutdown: Option<Subscription>,
 }
@@ -37,28 +51,12 @@ pub fn cancel_quit(cx: &mut App) {
     }
 }
 
-fn login_state() -> Option<Login> {
-    computers::LocalServerConnection::autostart().map(|entry| Login {
-        enabled: entry.enabled(),
-        desktop: entry.starts_desktop(),
-    })
-}
-
-pub fn login_changed(cx: &mut App) {
-    if cx.has_global::<Background>() {
-        let state = cx.global_mut::<Background>();
-        state.login = login_state();
-        state.login_error = None;
-        refresh(cx);
-    }
-}
-
 pub fn install(cx: &mut App) -> bool {
     let prefs = windows::shared_preferences(false, cx);
     let link = computers::local_server(cx);
-    let sessions = computers::local_remote_sessions(cx);
-    let login = login_state();
-    let menu = snapshot(login, None, cx);
+    let overview = overview::without_windows(&Overview::default(), cx);
+    let mut glyphs = glyphs::Glyphs::default();
+    let menu = make(&overview, &mut glyphs, cx);
     let (tx, rx) = async_channel::unbounded();
     let Some(tray) = Tray::install(&menu, tx) else {
         return false;
@@ -66,32 +64,40 @@ pub fn install(cx: &mut App) -> bool {
     cx.set_global(Background {
         tray,
         menu,
-        tasks_running: false,
-        login,
-        login_error: None,
+        overview,
+        account: overview::account(cx),
+        glyphs,
+        refreshing: None,
         shutdown: None,
     });
     // Do not suppress the platform fallback until there is a way back in.
     cx.set_quit_mode(QuitMode::Explicit);
-    cx.observe(&link, |_, cx| refresh(cx)).detach();
-    cx.observe(&sessions, |_, cx| refresh(cx)).detach();
+    cx.observe(&link, |_, cx| changed(cx)).detach();
+    let directory = computers::global(cx);
+    cx.observe(&directory, |_, cx| changed(cx)).detach();
+    let feed = computers::server_status_feed(cx);
+    cx.observe(&feed, |_, cx| changed(cx)).detach();
+    let catalog = cloud::global_catalog(cx);
+    cx.observe(&catalog, |_, cx| changed(cx)).detach();
+    let memberships = cloud::global_machines(cx);
+    cx.observe(&memberships, |_, cx| changed(cx)).detach();
     cx.observe(&prefs, |prefs, cx| {
         if windows::count(cx) == 0 {
             crate::localization::set_current(crate::localization::resolve_preference(
                 &prefs.read(cx).state.locale,
                 crate::platform::environment::system_languages(),
             ));
-            computers::discover(&prefs, false, cx);
+            discover(&prefs, cx);
         }
-        refresh(cx);
+        changed(cx);
     })
     .detach();
     if let Some(account) = account::account(cx) {
         cx.observe(&account, move |_, cx| {
             if windows::count(cx) == 0 {
-                computers::discover(&prefs, false, cx);
+                discover(&prefs, cx);
             }
-            refresh(cx);
+            changed(cx);
         })
         .detach();
     }
@@ -104,150 +110,64 @@ pub fn install(cx: &mut App) -> bool {
     true
 }
 
-/// Bench observations run inside the Shell update. Read all windows only
-/// after that borrow ends, and rebuild native menus only on transitions.
-pub(super) fn tasks_changed(cx: &mut App) {
-    if cx.has_global::<Background>() {
-        cx.defer(|cx| {
-            let running = windows::has_running_sessions(cx);
-            if cx.global::<Background>().tasks_running != running {
-                cx.global_mut::<Background>().tasks_running = running;
-                refresh(cx);
-            }
-        });
+/// Started at login there is no window to ask for the account's computers.
+fn discover(prefs: &Entity<PreferencesStore>, cx: &mut App) {
+    computers::discover(prefs, false, cx);
+    let enabled = flags::cloud_enabled(prefs, cx);
+    cloud::global_catalog(cx).update(cx, |c, cx| c.ensure(enabled, false, cx));
+    cloud::global_machines(cx).update(cx, |m, cx| m.ensure(enabled, true, false, cx));
+}
+
+/// Something the menu shows may have changed. Reads every window, so it waits
+/// until the update that called it is over, and then for the rest of a burst.
+pub(super) fn changed(cx: &mut App) {
+    if cx
+        .try_global::<Background>()
+        .is_none_or(|b| b.refreshing.is_some())
+    {
+        return;
     }
+    let refreshing = cx.spawn(async move |cx| {
+        cx.background_executor().timer(SETTLE).await;
+        cx.update(|cx| {
+            cx.global_mut::<Background>().refreshing = None;
+            refresh(cx);
+        });
+    });
+    cx.global_mut::<Background>().refreshing = Some(refreshing);
 }
 
 fn refresh(cx: &mut App) {
-    let state = cx.global::<Background>();
-    let menu = snapshot(state.login, state.login_error, cx);
+    let account = overview::account(cx);
     let state = cx.global_mut::<Background>();
+    let mut glyphs = std::mem::take(&mut state.glyphs);
+    let mut last = std::mem::take(&mut state.overview);
+    if state.account != account {
+        overview::forget_account(&mut last);
+    }
+    let overview = match overview::from_windows(cx) {
+        Some(overview) => overview,
+        // A window still reading its chats says nothing yet.
+        None => overview::without_windows(&last, cx),
+    };
+    let menu = make(&overview, &mut glyphs, cx);
+    let state = cx.global_mut::<Background>();
+    state.glyphs = glyphs;
+    state.overview = overview;
+    state.account = account;
     if state.menu != menu {
         state.tray.update(&menu);
         state.menu = menu;
     }
 }
 
-fn status_badge(status: Option<&computers::LocalServerStatus>, activity: bool) -> Badge {
-    match status {
-        Some(s) if s.screen_viewing => Badge::Screen,
-        Some(s) if s.paused => Badge::Paused,
-        Some(s) if activity || s.tunnels > 0 || !s.running.is_empty() => Badge::Active,
-        Some(s) if matches!(s.state.as_str(), "online" | "off") => Badge::Idle,
-        _ => Badge::Warning,
-    }
-}
-
-fn snapshot(login: Option<Login>, error: Option<&str>, cx: &mut App) -> Menu {
-    use Row::{Item, Label, Separator};
-    let remote = computers::local_remote_sessions(cx);
-    let running = remote.read(cx).sessions().iter().any(|s| {
-        matches!(
-            s.state.as_str(),
-            "running" | "needs_answer" | "needs_approval"
-        )
-    });
-    let link = computers::read_link(cx).unwrap();
-    let status = link.live_status();
-    let recent = link
-        .recent_file
-        .filter(|(_, at)| at.elapsed() < Duration::from_secs(3));
-    let badge = status_badge(status, running || recent.is_some());
-    let text = status.map_or_else(
-        || tr("hosts.settings.statusUnavailable"),
-        |s| computers::connection_status(Some(s)),
-    );
-    let mut rows = vec![Label(format!("PuppyOne  ·  {text}"))];
-    let detail = match badge {
-        Badge::Screen => Some(tr("native.tray.screen")),
-        Badge::Active => Some(tr(match recent {
-            Some((true, _)) => "native.tray.write",
-            Some((false, _)) => "native.tray.read",
-            None => "native.tray.active",
-        })),
-        _ => None,
+fn make(overview: &Overview, glyphs: &mut glyphs::Glyphs, cx: &App) -> Menu {
+    let link = computers::read_link(cx);
+    let access = menu::Access {
+        status: link.and_then(|l| l.live_status()),
+        may_share: link.is_some_and(|l| l.may_share(cx)),
     };
-    if let Some(detail) = detail {
-        rows.push(Label(detail.into()));
-    }
-    if cx
-        .try_global::<Background>()
-        .is_some_and(|b| b.tasks_running)
-    {
-        rows.push(Label(tr("native.tray.tasks").into()));
-    }
-    rows.extend([
-        Separator,
-        Item(tr("native.tray.open").into(), Action::Open, false),
-        Item(
-            tr("puppytwo.sidebar.newChat").into(),
-            Action::NewChat,
-            false,
-        ),
-        Item(
-            format!("{}…", tr("puppytwo.inspector.settings")),
-            Action::Settings,
-            false,
-        ),
-        Separator,
-    ]);
-    if let Some(s) = status {
-        if s.paused && link.may_share(cx) {
-            rows.push(Item(
-                tr("native.tray.resume").into(),
-                Action::Pause(false),
-                false,
-            ));
-        } else if !s.paused && matches!(s.state.as_str(), "online" | "connecting" | "offline") {
-            rows.push(Item(
-                tr("native.tray.pause").into(),
-                Action::Pause(true),
-                false,
-            ));
-        }
-    }
-    if let Some(prefs) = windows::preferences(cx) {
-        let prefs = prefs.read(cx);
-        if prefs.loaded && prefs.error.is_none() {
-            let on = prefs.state.run_in_background;
-            rows.push(Item(
-                tr("native.tray.background").into(),
-                Action::Background(!on),
-                on,
-            ));
-        }
-    }
-    if let Some(login) = login {
-        let label = if login.desktop {
-            "native.tray.login"
-        } else {
-            "hosts.settings.startAtLogin"
-        };
-        rows.push(Item(
-            tr(label).into(),
-            Action::Login(!login.enabled),
-            login.enabled,
-        ));
-    }
-    if let Some(error) = error {
-        rows.push(Label(tr(error).into()));
-    }
-    rows.extend([
-        Separator,
-        Item(tr("native.tray.quit").into(), Action::Quit, false),
-    ]);
-    if status.is_some() {
-        rows.push(Item(
-            format!("{}…", tr("native.tray.stop")),
-            Action::StopAndQuit,
-            false,
-        ));
-    }
-    Menu {
-        tooltip: format!("PuppyOne · {}", detail.unwrap_or(text)),
-        badge,
-        rows,
-    }
+    menu::menu(overview, access, &mut |agent| glyphs.get(agent))
 }
 
 fn dispatch(action: Action, cx: &mut App) {
@@ -256,72 +176,57 @@ fn dispatch(action: Action, cx: &mut App) {
     }
     match action {
         Action::Open => windows::reveal_or_create(cx),
-        Action::Settings | Action::NewChat => {
-            let command = if action == Action::Settings {
-                Command::Settings
-            } else {
-                Command::NewThread
-            };
-            windows::workspace_command(command, cx);
+        Action::NewChat => visit(Target::NewChat, cx),
+        Action::Settings => visit(Target::Settings, cx),
+        Action::Chat(card) => {
+            let chats = &cx.global::<Background>().overview.chats;
+            let thread = chats.iter().find(|c| c.card == card).and_then(Chat::id);
+            visit(Target::Chat { card, thread }, cx);
         }
+        Action::Device(key, action) => visit(Target::Device(key, action), cx),
+        Action::Phone => visit(Target::Phone, cx),
         Action::Pause(on) => {
             computers::local_server(cx).update(cx, |link, cx| link.set_paused(on, cx));
         }
-        Action::Background(on) => {
-            if !on && windows::count(cx) == 0 {
-                windows::reveal_or_create(cx);
-            }
-            if let Some(prefs) = windows::preferences(cx) {
-                prefs.update(cx, |s, cx| s.change(|p| p.run_in_background = on, cx));
-            }
-        }
-        Action::Login(on) => {
-            if let Some(entry) = computers::LocalServerConnection::autostart() {
-                let error = computers::start_at_login(&entry, on);
-                let state = cx.global_mut::<Background>();
-                state.login = login_state();
-                state.login_error = error;
-                refresh(cx);
-            }
-        }
         Action::Quit => windows::quit_all(cx),
-        Action::StopAndQuit => {
-            windows::reveal_or_create(cx);
-            let Some((handle, _)) = windows::active(cx) else {
-                return;
-            };
-            let Ok(answer) = handle.update(cx, |_, w, cx| {
-                w.prompt(
-                    PromptLevel::Warning,
-                    tr("native.tray.stop"),
-                    Some(tr("native.tray.warning")),
-                    &[
-                        PromptButton::new(tr("common.action.cancel")),
-                        PromptButton::new(tr("native.tray.stop")),
-                    ],
-                    cx,
-                )
-            }) else {
-                return;
-            };
-            cx.spawn(async move |cx| {
-                if matches!(answer.await, Ok(1)) {
-                    cx.update(|cx| {
-                        if windows::quitting(cx) {
-                            return;
-                        }
-                        let Some(stop) = computers::LocalServerConnection::shutdown_on_quit(cx)
-                        else {
-                            return;
-                        };
-                        cx.global_mut::<Background>().shutdown = Some(stop);
-                        windows::quit_all(cx);
-                    });
-                }
-            })
-            .detach();
-        }
+        Action::StopAndQuit => stop_and_quit(cx),
     }
+}
+
+fn stop_and_quit(cx: &mut App) {
+    windows::reveal_or_create(cx);
+    let Some((handle, _)) = windows::active(cx) else {
+        return;
+    };
+    let Ok(answer) = handle.update(cx, |_, w, cx| {
+        w.prompt(
+            PromptLevel::Warning,
+            tr("native.tray.stop"),
+            Some(tr("native.tray.warning")),
+            &[
+                PromptButton::new(tr("common.action.cancel")),
+                PromptButton::new(tr("native.tray.stop")),
+            ],
+            cx,
+        )
+    }) else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        if matches!(answer.await, Ok(1)) {
+            cx.update(|cx| {
+                if windows::quitting(cx) {
+                    return;
+                }
+                let Some(stop) = computers::LocalServerConnection::shutdown_on_quit(cx) else {
+                    return;
+                };
+                cx.global_mut::<Background>().shutdown = Some(stop);
+                windows::quit_all(cx);
+            });
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]

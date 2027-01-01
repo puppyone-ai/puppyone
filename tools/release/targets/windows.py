@@ -329,6 +329,8 @@ def package(args):
         policy,
         require_pdfium=args.channel in identity.PUBLISHED_CHANNELS,
     )
+    import system_packages
+    drivers = system_packages.stage_driver(stage_dir, stage_dir / 'resources', f'win-{arch}')
     import native_ui
     native_ui.stage(target, stamps, stage_dir, skip_build=args.skip_build)
     if args.channel in identity.PUBLISHED_CHANNELS:
@@ -337,7 +339,10 @@ def package(args):
     if signing['signing']:
         sign_binary(stage_dir / EXECUTABLE, signing['signing'])
         sign_binary(stage_dir / 'puppyone.exe', signing['signing'])
+        for driver in drivers:
+            sign_binary(driver, signing['signing'])
 
+    system_packages.receipt(drivers, stage_dir / 'resources')
     portable = archive_zip(stage_dir, portable_zip)
     nsi_script = render_nsis(
         nsi_script_path,

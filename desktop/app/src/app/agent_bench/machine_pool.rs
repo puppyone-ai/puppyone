@@ -53,7 +53,23 @@ pub(crate) enum ConnectionState {
         generation: u64,
     },
     Live,
-    Failed(String),
+    Failed(CloudFailure),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CloudFailure {
+    pub code: &'static str,
+    pub message: String,
+}
+
+#[cfg(test)]
+impl From<&str> for CloudFailure {
+    fn from(message: &str) -> Self {
+        Self {
+            code: "workspace-open-failed",
+            message: message.to_owned(),
+        }
+    }
 }
 
 /// Multi-machine Cloud Computer runtime pool with explicit per-machine
@@ -63,6 +79,7 @@ pub(crate) struct MachinePool {
     chats: CloudComputerChats,
     states: HashMap<String, ConnectionState>,
     boot_stages: HashMap<String, po_client::cloud_access::opening::BootStage>,
+    #[cfg(test)]
     next_generation: u64,
 }
 
@@ -70,6 +87,7 @@ impl MachinePool {
     /// Transitions `project_id` into `Connecting { generation }` unless it is
     /// already `Live` in this pool (in which case it returns the current live
     /// generation with zero teardown). Never disturbs any other Cloud Machine.
+    #[cfg(test)]
     pub(crate) fn begin_connect(&mut self, project_id: &str) -> u64 {
         if self.is_live(project_id) {
             return self.next_generation;
@@ -134,7 +152,7 @@ impl MachinePool {
     }
 
     /// Marks `project_id` as failed if it is not already `Live` in the pool.
-    pub(crate) fn mark_failed(&mut self, project_id: &str, reason: impl Into<String>) {
+    pub(crate) fn mark_failed(&mut self, project_id: &str, reason: impl Into<CloudFailure>) {
         if self.is_live(project_id) {
             return;
         }
@@ -159,15 +177,36 @@ impl MachinePool {
         }
     }
 
-    /// Cancels all in-flight `Connecting` attempts (e.g. when returning to
-    /// `This Mac` before a Cloud handshake completes), preserving `Live` ones.
-    pub(crate) fn cancel_all_connecting(&mut self) {
-        for (project_id, state) in self.states.iter_mut() {
-            if matches!(state, ConnectionState::Connecting { .. }) {
+    /// Reconcile this window with its file runtime. Completions are routed
+    /// between the pre-poll and post-poll snapshots on the same UI thread.
+    pub(crate) fn reconcile_attempts(&mut self, tasks: &[(String, u64)]) -> bool {
+        let mut changed = false;
+        for (id, state) in &mut self.states {
+            if let ConnectionState::Connecting { generation } = state
+                && !tasks.iter().any(|(p, n)| p == id && n == generation)
+            {
                 *state = ConnectionState::Cold;
-                self.boot_stages.remove(project_id);
+                self.boot_stages.remove(id);
+                changed = true;
             }
         }
+        for (id, generation) in tasks {
+            if !self.is_live(id) && !self.accepts(id, *generation) {
+                self.boot_stages.remove(id);
+                self.states.insert(
+                    id.clone(),
+                    ConnectionState::Connecting {
+                        generation: *generation,
+                    },
+                );
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    pub(crate) fn accepts(&self, id: &str, generation: u64) -> bool {
+        matches!(self.states.get(id), Some(ConnectionState::Connecting { generation: n }) if *n == generation)
     }
 
     pub(crate) fn set_boot_stage(

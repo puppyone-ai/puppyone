@@ -228,6 +228,7 @@ impl AgentSessionLifecycle {
         let mut record_row_written = false;
         let mut record_written_meta = None;
         let mut record_pending_events = Vec::new();
+        let mut record_in_flight = None;
         let persisted = match &retired {
             Some(retired) => {
                 record_backed = retired.state().record_backed;
@@ -375,6 +376,7 @@ impl AgentSessionLifecycle {
             record_row_written = previous.record_row_written;
             record_written_meta = previous.record_written_meta.clone();
             record_pending_events = previous.record_pending_events.clone();
+            record_in_flight = previous.record_in_flight.clone();
         }
         session.set_lease_owner(match &retired {
             Some(old) if old.owner_id != owner_id => old.lease_owner(),
@@ -415,6 +417,7 @@ impl AgentSessionLifecycle {
             state.record_row_written = record_row_written;
             state.record_written_meta = record_written_meta;
             state.record_pending_events = record_pending_events;
+            state.record_in_flight = record_in_flight;
         }
         if let Some(old) = &retired {
             // No await between removing this exact actor and installing its replacement.
@@ -485,7 +488,7 @@ impl AgentSessionLifecycle {
                         && (record_backed || !is_agent_provider_session_unavailable_error(&error))
                 }) {
                     store.add(&old)?;
-                    if !old.state().record_pending_events.is_empty() {
+                    if old.state().record_in_flight.is_some() || !old.state().record_pending_events.is_empty() {
                         self.runtime.journal().persist_soon(&old);
                     }
                 }

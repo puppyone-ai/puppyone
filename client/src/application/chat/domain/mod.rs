@@ -14,6 +14,7 @@ pub mod folding_policy;
 pub mod history_presentation;
 pub mod history_source;
 pub mod history_target;
+pub mod interactions;
 pub mod markdown;
 pub mod markdown_policy;
 pub mod panel_presentation;

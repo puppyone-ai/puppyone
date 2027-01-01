@@ -58,9 +58,11 @@ mod card_mark;
 mod card_row;
 mod computer_access;
 mod customize;
+pub(in crate::app) mod device_presence;
 mod device_stack;
 mod devices;
 pub(super) use devices::device_icon;
+pub(super) use rail::system_icon;
 mod drag;
 mod edges;
 mod group_history;
@@ -108,6 +110,12 @@ pub(in crate::app) enum AgentSidebarEvent {
         folder: String,
         authority: String,
         generation: u64,
+    },
+    /// Another folder for the files on the right.
+    OpenSharedFolder {
+        device: String,
+        folder: String,
+        authority: String,
     },
     /// Select a computer, optionally visiting its settings.
     InspectComputer {
@@ -202,6 +210,10 @@ enum MenuTarget {
     CloudMachine(String),
     RemoteMachine(String),
     RemoteProjects(String),
+    SharedFolders {
+        device: String,
+        open: Option<String>,
+    },
 }
 struct SidebarMenu {
     target: MenuTarget,
@@ -228,8 +240,6 @@ pub(super) struct AgentSidebar {
     templates: Entity<TemplateStore>,
     view: std::sync::Arc<ui_templates::SidebarView>,
     card_skin: std::sync::Arc<ui_templates::Skin>,
-    /// Cloud Project id currently opening in this window (if any).
-    opening_cloud: Option<String>,
     /// Fallback display name for an active hosted Cloud Project not yet in `catalog`.
     active_cloud_name: Option<String>,
     /// Explicit user fold overrides per Cloud Computer id (`true` = folded,
@@ -285,6 +295,7 @@ impl AgentSidebar {
         sidebar: &Entity<super::right_sidebar::RightSidebar>,
         cx: &mut Context<Self>,
     ) {
+        self.local_phone = sidebar.read(cx).has_local_phone(cx);
         cx.observe(sidebar, |s, sb, cx| {
             let attached = sb.read(cx).has_local_phone(cx);
             if s.local_phone != attached {
@@ -327,6 +338,17 @@ impl AgentSidebar {
         let computers = crate::features::cloud::global_computer_agents(cx);
         cx.observe(&computers, |s, _, cx| s.mark_dirty(cx)).detach();
         let cloud_machines = crate::features::cloud::global_machines(cx);
+        cx.subscribe(&cloud_machines, |s, _, _: &crate::features::cloud::OrganizationSwitched, cx| {
+            s.history = None;
+            s.renaming = None;
+            s.access = None;
+            s.arrived_machine = None;
+            s.drag = Default::default();
+            s.search_open = false;
+            s.search.update(cx, |input, cx| input.clear(cx));
+            s.mark_dirty(cx);
+        })
+        .detach();
         cx.observe(&cloud_machines, |s, _, cx| {
             s.menu = None;
             s.customizing = None;
@@ -376,7 +398,6 @@ impl AgentSidebar {
             card_skin: ui_templates::official(),
             templates,
             view,
-            opening_cloud: None,
             active_cloud_name: None,
             cloud_folded: HashMap::new(),
             remote_folded: HashMap::new(),
@@ -463,16 +484,13 @@ impl AgentSidebar {
             .update(cx, |m, cx| m.ensure(true, true, false, cx));
     }
 
-    /// Updates the sidebar's view of any Cloud Project currently opening or
-    /// active in this window so loading spinners and fallback titles stay live.
-    pub fn set_cloud_context(
+    /// Preserve the active project's title until it appears in the catalog.
+    pub fn set_active_cloud_name(
         &mut self,
-        opening_cloud: Option<String>,
         active_cloud_name: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.opening_cloud != opening_cloud || self.active_cloud_name != active_cloud_name {
-            self.opening_cloud = opening_cloud;
+        if self.active_cloud_name != active_cloud_name {
             self.active_cloud_name = active_cloud_name;
             self.mark_dirty(cx);
         }
@@ -877,7 +895,7 @@ impl AgentSidebar {
         Self::styled_status_mark(mark, id, size, None)
     }
 
-    fn styled_status_mark(mark: Mark, id: &str, size: f32, ink: Option<Rgba>) -> AnyElement {
+    pub(in crate::app) fn styled_status_mark(mark: Mark, id: &str, size: f32, ink: Option<Rgba>) -> AnyElement {
         let kind = match mark {
             Mark::Running => SidebarStatusKind::Running,
             Mark::Waiting => SidebarStatusKind::Waiting,
@@ -1563,7 +1581,11 @@ impl AgentSidebar {
                 }
             }
             MenuTarget::RemoteProjects(device) => {
-                menu = self.project_menu(menu, device, s, cx)?;
+                let selected = s.selected_remote_folder(device);
+                menu = self.project_menu(menu, device, selected, false, cx)?;
+            }
+            MenuTarget::SharedFolders { device, open } => {
+                menu = self.project_menu(menu, device, open.clone(), true, cx)?;
             }
             MenuTarget::RemoteMachine(device_id) => {
                 let muted = crate::features::computers::read_status_feed(cx)

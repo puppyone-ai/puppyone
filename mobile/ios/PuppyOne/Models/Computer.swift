@@ -9,14 +9,6 @@ struct AgentKind: RawRepresentable, CaseIterable, Identifiable, Hashable, Sendab
         self.rawValue = rawValue
     }
     init(agentId: String) { rawValue = agentId }
-    init(cloudId: String) {
-        switch cloudId {
-        case "puppyone-agent", "cloud_pi": self = .puppy
-        case "github-copilot": self = .copilot
-        case "claude-code": self = .claude
-        default: self.init(agentId: cloudId)
-        }
-    }
     static let puppy = AgentKind(agentId: "puppy")
     static let claude = AgentKind(agentId: "claude")
     static let codex = AgentKind(agentId: "codex")
@@ -48,7 +40,7 @@ struct ShapeInfo: Decodable, Equatable {
 }
 
 enum ComputerStatus: String, Codable {
-    case unknown, running, online, asleep, offline, waking, restarting, creating
+    case unknown, running, online, asleep, offline, waking, restarting, creating, notCreated, pausing, retained
     var label: String {
         switch self {
         case .unknown: "Status unavailable"
@@ -59,6 +51,9 @@ enum ComputerStatus: String, Codable {
         case .waking: "Waking…"
         case .restarting: "Restarting…"
         case .creating: "Setting up…"
+        case .notCreated: "Not created yet"
+        case .pausing: "Pausing…"
+        case .retained: "Recovery required"
         }
     }
     var isUp: Bool { self == .running || self == .online }
@@ -69,8 +64,9 @@ struct Computer: Decodable, Identifiable, Hashable {
     var name: String
     var shape: String
     var color: String
-    var kind: String          // "local" or "cloud"
+    var kind: String          // Sample data only. Live computers carry a typed target.
     var status: ComputerStatus
+    var computeIssue: String? = nil
     var size: String?
     var region: String?
     var hw: String?
@@ -78,10 +74,19 @@ struct Computer: Decodable, Identifiable, Hashable {
     // Granted folders use stable IDs; sample folders already have display names.
     var folders: [String]
     var folderLabels: [String: String] = [:]
+    var target: MachineTarget?
+    var agentAdmissions: [String: String] = [:]
+    var readAdmissions: [String: String] = [:]
+    var writeAdmissions: [String: String] = [:]
     var registration: String?
     var entryFolder: String?
     var paused = false
-    var isPersonalComputer: Bool { !isCloud && id.hasPrefix("device:") }
+    var isPersonalComputer: Bool { target.map { $0.kind == .device } ?? (kind == "device") }
+    func chatAdmission(in folder: String?) -> String? {
+        guard let target else { return id }
+        if target.kind == .cloud { return target.admission }
+        return folder.flatMap { agentAdmissions[$0] }
+    }
     var hasScreenRoute: Bool { isCloud || isPersonalComputer }
     var noPaths: Bool { isPersonalComputer && folderLabels.isEmpty }
     var canStartChat: Bool { !isPersonalComputer || (!paused && status.isUp && !folders.isEmpty) }
@@ -111,9 +116,10 @@ struct Computer: Decodable, Identifiable, Hashable {
     var space: String?
     var updated: Date?
 
-    var isCloud: Bool { kind == "cloud" }
+    var isCloud: Bool { target.map { $0.kind == .cloud } ?? (kind == "cloud") }
     var statusText: String {
-        status == .offline ? "Offline · last seen \(seen ?? "a while ago")" : status.label
+        if let computeIssue { return status.label + " · " + computeIssue }
+        return status == .offline ? "Offline · last seen \(seen ?? "a while ago")" : status.label
     }
     enum CodingKeys: String, CodingKey { case id, name, shape, color, kind, status, size, region, hw, seen, folders }
 }
@@ -124,15 +130,5 @@ extension Color {
         if s.hasPrefix("#") { s.removeFirst() }
         let v = UInt64(s, radix: 16) ?? 0x888888
         self.init(.sRGB, red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255, opacity: 1)
-    }
-}
-
-extension Array where Element == SpaceInfo {
-    /// A refresh may invalidate a choice. It cannot retarget an existing operation.
-    func creationDestination(_ selectedId: String?) -> SpaceInfo? {
-        let matches = filter {
-            $0.canCreateProjects && !$0.id.isEmpty && (selectedId == nil || $0.id == selectedId)
-        }
-        return matches.count == 1 ? matches.first : nil
     }
 }

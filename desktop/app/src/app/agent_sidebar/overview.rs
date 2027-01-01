@@ -1,7 +1,25 @@
 //! Project the same authorized set, ordering, names and conversation marks as
 //! the computer rail. No probes, activation, or history reads on navigation.
 use super::*;
-use crate::app::overview::{Activity, Computer};
+use crate::app::{
+    background::{Chat, Device, Thread},
+    overview::{Activity, Computer},
+    right_sidebar::screen_offered,
+};
+use crate::features::agent_bench::SHELL_MARK;
+
+/// `darwin`, `win32` or `linux`, as the computer reported it.
+fn machine_system(machine: &Machine, cx: &App) -> Option<String> {
+    match machine {
+        Machine::Local => Some(po_client::server_access::local::platform().to_owned()),
+        // Every Cloud Computer runs the same image.
+        Machine::Cloud(_) => Some("linux".to_owned()),
+        Machine::Remote(id) => crate::features::computers::current(cx)?
+            .other_device(id)
+            .map(|d| d.platform.clone())
+            .filter(|platform| !platform.is_empty()),
+    }
+}
 
 impl AgentSidebar {
     pub(in crate::app) fn set_overview(
@@ -71,6 +89,30 @@ impl AgentSidebar {
             .any(|m| &m.machine == machine && !m.creating && m.remote_online != Some(false))
     }
 
+    /// Whether `machine` left for good. While its list is being read again, a
+    /// computer the list does not name yet is not gone.
+    pub(in crate::app) fn computer_gone(&self, machine: &Machine, cx: &App) -> bool {
+        use crate::features::flags;
+        let complete = match machine {
+            Machine::Local => return false,
+            _ if crate::app::cloud_authority::account_key(cx).is_none() => true,
+            Machine::Cloud(_) => {
+                !flags::cloud_enabled(&self.preferences, cx)
+                    || self.catalog.read(cx).listing_is_complete(cx)
+            }
+            Machine::Remote(_) => {
+                !flags::personal_computers_available(cx)
+                    || crate::features::computers::current(cx).is_some()
+            }
+        };
+        let s = self.sessions.read(cx);
+        complete
+            && !self
+                .overview_scope(s, &self.visible_cloud_entries(s, cx), cx)
+                .iter()
+                .any(|m| m.machine == *machine)
+    }
+
     pub(in crate::app) fn computers(&self, cx: &App) -> Vec<Computer> {
         let s = self.sessions.read(cx);
         let machines = self.overview_scope(s, &self.visible_cloud_entries(s, cx), cx);
@@ -131,22 +173,111 @@ impl AgentSidebar {
                     activities.sort_by_key(|a| std::cmp::Reverse(a.mark));
                 }
                 activities.truncate(3);
-                let last_active = latest.or_else(|| m.entry.as_ref().and_then(|e| e.updated));
+                let device = m.machine.remote_id().and_then(|id| {
+                    crate::features::computers::current(cx)?.other_device(id)
+                });
+                let system = machine_system(&m.machine, cx);
+                let last_active = latest
+                    .or_else(|| m.entry.as_ref().and_then(|e| e.updated))
+                    .or_else(|| {
+                        let seen = device.filter(|_| m.remote_online == Some(false))?;
+                        let seen = seen.last_seen_at.as_deref()?;
+                        let at = chrono::DateTime::parse_from_rfc3339(seen).ok()?;
+                        Some(at.timestamp_millis())
+                    });
+                let presence = m.presence(s, cx);
+                let away = presence.away();
                 Computer {
+                    presence,
                     machine: m.machine,
                     key: m.key,
                     title: m.display_name,
                     identity: m.identity,
+                    system,
                     offline: m.remote_online == Some(false),
+                    away,
                     creating: m.creating,
                     connecting: m.connecting,
                     // The same signal as the computer's dot in the sidebar.
                     waiting: waiting || m.summary.waiting > 0,
                     activities,
-                    last_active: model::format_compact_time(last_active),
+                    last_active,
                 }
             })
             .collect()
+    }
+
+    /// The system menu lists the same computers, and of their chats the ones
+    /// with a mark, whatever this sidebar groups, folds or searches for.
+    pub(in crate::app) fn system_menu(&self, cx: &App) -> (Vec<Chat>, Vec<Device>) {
+        let s = self.sessions.read(cx);
+        let mut chats = Vec::new();
+        let mut devices = Vec::new();
+        for m in self.overview_scope(s, &self.visible_cloud_entries(s, cx), cx) {
+            let reachable = !m.creating && m.remote_online != Some(false);
+            if reachable {
+                for card in self.overview_cards(s, &m.machine, cx) {
+                    let Some(mark) = s.card_mark(card) else {
+                        continue;
+                    };
+                    let front = s.focused(card).or(card.sessions.first());
+                    let agent = front.and_then(|slot| s.icon_key(slot, cx));
+                    // A server left running in a terminal is nobody's work.
+                    if mark == Mark::Running && agent.as_deref() == Some(SHELL_MARK) {
+                        continue;
+                    }
+                    let shown = self.card_presentation(s, card, cx);
+                    let title = match shown.title.trim() {
+                        "" => tr("hosts.agent.remoteSessionFallback"),
+                        title => title,
+                    };
+                    chats.push(Chat {
+                        card: card.id.clone(),
+                        thread: front.and_then(|slot| slot.thread_id()).map(str::to_owned),
+                        title: title.to_owned(),
+                        place: m.display_name.to_string(),
+                        agent,
+                        mark,
+                        updated_at_ms: shown.updated_at_ms.unwrap_or_default(),
+                        machine: m.machine.clone(),
+                    });
+                }
+            }
+            let files = m.machine.remote_id().is_none_or(|id| {
+                crate::features::computers::current(cx)
+                    .and_then(|c| c.other_device(id))
+                    .is_some_and(|device| device.shared_paths().next().is_some())
+            });
+            let presence = m.presence(s, cx);
+            devices.push(Device {
+                name: m.display_name.to_string(),
+                system: machine_system(&m.machine, cx),
+                note: (!reachable)
+                    .then(|| presence.key())
+                    .or_else(|| presence.away())
+                    .map(tr),
+                reachable,
+                chat: !m.is_remote() || m.remote_can_chat,
+                screen: screen_offered(&m.machine, &self.preferences, cx),
+                files,
+                key: m.key,
+                machine: m.machine,
+            });
+        }
+        (chats, devices)
+    }
+
+    /// The card of a conversation another window, or the status feed, named.
+    pub(in crate::app) fn card_of_thread(&self, (machine, thread): &Thread, cx: &App) -> Option<String> {
+        let s = self.sessions.read(cx);
+        self.overview_cards(s, machine, cx)
+            .into_iter()
+            .find(|card| {
+                card.sessions
+                    .iter()
+                    .any(|slot| slot.thread_id() == Some(thread))
+            })
+            .map(|card| card.id.clone())
     }
 
     /// "2h ago" for a Unix-millisecond time, as the sidebar writes it.

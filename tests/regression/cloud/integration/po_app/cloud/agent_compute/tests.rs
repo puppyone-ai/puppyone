@@ -246,7 +246,7 @@ fn choosing_a_cli_wakes_its_computer_and_offers_the_servers_models(cx: &mut Test
     settle(cx, "status read", |cx| {
         store.read_with(cx, |s, _| {
             s.project(PROJECT)
-                .is_some_and(|p| p.state == ComputerState::Asleep)
+                .is_some_and(|p| matches!(&p.state, ComputerState::Observed(row) if row.power == po_client::application::computers::cloud::ComputeStatus::Asleep))
         })
     });
     assert_eq!(computer.cloud.opened.load(Ordering::SeqCst), 0);

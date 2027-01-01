@@ -1,24 +1,86 @@
 //! Desktop presentation adapter. Test windows use the explicit sample source
 //! instead of launching applications or reading WindowServer content.
-use crate::platform::iphone_mirroring as native;
+use crate::platform::attached_devices::iphone_mirroring as native;
 pub(crate) use native::{
-    Capture, Delivery, Frame, Gesture, Permissions, State, permissions, resume_after_restart,
+    Capture, Delivery, Frame, Gesture, Navigation, Permissions, State, permissions, request_grant,
+    resume_after_restart,
 };
 
 pub(crate) fn available() -> bool {
     !cfg!(test) && native::available()
 }
 
-#[cfg(test)]
+pub(crate) fn phone_shaped(frame: &Frame) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        frame.aperture.phone_shape
+    }
+    #[cfg(not(target_os = "macos"))]
+    match *frame {}
+}
+
+/// A small copy of a frame, cut to the phone's own screen, for the page with
+/// every device while nothing is mirrored. A setup window has none.
+pub(crate) fn still(frame: &Frame) -> Option<super::screen::ScreenSurface> {
+    #[cfg(target_os = "macos")]
+    {
+        const WIDTH: u32 = 360;
+        let area = frame.aperture;
+        if !area.phone_shape {
+            return None;
+        }
+        let (w, h, bgra) =
+            crate::platform::videotoolbox::pixel_buffer_to_pixels(&frame.pixels, true)?;
+        let whole = image::RgbaImage::from_raw(w, h, bgra)?;
+        let phone = image::imageops::crop_imm(
+            &whole,
+            area.left as u32,
+            area.top as u32,
+            area.width as u32,
+            area.height as u32,
+        )
+        .to_image();
+        let height = (WIDTH as u64 * phone.height() as u64 / phone.width().max(1) as u64) as u32;
+        let small = image::imageops::thumbnail(&phone, WIDTH, height.max(1));
+        super::screen::ScreenSurface::from_bgra_frame(crate::platform::screen::ScreenFrame {
+            width: small.width(),
+            height: small.height(),
+            bgra: small.into_raw(),
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    match *frame {}
+}
+
+/// Use the visible screen proportions so the controls stay beside the image
+/// even when the drawer is much wider than the phone.
+pub(crate) fn aspect_ratio(frame: &Frame) -> f32 {
+    #[cfg(target_os = "macos")]
+    {
+        let area = frame.aperture;
+        area.width.max(1) as f32 / area.height.max(1) as f32
+    }
+    #[cfg(not(target_os = "macos"))]
+    match *frame {}
+}
+
+/// A sample phone for tests and captures, which never open the real one.
+#[cfg(any(test, feature = "dev-capture"))]
 pub(crate) struct TestPhone(pub State, pub Option<Frame>);
-#[cfg(test)]
+#[cfg(any(test, feature = "dev-capture"))]
 impl gpui::Global for TestPhone {}
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct TestGestures(pub Vec<Gesture>);
+#[cfg(test)]
+impl gpui::Global for TestGestures {}
 
 // Startup only observes. Entering the phone always checks the live process
 // again, even when the previous snapshot reported both grants.
-#[cfg(test)]
+#[cfg(any(test, feature = "dev-capture"))]
 pub(crate) struct TestGrants(pub Permissions, pub bool);
-#[cfg(test)]
+#[cfg(any(test, feature = "dev-capture"))]
 impl gpui::Global for TestGrants {}
 
 struct Preflight {
@@ -76,6 +138,13 @@ struct Target {
 }
 
 impl Target {
+    fn home_edge(self, p: Point<Pixels>) -> bool {
+        let b = self.screen;
+        self.phone
+            && b.bottom() - p.y <= (b.size.height * 0.04).min(px(22.))
+            && (p.x - b.center().x).abs() < b.size.width * 0.28
+    }
+
     fn hit(self, p: Point<Pixels>) -> bool {
         let b = self.screen;
         if !b.contains(&p) {
@@ -127,6 +196,11 @@ pub(crate) struct Command {
     delta: (f64, f64),
 }
 impl Command {
+    #[cfg(test)]
+    pub fn record(self, cx: &mut gpui::App) {
+        cx.default_global::<TestGestures>().0.push(self.gesture);
+    }
+
     pub fn send(self, capture: &Capture) -> Delivery {
         capture.send(self.generation, self.gesture, self.at, self.delta)
     }
@@ -138,6 +212,31 @@ struct Press {
     start: Point<Pixels>,
     last: Point<Pixels>,
     dragging: bool,
+    started: std::time::Instant,
+    clicks: u8,
+    edge: bool,
+    last_motion: std::time::Instant,
+}
+
+#[derive(Clone, Copy)]
+struct Zoom {
+    scale: f32,
+    offset: Point<f32>,
+    generation: u64,
+}
+
+#[cfg(target_os = "macos")]
+impl Zoom {
+    fn apply(self, screen: Bounds<Pixels>, source: Bounds<Pixels>) -> Bounds<Pixels> {
+        let offset = gpui::point(
+            screen.size.width * self.offset.x,
+            screen.size.height * self.offset.y,
+        );
+        Bounds::new(
+            screen.origin + (source.origin - screen.origin) * self.scale - offset,
+            source.size.map(|dimension| dimension * self.scale),
+        )
+    }
 }
 
 #[derive(Default)]
@@ -145,15 +244,96 @@ pub(crate) struct Pointer {
     painted: Rc<Cell<Option<Target>>>,
     press: Option<Press>,
     scrolling: Option<Target>,
+    hovered: Rc<Cell<bool>>,
+    zoom: Option<Zoom>,
 }
 
 impl Pointer {
-    pub fn down(&mut self, p: Point<Pixels>) -> bool {
+    pub fn navigate(&mut self, action: Navigation) -> Option<Command> {
+        let target = self.painted.get().filter(|t| t.phone)?;
+        self.press = None;
+        self.scrolling = None;
+        Some(target.command(
+            Gesture::Navigate(action),
+            target.screen.center(),
+            Point::default(),
+        ))
+    }
+
+    pub fn swipe(
+        &mut self,
+        (action, generation, x, y): (Navigation, u64, f64, f64),
+    ) -> Option<Command> {
+        let t = self.painted.get()?;
+        if !self.hovered.get()
+            || t.generation != generation
+            || !t.hit(gpui::point(px(x as f32), px(y as f32)))
+        {
+            return None;
+        }
+        self.navigate(action)
+    }
+
+    pub fn zoomed(&self) -> bool {
+        self.zoom.is_some_and(|z| {
+            self.painted
+                .get()
+                .is_some_and(|t| t.generation == z.generation)
+        })
+    }
+
+    pub fn reset_zoom(&mut self) {
+        self.zoom = None;
+        self.press = None;
+        self.scrolling = None;
+    }
+
+    // Pinching magnifies the preview around the cursor. The exact transform
+    // used for painting is also used to map every subsequent click.
+    pub fn pinch(&mut self, e: &gpui::PinchEvent) -> bool {
+        let Some(t) = self.painted.get().filter(|t| t.phone && t.hit(e.position)) else {
+            return false;
+        };
+        if !e.delta.is_finite() || e.delta == 0. {
+            return false;
+        }
+        let old = self
+            .zoom
+            .filter(|z| z.generation == t.generation)
+            .unwrap_or(Zoom {
+                scale: 1.,
+                offset: Point::default(),
+                generation: t.generation,
+            });
+        let scale = (old.scale * (1. + e.delta)).clamp(1., 4.);
+        let ratio = scale / old.scale;
+        let anchor = e.position - t.screen.origin;
+        let axis =
+            |offset: f32, pos: f32| (offset * ratio + pos * (ratio - 1.)).clamp(0., scale - 1.);
+        self.reset_zoom();
+        if scale > 1.001 {
+            self.zoom = Some(Zoom {
+                generation: t.generation,
+                scale,
+                offset: gpui::point(
+                    axis(old.offset.x, anchor.x / t.screen.size.width),
+                    axis(old.offset.y, anchor.y / t.screen.size.height),
+                ),
+            });
+        }
+        true
+    }
+
+    pub fn down(&mut self, p: Point<Pixels>, clicks: usize) -> bool {
         self.press = self.painted.get().filter(|t| t.hit(p)).map(|target| Press {
             target,
             start: p,
             last: p,
             dragging: false,
+            started: std::time::Instant::now(),
+            clicks: if clicks == 2 { 2 } else { 1 },
+            edge: false,
+            last_motion: std::time::Instant::now(),
         });
         self.press.is_some()
     }
@@ -168,6 +348,22 @@ impl Pointer {
             return self.up(None);
         }
         let delta = p - press.last;
+        if !press.dragging
+            && !press.edge
+            && self.zoom.is_none()
+            && press.target.home_edge(press.start)
+            && -delta.y >= px(4.)
+            && -delta.y > delta.x.abs()
+        {
+            press.edge = true;
+        }
+        if press.edge {
+            if delta.x.abs().max(delta.y.abs()) >= px(2.) {
+                press.last = p;
+                press.last_motion = std::time::Instant::now();
+            }
+            return None;
+        }
         let gesture = if press.dragging {
             Gesture::Change
         } else {
@@ -187,6 +383,17 @@ impl Pointer {
             return None;
         }
         let inside = p.filter(|p| press.target.hit(*p));
+        if press.edge {
+            let delta = inside? - press.start;
+            if -delta.y < px(32.) || -delta.y < delta.x.abs() {
+                return None;
+            }
+            return self.navigate(if press.last_motion.elapsed().as_millis() >= 300 {
+                Navigation::Switcher
+            } else {
+                Navigation::Home
+            });
+        }
         let gesture = if press.dragging {
             if inside.is_some() {
                 Gesture::End
@@ -198,7 +405,10 @@ impl Pointer {
             if f32::from(delta.x).hypot(f32::from(delta.y)) >= 4. {
                 return None;
             }
-            Gesture::Tap
+            Gesture::Tap {
+                hold_ms: press.started.elapsed().as_millis().min(u32::MAX as u128) as u32,
+                count: press.clicks,
+            }
         };
         Some(press.target.command(gesture, press.start, Point::default()))
     }
@@ -230,7 +440,14 @@ impl Pointer {
             TouchPhase::Moved if self.scrolling.is_some() => Gesture::Change,
             TouchPhase::Moved => Gesture::Wheel,
         };
-        Some(target.command(gesture, e.position, e.delta.pixel_delta(px(32.))))
+        let mut delta = e.delta.pixel_delta(px(32.));
+        if e.modifiers.shift && delta.x == px(0.) {
+            std::mem::swap(&mut delta.x, &mut delta.y);
+        }
+        if matches!(gesture, Gesture::End | Gesture::Cancel) {
+            delta = Point::default();
+        }
+        Some(target.command(gesture, e.position, delta))
     }
 }
 
@@ -314,13 +531,19 @@ pub(crate) fn surface(
     {
         let frame = frame.clone();
         let painted = _input.painted.clone();
+        let hovered = _input.hovered.clone();
+        let zoom = _input.zoom.filter(|z| z.generation == frame.generation);
         canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let Some(fit) = fit(bounds, frame.aperture, window.scale_factor()) else {
+            |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+            move |bounds, hitbox, window, _| {
+                hovered.set(hitbox.is_hovered(window));
+                let Some(mut fit) = fit(bounds, frame.aperture, window.scale_factor()) else {
                     painted.set(None);
                     return;
                 };
+                if let Some(zoom) = zoom {
+                    fit.source = zoom.apply(fit.screen, fit.source);
+                }
                 painted.set(Some(Target {
                     screen: fit.screen,
                     source: fit.source,

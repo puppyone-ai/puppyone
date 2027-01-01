@@ -7,6 +7,8 @@ use crate::platform::videotoolbox;
 use crate::geometry::Rect;
 use crate::platform::screen::trace::PaintSample;
 use crate::platform::screen::{FramePayload, ScreenFrame};
+#[cfg(target_os = "macos")]
+use gpui::ContentMask;
 use gpui::{App, Bounds, Canvas, Corners, Pixels, RenderImage, canvas, point, px, size};
 use image::{Frame as ImageFrame, RgbaImage};
 use std::sync::Arc;
@@ -88,6 +90,44 @@ impl ScreenSurface {
         )
     }
 
+    /// Fills the element: the middle of the picture, cut to its shape.
+    /// `faded` leaves out the colour where the pixels are an image.
+    pub fn paint_filling(&self, radius: f32, faded: bool) -> Canvas<()> {
+        self.paint_zoomed(1., radius, faded)
+    }
+
+    /// Only the colours of the picture: a few pixels of it, far larger than
+    /// the element so that its edge is never seen.
+    pub fn paint_colours(&self, radius: f32) -> Option<Canvas<()>> {
+        Some(self.still(5)?.paint_zoomed(1.8, radius, false))
+    }
+
+    fn paint_zoomed(&self, zoom: f32, radius: f32, faded: bool) -> Canvas<()> {
+        let surface = self.clone();
+        let dims = self.dims();
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let Some(shown) = cover(bounds, dims) else {
+                    return;
+                };
+                let shown = Bounds::centered_at(shown.center(), shown.size.map(|side| side * zoom));
+                match &surface {
+                    Self::Cpu { image, .. } => {
+                        let corners = Corners::all(px(radius));
+                        let _ = window.paint_image(bounds, shown, corners, image.clone(), 0, faded);
+                    }
+                    #[cfg(target_os = "macos")]
+                    Self::Hardware(buf) => {
+                        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                            window.paint_surface(shown, buf.pixel_buffer());
+                        });
+                    }
+                }
+            },
+        )
+    }
+
     pub fn drop_gpu_resources(self, cx: &mut App) {
         match self {
             Self::Cpu { image, .. } => cx.drop_image(image, None),
@@ -124,6 +164,21 @@ impl ScreenSurface {
         Some(Self::Cpu {
             image: Arc::new(RenderImage::new(vec![ImageFrame::new(small)])),
             dims: (sw, sh),
+        })
+    }
+
+    /// A picture `encode_png` wrote.
+    pub fn from_png(bytes: &[u8]) -> Option<Self> {
+        let mut rgba = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+            .ok()?
+            .into_rgba8();
+        for pixel in rgba.chunks_exact_mut(4) {
+            pixel.swap(0, 2); // RGBA -> BGRA
+        }
+        let dims = rgba.dimensions();
+        Some(Self::Cpu {
+            image: Arc::new(RenderImage::new(vec![ImageFrame::new(rgba)])),
+            dims,
         })
     }
 
@@ -219,13 +274,26 @@ impl ScreenSurface {
 }
 
 /// `frame` shown whole inside `bounds`, centred.
-fn contain(bounds: Bounds<Pixels>, (fw, fh): (u32, u32)) -> Option<Bounds<Pixels>> {
+pub(crate) fn contain(bounds: Bounds<Pixels>, frame: (u32, u32)) -> Option<Bounds<Pixels>> {
+    fitted(bounds, frame, f32::min)
+}
+
+/// `frame` large enough to leave nothing of `bounds` empty, centred.
+fn cover(bounds: Bounds<Pixels>, frame: (u32, u32)) -> Option<Bounds<Pixels>> {
+    fitted(bounds, frame, f32::max)
+}
+
+fn fitted(
+    bounds: Bounds<Pixels>,
+    (fw, fh): (u32, u32),
+    pick: fn(f32, f32) -> f32,
+) -> Option<Bounds<Pixels>> {
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let (fw, fh) = (fw as f32, fh as f32);
     if fw <= 0. || fh <= 0. || w <= 0. || h <= 0. {
         return None;
     }
-    let scale = (w / fw).min(h / fh);
+    let scale = pick(w / fw, h / fh);
     let size = size(px(fw * scale), px(fh * scale));
     Some(Bounds {
         origin: point(

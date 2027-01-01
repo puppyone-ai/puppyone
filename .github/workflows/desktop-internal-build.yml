@@ -891,3 +891,11 @@ jobs:
         run: |
           [[ -n "$MAC_TAG" && "$MAC_TAG" == "$WINDOWS_TAG" && "$MAC_TAG" == "$LINUX_TAG" ]]
           echo "### $MAC_TAG · $GITHUB_SHA · all three installations, live checks and distribution passed" >> "$GITHUB_STEP_SUMMARY"
+
+  testflight:
+    needs: [build, promotion-ready]
+    if: inputs.publish_release && vars.IOS_TESTFLIGHT_ENABLED == 'true'
+    uses: ./.github/workflows/ios-testflight.yml
+    with:
+      channel: internal
+      internal_tag: ${{ needs.build.outputs.release_tag }}

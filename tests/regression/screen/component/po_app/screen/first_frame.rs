@@ -6,7 +6,7 @@ use crate::features::cloud::account;
 use gpui::{AppContext, TestAppContext};
 use std::sync::Arc;
 
-async fn wait_for_account(cx: &mut TestAppContext, expected: Status) {
+pub(super) async fn wait_for_account(cx: &mut TestAppContext, expected: Status) {
     let account = cx.read(account::account).expect("screen account installed");
     cx.condition(&account, |state, _| {
         state

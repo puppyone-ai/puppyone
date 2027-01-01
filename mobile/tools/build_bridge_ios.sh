@@ -3,8 +3,10 @@
 #   ios/Bridge/PuppyCore.xcframework   (static library + C header + module map)
 #   ios/PuppyOne/Generated/po_mobile.swift
 #   ios/PuppyOne/Resources/desktop-cloud.json   (the same endpoints desktop uses)
-# Usage: mobile/tools/build_bridge_ios.sh [--device] [--release]
+#   ios/Bridge/Version.xcconfig        (shared product version)
+# Usage: mobile/tools/build_bridge_ios.sh [--device|--device-only] [--release]
 #   default: simulator only (aarch64-apple-ios-sim), debug.
+#   --device adds iPhones to the simulator build. TestFlight only needs iPhones.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -20,7 +22,8 @@ CARGO_PROFILE=()
 TARGETS=(aarch64-apple-ios-sim)
 for arg in "$@"; do
   case "$arg" in
-    --device) TARGETS+=(aarch64-apple-ios) ;;
+    --device) TARGETS=(aarch64-apple-ios-sim aarch64-apple-ios) ;;
+    --device-only) TARGETS=(aarch64-apple-ios) ;;
     --release) PROFILE=release; CARGO_PROFILE=(--release) ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
@@ -28,12 +31,13 @@ done
 
 cd "$ROOT"
 for target in "${TARGETS[@]}"; do
-  cargo build -p po-mobile --lib --target "$target" ${CARGO_PROFILE[@]+"${CARGO_PROFILE[@]}"}
+  cargo build --locked -p po-mobile --lib --target "$target" ${CARGO_PROFILE[@]+"${CARGO_PROFILE[@]}"}
 done
 
 GEN="$(mktemp -d)"
-cargo run -q -p po-mobile-bindgen --bin uniffi-bindgen -- generate \
-  --library "$TARGET_DIR/aarch64-apple-ios-sim/$PROFILE/libpo_mobile.a" \
+trap 'rm -rf "$GEN"' EXIT
+cargo run --locked -q -p po-mobile-bindgen --bin uniffi-bindgen -- generate \
+  --library "$TARGET_DIR/${TARGETS[0]}/$PROFILE/libpo_mobile.a" \
   --language swift --no-format --out-dir "$GEN"
 
 HEADERS="$GEN/include"
@@ -49,6 +53,9 @@ for target in "${TARGETS[@]}"; do
   ARGS+=(-library "$TARGET_DIR/$target/$PROFILE/libpo_mobile.a" -headers "$HEADERS")
 done
 xcodebuild -create-xcframework "${ARGS[@]}" -output "$BRIDGE/PuppyCore.xcframework" >/dev/null
+
+# Share the desktop base version with both the iPhone app and its extension.
+python3 -B tools/release/ios_testflight.py version > "$BRIDGE/Version.xcconfig"
 
 mkdir -p "$MOBILE/ios/PuppyOne/Generated"
 cp "$GEN/po_mobile.swift" "$MOBILE/ios/PuppyOne/Generated/po_mobile.swift"

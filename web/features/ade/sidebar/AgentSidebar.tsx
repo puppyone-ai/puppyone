@@ -9,7 +9,7 @@ import type { ComputerTarget } from '../computer/useComputerTarget';
 import { usePersonal } from '../personal/navigation';
 import { SidebarScroll } from './SidebarScroll';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { LayoutGrid, Plus, Search, SquarePen, X } from 'lucide-react';
 import { useWorkspacePreferences } from '@/lib/workspacePreferences';
 import { isCardListed } from '../store/libraryStore';
@@ -467,7 +467,7 @@ export function AgentSidebar({ target }: { target: ComputerTarget | null }) {
     library,
     pool,
     machines,
-    libraryState, homeState,
+    libraryState, homeState, currentOrg,
   } = useAdeRuntime();
   const { unavailableCloud = [] } = usePersonal();
   const personal = target?.kind === 'personal';
@@ -493,6 +493,27 @@ export function AgentSidebar({ target }: { target: ComputerTarget | null }) {
   );
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollRafRef = useRef<number>(0);
+
+  // Keep the footer and its focus stable. Nothing attached to a row in
+  // the previous workspace may survive into the next paint.
+  const organization = currentOrg?.id;
+  const previousOrganization = useRef(organization);
+  useLayoutEffect(() => {
+    if (previousOrganization.current === organization) return;
+    previousOrganization.current = organization;
+    closeSearch();
+    setMenu(null);
+    setAccountMenuOpen(false);
+    setShareTarget(null);
+    setCustomize(null);
+    setRenamingId(null);
+    setRenameDraft('');
+    setAddToChat(null);
+    setDragCardId(null);
+    setDropTarget(null);
+    setPinnedHeader(null);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [organization, closeSearch]);
 
   const dismissTopLayer = useCallback(() => {
     if (menu || accountMenuOpen) {

@@ -56,11 +56,24 @@ impl AgentSidebar {
         self.open_menu(MenuTarget::RemoteProjects(device.to_owned()), at, cx);
     }
 
+    /// The same folders, for the files on the right. The chat stays.
+    pub(in crate::app) fn show_shared_folders(
+        &mut self,
+        device: &str,
+        open: Option<String>,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let device = device.to_owned();
+        self.open_menu(MenuTarget::SharedFolders { device, open }, at, cx);
+    }
+
     pub(super) fn project_menu(
         &self,
         mut menu: Menu,
         device: &str,
-        sessions: &Sessions,
+        selected: Option<String>,
+        files: bool,
         cx: &Context<Self>,
     ) -> Option<Menu> {
         let authority = crate::app::cloud_authority::account_key(cx)?;
@@ -68,8 +81,7 @@ impl AgentSidebar {
         let host = catalog
             .other_device(device)
             .filter(|d| catalog.reachable(d, cx))?;
-        let generation = sessions.context().generation();
-        let selected = sessions.selected_remote_folder(device);
+        let generation = self.sessions.read(cx).context().generation();
         let mut projects: Vec<_> = host.readable_projects().collect();
         projects.sort_by_cached_key(|p| (!p.is_home, p.name.to_lowercase(), p.id.clone()));
         menu = menu
@@ -96,11 +108,21 @@ impl AgentSidebar {
                     .on_click(move |_, cx| {
                         let _ = weak.update(cx, |s, cx| {
                             s.menu = None;
-                            cx.emit(AgentSidebarEvent::OpenRemoteProject {
-                                device: device.clone(),
-                                folder: folder.clone(),
-                                authority: authority.clone(),
-                                generation,
+                            let (device, folder) = (device.clone(), folder.clone());
+                            let authority = authority.clone();
+                            cx.emit(if files {
+                                AgentSidebarEvent::OpenSharedFolder {
+                                    device,
+                                    folder,
+                                    authority,
+                                }
+                            } else {
+                                AgentSidebarEvent::OpenRemoteProject {
+                                    device,
+                                    folder,
+                                    authority,
+                                    generation,
+                                }
                             });
                             cx.notify();
                         });

@@ -1,7 +1,7 @@
 'use client';
 
 import { accountEnvironment } from '@/client/application/preferences';
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import {
   getOrganizations,
   getMembers,
@@ -81,8 +81,9 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
   }, [currentOrgId, storageKey, userId, selection, session, isOrgsLoading, orgsError]);
 
   const switchOrg = useCallback((orgId: string) => {
-    if (userId && orgId && orgs.some(org => org.id === orgId)) setSelection({ userId, orgId });
-  }, [orgs, userId]);
+    if (!userId || !orgId || orgId === currentOrgId || !orgs.some(org => org.id === orgId)) return;
+    setSelection({ userId, orgId });
+  }, [currentOrgId, orgs, userId]);
 
   return (
     <OrganizationContext.Provider
@@ -99,6 +100,25 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
       {children}
     </OrganizationContext.Provider>
   );
+}
+
+// A project link can choose a workspace once. While navigating back home,
+// its old metadata must never undo the next explicit workspace choice.
+export function useRouteOrganization(
+  projectId: string,
+  orgId: string | null | undefined,
+  { orgs, currentOrg, switchOrg }: OrganizationContextValue,
+) {
+  const adopted = useRef<{ project: string; org: string } | null>(null);
+  useEffect(() => {
+    if (!projectId || !orgId || !orgs.some(org => org.id === orgId)) {
+      adopted.current = null;
+      return;
+    }
+    if (adopted.current?.project === projectId && adopted.current.org === orgId) return;
+    adopted.current = { project: projectId, org: orgId };
+    if (currentOrg?.id !== orgId) switchOrg(orgId);
+  }, [projectId, orgId, currentOrg?.id, orgs, switchOrg]);
 }
 
 export function useOrganization({ includeMembers = false } = {}) {

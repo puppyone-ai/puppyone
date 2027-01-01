@@ -4,27 +4,29 @@ import Foundation
 struct ShapeCatalog {
     var shapes: [String: ShapeInfo]
     var shapeOrder: [String]
-    var pickerOrder: [String]
     var quietColors: [String]
 
     static func load() -> ShapeCatalog {
-        let d = SampleData.load()
-        return ShapeCatalog(shapes: d.shapes, shapeOrder: d.shapeOrder, pickerOrder: d.pickerOrder, quietColors: d.quietColors)
+        let marks = computerMarks()
+        let shapes = Dictionary(uniqueKeysWithValues: marks.shapes.map { mark in
+            (mark.id, ShapeInfo(nick: mark.nickname, screen: mark.screen?.map(Double.init),
+                                led: mark.led?.map(Double.init), real: mark.name, year: Int(mark.year)))
+        })
+        return ShapeCatalog(shapes: shapes, shapeOrder: marks.shapes.map(\.id), quietColors: marks.colors)
     }
 }
 
 /// Reuses converted `Turn` values across refreshes whenever a `TurnInfo` is unchanged,
-/// and assigns a stable id to the in-flight `pendingPrompt` turn so SwiftUI does not rebuild it.
+/// and keeps the first display time of each outgoing submission by its Client ID.
 struct TurnCache {
     private var infoById: [String: TurnInfo] = [:]
     private var turnById: [String: Turn] = [:]
     private var pendingTurnId: String?
     private var pendingStartedAt: Date?
-    private var lastPendingPrompt: String?
 
     mutating func merge(
         turns rawTurns: [TurnInfo],
-        pendingPrompt: String?,
+        outgoing: OutgoingInfo?,
         approval: ApprovalInfo?,
         now: () -> Date = { .now },
         convert: (TurnInfo) -> Turn = { Turn(core: $0) }
@@ -48,27 +50,29 @@ struct TurnCache {
         infoById = nextInfo
         turnById = nextTurn
 
-        if let pending = pendingPrompt, !result.contains(where: { $0.u == pending && ($0.live != nil || $0.queued) }) {
-            if lastPendingPrompt != pending || pendingTurnId == nil {
-                pendingTurnId = "pending-\(UUID().uuidString)"
+        // Cache only undecorated turns. An approval-only patch may add, move
+        // or retire a card without changing any of the underlying rows.
+        if let a = approval, let owner = result.firstIndex(where: { $0.id == a.turnId }) {
+            result[owner].ask = Ask(
+                cmd: a.command ?? a.title,
+                d: a.reason ?? a.cwd.map { "In \($0)" } ?? a.title,
+                actions: ApprovalActions(once: a.canAllowOnce, always: a.canAllowAlways,
+                                         deny: a.canDeny, resolving: a.resolving)
+            )
+        }
+        if let outgoing {
+            if pendingTurnId != outgoing.id {
+                pendingTurnId = outgoing.id
                 pendingStartedAt = now()
-                lastPendingPrompt = pending
             }
-            var t = Turn(u: pending, startedAt: pendingStartedAt ?? now())
-            t.id = pendingTurnId!
-            result.append(t)
+            var row = Turn(u: outgoing.prompt, startedAt: pendingStartedAt)
+            row.id = outgoing.id
+            row.delivery = outgoing.delivery
+            row.retryId = outgoing.retryId
+            result.append(row)
         } else {
             pendingTurnId = nil
             pendingStartedAt = nil
-            lastPendingPrompt = nil
-        }
-
-        // Later queued prompts and the local draft cannot own this approval.
-        if let a = approval, let active = rawTurns.lastIndex(where: { $0.running && $0.status != "queued" }) {
-            result[active].ask = Ask(
-                cmd: a.command ?? a.title,
-                d: a.reason ?? a.cwd.map { "In \($0)" } ?? a.title
-            )
         }
         return result
     }
@@ -77,11 +81,11 @@ struct TurnCache {
 extension Computer {
     init(_ v: ComputerInfo) {
         self.init(
-            id: v.id,
+            id: v.target.id,
             name: v.name,
             shape: v.shape,
             color: v.color,
-            kind: v.kind == .cloud ? "cloud" : "local",
+            kind: v.target.kind == .cloud ? "cloud" : "device",
             status: .unknown,
             size: nil,
             region: nil,
@@ -89,12 +93,17 @@ extension Computer {
             seen: nil,
             folders: []
         )
+        target = v.target
         switch v.compute {
         case .unknown: status = .unknown
         case .running: status = .running
         case .asleep: status = .asleep
         case .waking: status = .waking
+        case .notCreated: status = .notCreated
+        case .pausing: status = .pausing
+        case .retained: status = .retained
         }
+        computeIssue = v.computeIssue
         organizationId = v.spaceId
         space = v.spaceName
         updated = v.updatedMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }
@@ -102,24 +111,6 @@ extension Computer {
 }
 
 extension Chat {
-    init(_ v: SessionInfo) {
-        let updated = Chat.parseDate(v.updatedAt)
-        self.init(
-            id: v.id,
-            c: v.computerId,
-            f: nil,
-            a: AgentKind(cloudId: v.agentId).rawValue,
-            model: nil,
-            t: v.title,
-            tm: updated.map(Chat.compactTime) ?? "",
-            st: v.summaryState,
-            turns: []
-        )
-        self.updated = updated
-        owner = v.ownerName
-        shared = v.shared
-    }
-
     private static let iso = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
     private static let isoPlain = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
     static func parseDate(_ s: String) -> Date? {
@@ -151,8 +142,8 @@ extension Turn {
             startedAt: t.running ? t.startedAtMs.map { Date(timeIntervalSince1970: $0 / 1000) } ?? .now : nil
         )
         id = t.id
-        queued = t.status == "queued"
-        live = t.running && !queued ? "working" : nil
+        queued = t.queued
+        live = t.running ? "working" : nil
         answerText = t.answer
         status = t.status
         worked = t.running ? nil : t.durationMs.map { ($0 / 100).rounded() / 10 }
@@ -188,7 +179,7 @@ extension MobileError {
         switch self {
         case .Configuration: String(localized: "This build has no account service.")
         case .SecureStorage: String(localized: "No secure storage for the sign-in on this device.")
-        case .Failed(let reason), .DirectoryDenied(let reason): reason
+        case .Failed(let reason), .DirectoryDenied(let reason), .Creation(_, let reason): reason
         }
     }
 }

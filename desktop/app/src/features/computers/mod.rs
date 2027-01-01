@@ -3,6 +3,10 @@
 //! without opening a target connection. One connection pool per login.
 mod agent_scope;
 mod attachment;
+mod attached_devices;
+pub(crate) use attached_devices::{
+    AttachmentOwner, PreviewTarget, add_android, android_error, saved_phone,
+};
 pub(crate) use attachment::AttachmentRoot;
 mod bootstrap;
 mod computer_access;
@@ -297,6 +301,16 @@ pub fn machine_notice(device: &str, cx: &App) -> &'static str {
         "hosts.paths.shareHere"
     } else {
         "hosts.paths.choose"
+    }
+}
+
+/// What a system is called, or nothing for one this app does not know.
+pub fn system_name(platform: &str) -> &'static str {
+    match platform {
+        "win32" | "windows" => "Windows",
+        "darwin" | "macos" => "macOS",
+        "linux" => "Linux",
+        _ => "",
     }
 }
 
@@ -731,12 +745,7 @@ impl DesktopComputerDirectory {
 
     pub fn machine_detail(&self, device: &Device, online: bool) -> String {
         use crate::localization::{t, tf};
-        let os = match device.platform.as_str() {
-            "win32" | "windows" => "Windows",
-            "darwin" | "macos" => "macOS",
-            "linux" => "Linux",
-            _ => "",
-        };
+        let os = system_name(&device.platform);
         let count = PeerView::new(device, false).paths.len();
         let scope = if !online {
             t("hosts.paths.offline").to_string()

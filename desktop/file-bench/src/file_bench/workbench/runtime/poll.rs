@@ -43,6 +43,7 @@ impl Runtime {
                     (Some(failure), _) => {
                         if let Some((project, authority)) = self.preparing_cloud.take() {
                             self.last_cloud_failure = Some(super::FailedCloudOpen {
+                                attempt: preparing.cloud_attempt,
                                 project,
                                 authority,
                                 action_generation: preparing.cloud_action_generation,
@@ -117,6 +118,7 @@ impl Runtime {
                                     Failure::new("workspace-open-failed", Recovery::Retry)
                                 });
                         self.failed_prewarms.push(super::FailedCloudOpen {
+                            attempt: docs.cloud_attempt,
                             action_generation: docs.cloud_action_generation,
                             project: project.clone(),
                             authority: authority.clone(),

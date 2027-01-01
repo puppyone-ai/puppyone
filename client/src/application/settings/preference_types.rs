@@ -230,6 +230,31 @@ pub enum HomeSpaceLayout {
     Tabs,
 }
 
+/// How the right side shows the computers while the left sidebar lists them
+/// (`sidebar_computers`). The chat never decides which computer it shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ComputersPanel {
+    /// The computer looked at is large, all the others are small below it.
+    OnePage,
+    /// Every computer first; selecting one goes inside it.
+    #[default]
+    TwoLevels,
+}
+
+/// How the page with every device looks on the right side (`ComputersPanel::TwoLevels`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeviceWall {
+    /// Columns of large pictures with the words below them.
+    #[default]
+    Pictures,
+    /// One device per row, its last chats beside the picture.
+    Rows,
+    /// The words are on the picture.
+    Overlay,
+}
+
 /// `ExperimentalSettings` backed by native consumers (`project_switcher_rail`
 /// keeps its earlier top-level field for stored-preference compatibility).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -237,9 +262,13 @@ pub enum HomeSpaceLayout {
 pub struct Experimental {
     /// Show a device home and list computers inline with the active computer's chats.
     pub sidebar_computers: bool,
+    /// Only used together with `sidebar_computers`.
+    pub computers_panel: ComputersPanel,
+    /// Only used together with `ComputersPanel::TwoLevels`.
+    pub device_wall: DeviceWall,
     /// Hide chat and terminal icons across the Default style's sidebar layouts.
     pub hide_sidebar_session_icons: bool,
-    /// Opt in to local iPhone Mirroring and its startup permission check.
+    /// Enable local iPhone Mirroring and its startup permission check on supported Macs.
     pub iphone_mirroring: bool,
     pub always_show_onboarding_coachmarks: bool,
     pub editor_tabs_in_header: bool,
@@ -294,9 +323,11 @@ pub struct Experimental {
 impl Default for Experimental {
     fn default() -> Self {
         Self {
-            sidebar_computers: false,
-            hide_sidebar_session_icons: false,
-            iphone_mirroring: false,
+            sidebar_computers: true,
+            computers_panel: ComputersPanel::default(),
+            device_wall: DeviceWall::default(),
+            hide_sidebar_session_icons: true,
+            iphone_mirroring: true,
             always_show_onboarding_coachmarks: false,
             editor_tabs_in_header: false,
             hidden_header: true,
@@ -487,6 +518,14 @@ pub struct Preferences {
     /// `puppyone.desktop.headerCoachmarks.v1`: introductions acknowledged.
     pub header_coachmarks: HeaderCoachmarks,
     pub experimental: Experimental,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::application::computers::attached_devices::AttachedDevices::is_empty"
+    )]
+    pub attached_devices: crate::application::computers::attached_devices::AttachedDevices,
+    /// Read once when upgrading the previous local-only format.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub local_iphone_owners: std::collections::BTreeSet<String>,
     /// Connect this computer after sign-in. Never gates viewing the owner's directory.
     pub automatic_computer_access: bool,
     /// Keep the native menu active after the last desktop window closes.
@@ -616,6 +655,8 @@ impl Default for Preferences {
             agent_routing: Default::default(),
             header_coachmarks: HeaderCoachmarks::default(),
             experimental: Experimental::default(),
+            attached_devices: Default::default(),
+            local_iphone_owners: Default::default(),
             automatic_computer_access: crate::server_access::AVAILABLE,
             run_in_background: true,
             recent_projects: vec![],
@@ -661,15 +702,7 @@ impl Preferences {
             .then(|| value.pointer("/experimental/host_devices"))
             .flatten()
             .map(|v| v.as_bool().unwrap_or(false));
-        // Earlier builds hid session icons as part of the computer sidebar.
-        // Keep that appearance once, then persist the two choices independently.
-        let legacy_session_icons = value
-            .pointer("/experimental/hide_sidebar_session_icons")
-            .is_none();
         let mut p: Self = serde_json::from_value(value)?;
-        if legacy_session_icons {
-            p.experimental.hide_sidebar_session_icons = p.experimental.sidebar_computers;
-        }
         if let Some(automatic) = previous_access {
             p.automatic_computer_access = automatic;
         }

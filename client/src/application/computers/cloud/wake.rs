@@ -54,7 +54,34 @@ pub enum WakeError {
     },
 }
 
+impl WakeError {
+    pub(super) fn description(&self) -> crate::cloud_access::failure::Described {
+        match self {
+            Self::Api(error) => super::observation::api_failure(error),
+            Self::Operation(code) => super::observation::operation_failure(code, None),
+            Self::TimedOut { .. } => super::observation::operation_failure("workbench_start_timeout", Some(true)),
+        }
+    }
+}
+
+fn refusal_message(code: &str) -> Option<String> {
+    match code {
+        "workspace-hours-exhausted"
+        | "workspace-plan-required"
+        | "workspace-billing-pending"
+        | "workspace-billing-conflict"
+        | "workspace-billing-unavailable"
+        | "workspace-access-denied"
+        | "workspace-start-timeout"
+        | "workspace-recovery-required" => Some(t(&format!("cloud.message.{code}")).to_owned()),
+        _ => None,
+    }
+}
+
 pub fn format_wake_error(err: WakeError) -> String {
+    if let Some(message) = refusal_message(err.description().code) {
+        return message;
+    }
     match err {
         WakeError::Api(api) => format_api_error(api),
         WakeError::Operation(code) => {
@@ -78,6 +105,9 @@ pub fn format_wake_error(err: WakeError) -> String {
 }
 
 pub fn format_api_error(err: ServiceError) -> String {
+    if let Some(message) = refusal_message(super::observation::api_failure(&err).code) {
+        return message;
+    }
     let raw = format!("{err:?}");
     let status_text = err
         .status_code()
@@ -139,7 +169,7 @@ fn wb_phase_tag(wb: &PersonalAgentWorkbench) -> String {
         .to_owned()
 }
 
-fn is_transient_open_error(err: &ServiceError) -> bool {
+pub(super) fn is_transient_open_error(err: &ServiceError) -> bool {
     if err.retryable() == Some(false) {
         return false;
     }
@@ -168,6 +198,30 @@ fn log_personal_agent_error(event: &str, project_id: &str, err: &ServiceError) {
     );
 }
 
+/// Optional fields may be absent on earlier API versions. Once an identity is
+/// known, an intervening partial response cannot reset it.
+pub(super) fn same_computer(previous: &PersonalAgentWorkbench, next: &PersonalAgentWorkbench) -> bool {
+    previous.id == next.id
+        && !previous.id.trim().is_empty()
+        // A queued open can still describe the retired instance. Acquisition
+        // assigns the new generation only after the worker accepts the intent.
+        && (previous.state == "retired" && previous.is_waking()
+            || !matches!((&previous.generation, &next.generation), (Some(a), Some(b)) if a != b))
+}
+
+fn bound_deadline(until: Instant, wb: &PersonalAgentWorkbench) -> Instant {
+    let Some(end) = wb.operation.as_ref()
+        .filter(|op| op.pending)
+        .and_then(|op| op.deadline.as_deref())
+        .and_then(crate::cloud_access::opening::parse_deadline_millis)
+    else {
+        return until;
+    };
+    let left = end.saturating_sub(chrono::Utc::now().timestamp_millis()).max(0);
+    let now = Instant::now();
+    now + until.saturating_duration_since(now).min(Duration::from_millis(left as u64))
+}
+
 /// Opens the person's own computer and waits until it runs, telling
 /// `on_phase` each step the Cloud reports.
 pub fn open_and_wait_until_running_detailed(
@@ -177,6 +231,7 @@ pub fn open_and_wait_until_running_detailed(
     mut on_phase: impl FnMut(&str),
 ) -> std::result::Result<PersonalAgentWorkbench, WakeError> {
     let retry_backoff = pace.retry;
+    let mut deadline = Instant::now() + pace.wake_timeout;
 
     on_phase("queued");
     let mut open_attempt = 0usize;
@@ -199,7 +254,10 @@ pub fn open_and_wait_until_running_detailed(
             }
         }
     };
-    if wb.is_running() {
+    if wb.id.trim().is_empty() {
+        return Err(WakeError::Api(ServiceError::Invalid("personal agent identity")));
+    }
+    if wb.is_running() && wb.operation_error().is_none() {
         on_phase("discovering");
         return Ok(wb);
     }
@@ -215,16 +273,21 @@ pub fn open_and_wait_until_running_detailed(
         return Err(WakeError::Operation(error.to_owned()));
     }
     on_phase(&wb_phase_tag(&wb));
-    let deadline = Instant::now() + pace.wake_timeout;
     let mut latest = wb;
-    while Instant::now() < deadline && latest.is_waking() {
-        std::thread::sleep(pace.wake_poll);
+    while latest.is_waking() {
+        deadline = bound_deadline(deadline, &latest);
+        std::thread::sleep(pace.wake_poll.min(deadline.saturating_duration_since(Instant::now())));
+        if Instant::now() >= deadline {
+            break;
+        }
         match client.status(project_id) {
-            Ok(Some(next)) if next.is_running() => {
-                on_phase("discovering");
-                return Ok(next);
-            }
-            Ok(Some(next)) => {
+            Ok(Some(mut next)) => {
+                if !same_computer(&latest, &next) {
+                    return Err(WakeError::Operation("workbench_replaced".to_owned()));
+                }
+                if next.generation.is_none() && latest.state != "retired" {
+                    next.generation.clone_from(&latest.generation);
+                }
                 if let Some(error) = next.operation_error() {
                     crate::platform::diagnostics::note(
                         "[personal-agent] wake operation failed",
@@ -236,10 +299,14 @@ pub fn open_and_wait_until_running_detailed(
                     );
                     return Err(WakeError::Operation(error.to_owned()));
                 }
+                if next.is_running() {
+                    on_phase("discovering");
+                    return Ok(next);
+                }
                 on_phase(&wb_phase_tag(&next));
                 latest = next;
             }
-            Ok(None) => {}
+            Ok(None) => return Err(WakeError::Operation("workbench_not_found".to_owned())),
             Err(err) if is_transient_open_error(&err) => {
                 crate::platform::diagnostics::note(
                     "[personal-agent] transient status error while waking; continuing poll",

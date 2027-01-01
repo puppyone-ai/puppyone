@@ -47,12 +47,16 @@ pub struct Device {
     pub last_seen_at: Option<String>,
     #[serde(default, deserialize_with = "folders")]
     pub folders: Vec<Folder>,
+    /// Absent on older deployments. An empty array means the host has no saved entries.
+    #[serde(default, deserialize_with = "super::attached_devices::directory::deserialize")]
+    pub attachments: Option<Vec<super::attached_devices::Attachment>>,
     #[serde(default)]
     pub exec_grant: Option<String>,
     /// Deployment rollout narrows the catalog; never a grant.
     #[serde(default)]
     pub client_disabled: Vec<String>,
 }
+
 /// A folder a computer offers, with what it allows.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Folder {
@@ -204,6 +208,15 @@ impl Device {
 }
 
 impl Folder {
+    /// A label is presentation only. A different revision or capability set
+    /// requires a fresh handle even when the stable folder id is unchanged.
+    pub(super) fn same_grant(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.revision == other.revision
+            && self.access() == other.access()
+            && self.is_home == other.is_home
+    }
+
     pub fn access(&self) -> po_contracts::server::access::FolderAccess {
         po_contracts::server::access::FolderAccess::from_grants(&self.capabilities)
     }
@@ -269,6 +282,7 @@ pub fn parse_catalog(value: &Value) -> Result<Vec<Device>, ServerError> {
                 d.online &= !routes.is_empty();
             }
             d.name = d.name.trim().chars().take(120).collect();
+            super::attached_devices::directory::normalize(&mut d);
             d.folders
                 .retain(|f| valid_id(&f.id) && !f.name.trim().is_empty());
             let personal_home =

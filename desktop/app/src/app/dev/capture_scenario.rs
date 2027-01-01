@@ -46,7 +46,11 @@
 //! `agent-history-open` (its first chat opens), `chat-fixture[:long]` (the new chat
 //! becomes a recorded conversation), `sidebar-fixture` (the ADE sidebar's
 //! Spaces and cards), `sidebar-computers` (fixed computer rows above
-//! and below a local history), `cloud-fixture` (its Cloud Machines),
+//! and below a local history), `computers-panel:<step>` (the right side beside
+//! them; `pictures`, `rows` and `overlay` are the looks of its page with every
+//! device), `computer-screen:<index>=<png>` (a picture for one of their
+//! screens), `locale:<code>` (the interface language),
+//! `cloud-fixture` (its Cloud Machines),
 //! `cloud-computer:<menu|ready|needs|signing|preparing|nohost|failed>` (a
 //! new chat on a fixture cloud computer, its own CLI at that state),
 //! `sidebar-search:<words>` (its search holds the words), `scroll-y:<by>,<x>,<y>` (a
@@ -135,6 +139,9 @@ enum Step {
     /// `settings-fixture:<space>/<page>`: Settings by scope over a fixture
     /// account's three spaces (`settings_lab`).
     SettingsFixture(String),
+    /// `workspace:<id>`: the switch to another space of that account, as its
+    /// menu does it (with `PUPPYONE_MOTION_AT`, one point of the light).
+    Workspace(String),
     /// `cloud-offline`: an available account with Cloud on, nothing behind it.
     CloudOffline,
     /// `host-share:<absolute path>`: the sharing dialog for that folder.
@@ -210,7 +217,18 @@ enum Step {
     /// waiting or unread.
     SidebarFixture,
     SidebarComputers,
+    /// `locale:<code>`: the interface language.
+    Locale(String),
+    /// `computers-panel:<open|two-levels|all|wide|files|add|phone[-control|-screen|-restart|-lost]|index>`: the
+    /// right side beside those rows, on a fixture account.
+    ComputersPanel(String),
+    /// `computer-screen:<index>=<png>`: what that computer's screen shows.
+    ComputerScreen(String),
     PresetFixture,
+    /// Compare styles with session icons visible in the same sidebar layout.
+    StyleSidebar {
+        combined: bool,
+    },
     /// Exercise the real All Computers grid after hydrating the local fixture.
     OverviewFixture,
     /// After chat-fixture: a nested working directory and a second computer.
@@ -312,6 +330,7 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "plan-fixture" => Step::PlanFixture(arg.to_string()),
                 "billing-fixture" => Step::BillingFixture(arg.to_string()),
                 "settings-fixture" => Step::SettingsFixture(arg.to_string()),
+                "workspace" => Step::Workspace(arg.trim().to_string()),
                 "cloud-offline" => Step::CloudOffline,
                 "updates-fixture" => Step::UpdatesFixture(arg.to_string()),
                 "host-share" => Step::SharedDirectory(path()),
@@ -357,7 +376,12 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "chat-fixture" => Step::ChatFixture,
                 "sidebar-fixture" => Step::SidebarFixture,
                 "sidebar-computers" => Step::SidebarComputers,
+                "locale" => Step::Locale(arg.to_string()),
+                "computers-panel" => Step::ComputersPanel(arg.to_string()),
+                "computer-screen" => Step::ComputerScreen(arg.to_string()),
                 "preset-fixture" => Step::PresetFixture,
+                "style-grid" => Step::StyleSidebar { combined: false },
+                "style-combined" => Step::StyleSidebar { combined: true },
                 "overview-fixture" => Step::OverviewFixture,
                 "location-fixture" => Step::LocationFixture,
                 "show-context-drawer" => Step::ShowContextDrawer,
@@ -398,7 +422,11 @@ impl CaptureScenario {
                 matches!(
                     s,
                     Step::PresetFixture
+                        | Step::StyleSidebar { .. }
                         | Step::SidebarComputers
+                        | Step::Locale(_)
+                        | Step::ComputersPanel(_)
+                        | Step::ComputerScreen(_)
                         | Step::OverviewFixture
                         | Step::ChatFixture
                         | Step::LocationFixture
@@ -864,12 +892,71 @@ impl Shell {
             }
             Step::SidebarFixture => self.agent.sessions.update(cx, |s, cx| s.lab_fixture(cx)),
             Step::SidebarComputers => {
+                use po_client::application::computers::cloud::{ComputerState, ComputeStatus, Observation};
                 self.prefs.store.update(cx, |p, cx| {
                     p.change(|p| p.experimental.sidebar_computers = true, cx);
                 });
                 self.agent.sidebar.update(cx, |s, cx| s.lab_cloud(cx));
+                // Exercise every light in a single offline capture. Leave the
+                // last project unprobed to show the hollow unknown indicator.
+                crate::features::cloud::global_computer_agents(cx).update(cx, |store, cx| {
+                    store.lab_state("lab-puppy-issues", "ready", cx);
+                    store.lab_set_state(
+                        "lab-5d5c",
+                        ComputerState::Observed(Observation {
+                            power: ComputeStatus::Asleep,
+                            ..Default::default()
+                        }),
+                    );
+                    store.lab_set_state("lab-68d5", ComputerState::Reaching);
+                    store.lab_set_state("lab-44f1", ComputerState::Failed("offline".into()));
+                    cx.notify();
+                });
+            }
+            Step::Locale(code) => {
+                let code = code.clone();
+                self.prefs
+                    .store
+                    .update(cx, |p, cx| p.change(|p| p.locale = code, cx));
+            }
+            Step::ComputersPanel(arg) => {
+                let arg = arg.clone();
+                self.capture_computers_panel(&arg, window, cx);
+            }
+            Step::ComputerScreen(arg) => {
+                let Some((index, path)) = arg.split_once('=') else {
+                    return false;
+                };
+                let machine = index
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| self.agent.sidebar.read(cx).computers(cx).into_iter().nth(i))
+                    .map(|c| c.machine);
+                if let Some(machine) = machine
+                    && let Ok(bytes) = std::fs::read(path)
+                {
+                    self.cloud
+                        .read(cx)
+                        .screen
+                        .clone()
+                        .update(cx, |s, cx| s.show_for_lab(machine, &bytes, cx));
+                }
             }
             Step::PresetFixture => self.agent.sessions.update(cx, |s, cx| s.lab_preset(cx)),
+            Step::StyleSidebar { combined } => self.prefs.store.update(cx, |p, cx| {
+                // The combined sidebar has no Home grid. The icon-hiding
+                // preference applies only to Default, never to a renamed copy.
+                p.change(
+                    |p| {
+                        let e = &mut p.experimental;
+                        e.left_sidebar_layout =
+                            crate::features::settings::LeftSidebarLayout::ComputerGrid;
+                        e.sidebar_computers = *combined;
+                        e.hide_sidebar_session_icons = false;
+                    },
+                    cx,
+                )
+            }),
             Step::OverviewFixture => {
                 crate::features::flags::enable_overview_fixture(cx);
                 self.show_overview(window, cx);
@@ -1060,6 +1147,17 @@ impl Shell {
             Step::SettingsFixture(case) => {
                 let case = case.clone();
                 self.lab_settings(&case, cx);
+            }
+            Step::Workspace(id) => {
+                use crate::features::cloud;
+                let id = id.clone();
+                let Some(key) = cloud::current_memberships(cx)
+                    .and_then(|m| m.authority())
+                    .map(str::to_owned)
+                else {
+                    return false;
+                };
+                cloud::switch_organization(&key, &id, cx);
             }
             Step::SharedDirectory(path) => {
                 let path = path.clone();
@@ -1351,6 +1449,161 @@ impl Shell {
         }
         self.receive(window, cx);
         true
+    }
+}
+
+impl Shell {
+    fn capture_computers_panel(
+        &mut self,
+        arg: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::app::sessions::Machine;
+        match arg {
+            "open" => {
+                // Every request waits: a capture never leaves this machine.
+                let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(
+                    std::sync::Arc::new(|_| {
+                        std::thread::sleep(std::time::Duration::from_secs(30));
+                        Ok(serde_json::json!({"code": 0, "data": []}))
+                    }),
+                );
+                crate::features::cloud::account::install_fixture(broker, browser, cx);
+                use crate::platform::iphone::{State, TestPhone};
+                cx.set_global(TestPhone(State::Opening, None));
+                self.prefs.store.update(cx, |p, cx| {
+                    p.change(
+                        |p| {
+                            p.experimental.sidebar_computers = true;
+                            p.experimental.cloud_workspace = true;
+                            p.experimental.cloud_computer_screen = true;
+                            p.experimental.iphone_mirroring = true;
+                        },
+                        cx,
+                    )
+                });
+                self.sync_computers(cx);
+                self.command(crate::app::Command::ToggleRightSidebar, window, cx);
+            }
+            "two-levels" => self.prefs.store.update(cx, |p, cx| {
+                p.change(
+                    |p| {
+                        p.experimental.computers_panel =
+                            crate::features::settings::ComputersPanel::TwoLevels
+                    },
+                    cx,
+                )
+            }),
+            // How that page looks, and what is on it: a phone, a computer
+            // of another system, or a chat on one of the cloud computers.
+            "pictures" | "rows" | "overlay" => {
+                use crate::features::settings::DeviceWall;
+                let wall = match arg {
+                    "rows" => DeviceWall::Rows,
+                    "overlay" => DeviceWall::Overlay,
+                    _ => DeviceWall::Pictures,
+                };
+                self.prefs.store.update(cx, |p, cx| {
+                    p.change(|p| p.experimental.device_wall = wall, cx)
+                });
+            }
+            "others" => {
+                let device = |n: u8, name: &str, platform: &str, online: bool| {
+                    serde_json::json!({
+                        "id": format!("aaaa0000-0000-4111-8111-00000000000{n}"),
+                        "name": name, "platform": platform, "state": "active",
+                        "online": online, "last_seen_at": "2026-12-26T09:00:00Z"
+                    })
+                };
+                let devices = serde_json::json!({"devices": [
+                    device(1, "This one", "darwin", true),
+                    device(2, "ThinkPad", "windows", true),
+                    device(3, "Studio Mac", "darwin", false)
+                ]});
+                crate::features::computers::global(cx).update(cx, |c, cx| {
+                    c.install_fixture(&devices, "aaaa0000-0000-4111-8111-000000000001", cx);
+                    cx.notify();
+                });
+            }
+            step if step.starts_with("width=") => {
+                let width = step["width=".len()..].parse().ok();
+                self.prefs
+                    .store
+                    .update(cx, |p, cx| p.change(|p| p.ade_drawer_width = width, cx));
+            }
+            step if step.starts_with("phone=") => {
+                let picture = std::fs::read(&step["phone=".len()..]).ok();
+                self.sidebar
+                    .update(cx, |s, cx| s.lab_phone(picture.as_deref(), cx));
+            }
+            step if step.starts_with("last=") => {
+                // <index>|<png>: the picture kept of a computer from before.
+                let Some((index, path)) = step["last=".len()..].split_once('|') else {
+                    return;
+                };
+                let machine = index
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| self.agent.sidebar.read(cx).computers(cx).into_iter().nth(i))
+                    .map(|c| c.machine);
+                if let (Some(machine), Ok(png)) = (machine, std::fs::read(path)) {
+                    let screen = self.cloud.read(cx).screen.clone();
+                    screen.update(cx, |s, cx| s.lab_last(machine, &png, cx));
+                }
+            }
+            step if step.starts_with("chat=") => {
+                // <index>|<agent>|<waiting, running or nothing>|<minutes ago>|<title>
+                let parts: Vec<_> = step["chat=".len()..].splitn(5, '|').collect();
+                let &[index, agent, mark, minutes, title] = parts.as_slice() else {
+                    return;
+                };
+                let machine = index
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| self.agent.sidebar.read(cx).computers(cx).into_iter().nth(i))
+                    .map(|c| c.machine);
+                if let Some(machine) = machine {
+                    let minutes = minutes.parse().unwrap_or_default();
+                    self.agent.sessions.update(cx, |s, cx| {
+                        s.lab_computer_chat(machine, agent, mark, minutes, title, cx)
+                    });
+                }
+            }
+            "all" => self.show_all_computers(window, cx),
+            "wide" => self.widen_computer(true, window, cx),
+            "files" => {
+                // The files of the computer whose screen is open.
+                let machine = self.sidebar.read(cx).look(cx);
+                if let Some(machine) = machine.as_ref().and_then(|look| look.machine()) {
+                    self.sidebar
+                        .update(cx, |s, cx| s.look_at_files(machine.clone(), cx));
+                }
+            }
+            "connecting" => {
+                let screen = self.cloud.read(cx).screen.clone();
+                screen.update(cx, |s, cx| s.connecting_for_lab(cx));
+            }
+            "add" => self.add_device(window, cx),
+            "phone-control" | "phone-screen" | "phone-restart" | "phone-lost" => {
+                use crate::platform::iphone::{Permissions, State, TestGrants, TestPhone};
+                let lost = arg == "phone-lost";
+                cx.set_global(TestPhone(if lost { State::Waiting } else { State::Permission }, None));
+                cx.set_global(TestGrants(Permissions { control: arg != "phone-control", screen: lost }, arg == "phone-restart"));
+                self.add_iphone(window, cx);
+            }
+            "phone" => self.look_at_phone(window, cx),
+            index => {
+                let machine: Option<Machine> = index
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| self.agent.sidebar.read(cx).computers(cx).into_iter().nth(i))
+                    .map(|c| c.machine);
+                if let Some(machine) = machine {
+                    self.look_at_computer(&machine, window, cx);
+                }
+            }
+        }
     }
 }
 

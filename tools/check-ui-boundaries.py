@@ -616,7 +616,9 @@ for crate in source_view.crate_dirs(real_root):
     for target in re.findall(r'#\[path\s*=\s*"([^"]*)"\]', text):
         # External test modules must be gated and belong to this crate.
         package = source_view.crate_name(crate).replace('-', '_')
-        if (re.fullmatch(r'\.\./\.\./\.\./tests/(regression|performance)/[\w-]+/[a-z]+/'
+        # client/src, desktop/app/src and shared/rust/*/src differ in depth.
+        prefix = '../' * len(src.relative_to(real_root).parts)
+        if (re.fullmatch(re.escape(prefix) + r'tests/(regression|performance)/[\w-]+/[a-z]+/'
                          + re.escape(package) + r'/[\w./-]+\.rs', target)
                 and (src / target).resolve().is_relative_to(real_root / 'tests')
                 and re.search(r'#\[cfg\(test\)\]\s*#\[path\s*=\s*"' + re.escape(target) + r'"\]', text)):

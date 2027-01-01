@@ -53,7 +53,8 @@ fn personal_folder_is_scoped_to_the_login_and_does_not_implicitly_grant_agent_ac
     assert_eq!(computers.len(), 1);
     let grant = &computers[0].folders[0];
     assert_eq!(grant.id, FOLDER);
-    assert!(!grant.agent);
+    assert!(grant.agent_admission.is_none());
+    assert!(follow_personal_history(vec![grant.handle.clone()]).is_err());
     assert!(grant.handle.clone().agent_feed(false).is_err());
     assert!(
         grant
@@ -109,10 +110,61 @@ fn personal_folder_reports_unsupported_and_denial_without_requesting_flat_histor
     ));
     let computers = runtime::get().block_on(mobile.personal_computers()).unwrap();
     let grant = &computers[0].folders[0];
-    let read = || runtime::get().block_on(grant.handle.clone().sessions());
-    assert!(matches!(read(), Err(MobileError::Failed { reason }) if !reason.is_empty() && reason != "no directory"));
-    assert!(matches!(read(), Err(MobileError::DirectoryDenied { .. })));
+    let feed = follow_personal_history(vec![grant.handle.clone()]).unwrap();
+    let pending = history_event(&feed).unwrap().unwrap();
+    assert_eq!(pending.folder, FOLDER);
+    assert_eq!(Some(pending.admission), grant.agent_admission);
+    assert!(!pending.loading);
+    assert!(pending.issue.is_some_and(|s| !s.is_empty() && s != "no directory"));
+    assert!(matches!(pending.change, PersonalHistoryChange::Unavailable));
+    let denied = history_event(&feed).unwrap().unwrap();
+    assert!(matches!(denied.change, PersonalHistoryChange::Denied));
+    assert!(denied.issue.is_some());
+    // An explicit denial does not trigger repeated unauthorized requests.
+    assert!(history_event(&feed).unwrap().is_none());
     assert_eq!(peer.0.load(Ordering::SeqCst), 2);
+}
+
+fn history_event(feed: &ServerHistoryFeed) -> Result<Option<PersonalHistoryUpdate>, MobileError> {
+    runtime::get().block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(8), feed.next_history())
+            .await
+            .expect("history subscription must make progress")
+    })
+}
+
+#[test]
+fn personal_history_stops_without_another_read_and_rechecks_the_signed_in_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = po_platform::platform::paths::canonical_user_path(dir.path()).unwrap();
+    let host = agent_peer::fake_with_agent(root, Arc::new(Echo));
+    let mobile = phone(host.clone());
+    let computers = runtime::get().block_on(mobile.personal_computers()).unwrap();
+    let folder = &computers[0].folders[0].handle;
+    assert!(follow_personal_history(vec![]).is_err());
+    assert!(follow_personal_history(vec![folder.clone(), folder.clone()]).is_err());
+    assert!(host.tunnels.lock().unwrap().is_empty());
+    let feed = follow_personal_history(vec![folder.clone()]).unwrap();
+    let initial = history_event(&feed).unwrap().unwrap();
+    assert!(!initial.loading && initial.issue.is_none());
+    assert!(matches!(initial.change, PersonalHistoryChange::Available { .. }));
+    runtime::get().block_on(async {
+        let pending = feed.next_history();
+        tokio::pin!(pending);
+        tokio::select! {
+            _ = &mut pending => panic!("a quiet folder must not spin"),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(40)) => {}
+        }
+        feed.stop_history();
+        assert!(tokio::time::timeout(std::time::Duration::from_secs(1), pending)
+            .await.unwrap().unwrap().is_none());
+    });
+    feed.stop_history();
+    assert!(history_event(&feed).unwrap().is_none());
+    let stale = follow_personal_history(vec![folder.clone()]).unwrap();
+    auth::sign_in_again(&mobile.shared.broker, ACCOUNT);
+    assert!(history_event(&stale).is_err());
+    assert!(follow_personal_history(vec![folder.clone()]).is_err());
 }
 
 struct Echo;
@@ -166,15 +218,16 @@ fn personal_chat_reaches_the_granted_server_and_is_listed_by_that_folder() {
         .block_on(mobile.personal_computers())
         .unwrap();
     let grant = &computers[0].folders[0];
-    assert!(grant.agent);
+    assert!(grant.agent_admission.is_some());
     let feed = grant.handle.clone().agent_feed(false).unwrap();
     let catalog = runtime::get()
         .block_on(feed.next_agents())
         .unwrap()
         .unwrap();
     let agents = catalog.rows();
-    assert!(catalog.selection(None, true).is_none());
-    let default = catalog.draft_default().unwrap();
+    let fresh = ServerDraft::default();
+    assert!(catalog.reconcile(fresh.clone(), StarterPreference::SoleProvider).choice.is_none());
+    let default = catalog.reconcile(fresh, StarterPreference::PreferModel).choice.unwrap();
     assert_eq!(default.provider, "antigravity");
     assert_eq!(default.model.as_deref(), Some("model-b"));
     let selected = ServerAgentChoice {
@@ -183,7 +236,11 @@ fn personal_chat_reaches_the_granted_server_and_is_listed_by_that_folder() {
         effort: Some("high".into()),
         mode: Some("plan".into()),
     };
-    assert!(catalog.selection(Some(selected.clone()), false).is_some());
+    let explicit = |choice| catalog.reconcile(
+        ServerDraft { choice: Some(choice), needs_selection: false },
+        StarterPreference::PreferModel,
+    );
+    assert!(explicit(selected.clone()).choice.is_some());
     for invalid in [
         choice("gone"),
         ServerAgentChoice {
@@ -199,7 +256,8 @@ fn personal_chat_reaches_the_granted_server_and_is_listed_by_that_folder() {
             ..selected.clone()
         },
     ] {
-        assert!(catalog.selection(Some(invalid), true).is_none());
+        let next = explicit(invalid);
+        assert!(next.needs_selection && next.choice.is_none());
     }
     assert_eq!(
         agents.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
@@ -229,7 +287,7 @@ fn personal_chat_reaches_the_granted_server_and_is_listed_by_that_folder() {
     for path in ["../outside", "/absolute", "C:/other", ".", "a//b", "a\\b", "file\nname"] {
         assert!(live.send_workspace_files("edit".into(), vec![path.into()]).is_err());
     }
-    assert!(live.info().pending_prompt.is_none());
+    assert!(live.info().outgoing.is_none());
     live.send_workspace_files("bound to notes".into(), vec!["notes/a plan.md".into()]).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while live.info().session_id.is_none() && std::time::Instant::now() < deadline {
@@ -309,10 +367,15 @@ fn phone_edits_the_granted_server_file_and_rechecks_write_independently_of_agent
     let rt = runtime::get();
     let computers = rt.block_on(mobile.personal_computers()).unwrap();
     let grant = &computers[0].folders[0];
-    assert!(!grant.agent);
-    assert!(grant.handle.file_write_granted());
+    assert!(grant.agent_admission.is_none());
+    assert!(grant.write_admission.is_some());
+    // The preview intentionally opens a read-only transport, even when the
+    // folder can issue a separate writer. It must still advertise editing.
+    let preview = rt.block_on(grant.handle.clone().file_preview("note.md".into())).unwrap();
+    assert!(preview.read_only_reason.is_none());
     let edit = || rt.block_on(grant.handle.clone().edit_file("note.md".into()));
     let a = edit().unwrap();
+    assert_eq!(preview.max_bytes, a.max_bytes);
     let b = edit().unwrap();
     let next = "# Title\n- [x] test\n";
     let saved = rt.block_on(a.handle.save(a.text, next.into())).unwrap();
@@ -332,6 +395,15 @@ fn phone_edits_the_granted_server_file_and_rechecks_write_independently_of_agent
     let preview = rt.block_on(grant.handle.clone().file_preview("note.md".into())).unwrap();
     assert!(preview.read_only_reason.is_some());
     assert!(rt.block_on(open.handle.save(open.text, "wrong".into())).is_err());
+
+    // Read access was continuous. A later re-grant of Write can only be
+    // exercised by a newly issued handle, even at the same revision.
+    let refreshed = rt.block_on(mobile.personal_computers()).unwrap();
+    let fresh = &refreshed[0].folders[0];
+    assert_eq!(fresh.read_admission, grant.read_admission);
+    assert_ne!(fresh.write_admission, grant.write_admission);
+    assert!(edit().is_err());
+    assert!(rt.block_on(fresh.handle.clone().edit_file("note.md".into())).is_ok());
     assert_eq!(std::fs::read_to_string(path).unwrap(), "# Title\r\n- [x] test\r\n");
 }
 
@@ -390,7 +462,7 @@ fn a_snapshot_between_login_and_the_async_reset_never_reuses_the_previous_direct
     let rt = runtime::get();
     assert_eq!(rt.block_on(mobile.personal_computers()).unwrap().len(), 1);
     assert_eq!(mobile.machine_snapshot().personal.len(), 1);
-    // No listener in this fixture. Exercise precisely the gap before AccountReset.
+    // No listener in this fixture. Exercise precisely the gap before the account notification.
     auth::sign_in_again(&mobile.shared.broker, ACCOUNT);
     let current = mobile.machine_snapshot();
     assert!(current.personal.is_empty());

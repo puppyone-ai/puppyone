@@ -131,8 +131,26 @@ impl Shell {
             .update(cx, |e, cx| e.set_embedded_under_header(is_agent, cx));
         self.editor
             .update(cx, |e, cx| e.set_embedded_under_header(is_agent, cx));
-        self.agent
-            .apply_workspace_view(is_agent, workspace.as_ref(), cx);
+        // The folder can be the right side's own. The chat keeps its place.
+        let kept = is_agent && self.sidebar.read(cx).own_place(cx).is_some();
+        self.agent.apply_workspace_view(
+            is_agent,
+            workspace.as_ref().filter(|ws| {
+                !kept || ws.target().as_ref() == self.active_context(cx).workspace()
+            }),
+            cx,
+        );
+        if kept
+            && let Some(root) = self
+                .active_context(cx)
+                .workspace()
+                .and_then(|t| t.local_root())
+                .map(PathBuf::from)
+        {
+            self.agent
+                .launcher
+                .update(cx, |l, cx| l.ensure_local_root(root, cx));
+        }
         if !is_agent && let Some(root) = workspace.as_deref().and_then(|ws| ws.local_root()) {
             self.context.set_local_root(root.to_owned(), cx);
         }
@@ -161,6 +179,7 @@ impl Shell {
         {
             self.panes.update(cx, |p, cx| p.restore(stored, cx));
         }
+        self.sync_computers(cx);
         self.gate_editors(window, cx);
         self.push_explorer_host(window, cx);
         self.sync_session_view(cx);
@@ -192,6 +211,7 @@ impl Shell {
         {
             self.panes.update(cx, |p, cx| p.restore(stored, cx));
         }
+        self.sync_computers(cx);
     }
     /// The window appearance or an installed Sub Theme changed.
     pub(in crate::app) fn apply_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -351,7 +371,8 @@ impl Shell {
                 if self.agent.overview.owns_screen()
                     && let Some(sessions::Machine::Cloud(project_id)) =
                         self.agent.overview.focused_machine().cloned()
-                    && self.hosted_project(cx).as_deref() != Some(project_id.as_str())
+                    && (self.computers_shown(cx)
+                        || self.hosted_project(cx).as_deref() != Some(project_id.as_str()))
                 {
                     self.agent
                         .overview
@@ -399,10 +420,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let device = matches!(
-            self.active_context(cx).machine(),
-            sessions::Machine::Remote(_)
-        );
+        let device = match self.sidebar.read(cx).own_place(cx) {
+            Some((machine, _)) => machine.is_remote(),
+            None => self.active_context(cx).machine().is_remote(),
+        };
         let enabled = if device {
             crate::features::flags::personal_computers_available(cx)
         } else {
@@ -1068,7 +1089,15 @@ impl Shell {
                 self.session.project.update(cx, |p, _| {
                     p.record.pending_create = Some((kind, parent.clone()));
                 });
+                let kept = self.sidebar.read(cx).own_place(cx).is_some();
                 match target {
+                    // The tree in view is the right side's own.
+                    target if kept => self.bind_folder(
+                        target.into_workspace(),
+                        Some(WakeReason::ComputeSurfaceVisible),
+                        window,
+                        cx,
+                    ),
                     explorer::SwitchingTarget::Cloud { project_id, .. } => {
                         self.sync_cloud_workspace_silently(
                             project_id,
@@ -1154,6 +1183,20 @@ impl Shell {
             .update(cx, |s, cx| s.browse_workspace(target, cx));
     }
 
+    /// The chat goes to `target`. Whether the window's folder goes with it: not
+    /// while the right side keeps another one.
+    fn chat_takes_folder(
+        &mut self,
+        target: &super::super::active_context::WorkspaceTarget,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.active_context(cx).workspace() != Some(target) {
+            self.sidebar.update(cx, |s, cx| s.close_home_detail(cx));
+            self.browse_workspace(target.clone(), cx);
+        }
+        !self.sidebar.read(cx).keeps_another(target, cx)
+    }
+
     /// The three providers share one handoff. Cancel the previous preparation
     /// even if the new computer can show its chat without opening any files.
     fn begin_workspace_switch(
@@ -1163,18 +1206,6 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         use super::super::active_context::WorkspaceTarget;
-        let selected = match &target {
-            WorkspaceTarget::Local(root) => self.active_context(cx).matches_local(root),
-            WorkspaceTarget::Cloud(project) => self.active_context(cx).matches_cloud(project),
-            WorkspaceTarget::Remote {
-                device_id,
-                folder_id,
-            } => self.active_context(cx).matches_remote(device_id, folder_id),
-        };
-        if !selected {
-            self.sidebar.update(cx, |s, cx| s.close_home_detail(cx));
-            self.browse_workspace(target.clone(), cx);
-        }
         self.session
             .project
             .update(cx, |p, cx| p.cancel_superseded(&target, cx));
@@ -1198,8 +1229,7 @@ impl Shell {
         };
         // Selecting another conversation in a ready workspace changes only
         // the chat. A pending file load, authority change or retry still binds.
-        if selected
-            && self.sidebar_computers(cx)
+        if self.sidebar_computers(cx)
             && self.explorer.session.read(cx).showing_target(&pending)
             && self.sidebar.read(cx).same_destination(cloud.as_deref(), cx)
         {
@@ -1222,6 +1252,17 @@ impl Shell {
         if self.file_mode() {
             return;
         }
+        let target = super::super::active_context::WorkspaceTarget::Local(root.clone());
+        if self.chat_takes_folder(&target, cx) {
+            self.bind_local_folder(root, window, cx);
+        } else {
+            self.agent
+                .launcher
+                .update(cx, |l, cx| l.ensure_local_root(root, cx));
+        }
+    }
+    /// The window opens `root`.
+    fn bind_local_folder(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.begin_workspace_switch(
             super::super::active_context::WorkspaceTarget::Local(root.clone()),
             None,
@@ -1265,9 +1306,31 @@ impl Shell {
         if self.file_mode() {
             return;
         }
+        let Some((remote, _)) = self.shared_folder(&device_id, folder_id.as_deref(), cx) else {
+            return;
+        };
+        let target = super::super::active_context::WorkspaceTarget::Remote {
+            device_id: device_id.clone(),
+            folder_id: remote.folder.clone(),
+        };
+        let follow = self.chat_takes_folder(&target, cx);
+        self.agent.sessions.update(cx, |sessions, cx| {
+            sessions.load_remote_history(&device_id, &remote.folder, cx);
+        });
+        if follow {
+            self.bind_shared_folder(device_id, remote.folder, window, cx);
+        }
+    }
+    /// A folder another computer shares with this one now.
+    fn shared_folder(
+        &mut self,
+        device_id: &str,
+        folder_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Option<(po_client::cloud_access::catalog::RemoteFolder, String)> {
         let resolved = crate::features::computers::current(cx)
-            .and_then(|c| c.remote_folder_for(&device_id, folder_id.as_deref()));
-        let Some((remote, name)) = resolved else {
+            .and_then(|c| c.remote_folder_for(device_id, folder_id));
+        if resolved.is_none() {
             self.session
                 .project
                 .update(cx, |p, _| p.record.pending_create = None);
@@ -1275,6 +1338,18 @@ impl Shell {
             let enabled = crate::features::flags::personal_computers_available(cx);
             crate::features::computers::global(cx)
                 .update(cx, |c, cx| c.ensure(enabled, true, true, cx));
+        }
+        resolved
+    }
+    /// The window opens a folder another computer shares.
+    fn bind_shared_folder(
+        &mut self,
+        device_id: String,
+        folder_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((remote, name)) = self.shared_folder(&device_id, Some(&folder_id), cx) else {
             return;
         };
         let resolved_folder = remote.folder.clone();
@@ -1286,9 +1361,6 @@ impl Shell {
             Some(name),
             cx,
         );
-        self.agent.sessions.update(cx, |sessions, cx| {
-            sessions.load_remote_history(&device_id, &resolved_folder, cx);
-        });
         let already_bound = self
             .files(cx)
             .workspace
@@ -1384,12 +1456,10 @@ impl Shell {
         else {
             return;
         };
-        self.agent
-            .launcher
-            .update(cx, |l, cx| l.begin_cloud_compute_wake(&project_id, cx));
         self.session
             .docs
             .update(cx, |d, _| d.prewarm_cloud(broker, binding, project_id));
+        self.sync_cloud_attempts(cx);
     }
     /// `IntentWakeRouter`: wakes a Cloud
     /// Machine's Compute / Sandbox Plane only for explicit compute intents
@@ -1452,6 +1522,30 @@ impl Shell {
         self.agent.launcher.update(cx, |l, cx| {
             l.ensure_cloud_chat_plane(&project_id, cx);
         });
+        let target = super::super::active_context::WorkspaceTarget::Cloud(project_id.clone());
+        if self.chat_takes_folder(&target, cx) {
+            return self.bind_cloud_workspace(project_id, wake_reason, window, cx);
+        }
+        // The chat wakes its computer on its own; the folder on the right stays.
+        if matches!(
+            wake_reason,
+            Some(WakeReason::NewChat | WakeReason::TypingIntent | WakeReason::Submit)
+        ) {
+            self.prewarm_cloud_machine(project_id.clone(), cx);
+            if wake_reason != Some(WakeReason::TypingIntent) {
+                self.mark_cloud_action(&project_id, cx);
+            }
+        }
+    }
+    /// The window opens a Cloud computer's workspace, waking it when
+    /// `wake_reason` or what is in view needs that.
+    fn bind_cloud_workspace(
+        &mut self,
+        project_id: String,
+        wake_reason: Option<WakeReason>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let label = match &self.cloud.read(cx).catalog.read(cx).state {
             crate::features::cloud::CatalogState::Ready(entries) => entries
                 .iter()
@@ -1505,9 +1599,13 @@ impl Shell {
                 return;
             }
             if !snapshot.compute_live {
-                self.agent
-                    .launcher
-                    .update(cx, |l, cx| l.begin_cloud_switch(project_id.clone(), cx));
+                // Files opened beside a chat never retarget its composer.
+                let chat = self.active_context(cx).matches_cloud(&project_id);
+                self.agent.launcher.update(cx, |l, cx| {
+                    if chat {
+                        l.begin_cloud_switch(project_id.clone(), cx);
+                    }
+                });
             }
             self.open_cloud_silently(project_id.clone(), cx);
             if explicit {
@@ -1518,11 +1616,288 @@ impl Shell {
         }
         self.receive(window, cx);
     }
+    /// The window opens `target` without asking the chat.
+    fn bind_folder(
+        &mut self,
+        target: super::super::active_context::WorkspaceTarget,
+        wake: Option<WakeReason>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use super::super::active_context::WorkspaceTarget;
+        if self.file_mode() {
+            return;
+        }
+        match target {
+            WorkspaceTarget::Local(root) => self.bind_local_folder(root, window, cx),
+            WorkspaceTarget::Cloud(project) => {
+                self.agent.launcher.update(cx, |l, cx| {
+                    l.ensure_cloud_chat_plane(&project, cx);
+                });
+                self.bind_cloud_workspace(project, wake, window, cx);
+            }
+            WorkspaceTarget::Remote {
+                device_id,
+                folder_id,
+            } => self.bind_shared_folder(device_id, folder_id, window, cx),
+        }
+    }
+
+    /// The folder the right side opens on `machine`: the one it had, the
+    /// chat's, or the usual one. None while the computer shares none.
+    fn folder_on(
+        &self,
+        machine: &sessions::Machine,
+        cx: &App,
+    ) -> Option<super::super::active_context::WorkspaceTarget> {
+        use super::super::active_context::WorkspaceTarget;
+        let context = self.active_context(cx);
+        let known = self
+            .sidebar
+            .read(cx)
+            .kept_folder(machine)
+            .or_else(|| context.workspace().filter(|t| t.machine() == *machine))
+            .cloned();
+        match machine {
+            sessions::Machine::Cloud(project) => Some(WorkspaceTarget::Cloud(project.clone())),
+            sessions::Machine::Local => known.or_else(|| {
+                let root = self.inspect_local_root(cx);
+                Some(WorkspaceTarget::Local(root))
+            }),
+            sessions::Machine::Remote(device) => {
+                let sessions = self.agent.sessions.read(cx);
+                let folder = known
+                    .as_ref()
+                    .and_then(|t| Some(t.remote_target()?.1.to_owned()))
+                    .or_else(|| sessions.selected_remote_folder(device));
+                let catalog = crate::features::computers::current(cx)?;
+                let host = catalog
+                    .other_device(device)
+                    .filter(|host| catalog.reachable(host, cx))?;
+                Some(WorkspaceTarget::Remote {
+                    device_id: device.clone(),
+                    folder_id: host.entry_project(folder.as_deref())?.id.clone(),
+                })
+            }
+        }
+    }
+
+    /// The Cloud computer whose folder the window has open or is opening.
+    pub(super) fn folder_project(&self, cx: &App) -> Option<String> {
+        let (_, folder) = self.sidebar.read(cx).place(cx)?;
+        folder?.cloud_project().map(str::to_owned)
+    }
+
+    /// The right side goes to `folder` of `machine`. The chat stays.
+    pub(in crate::app) fn keep_on_right(
+        &mut self,
+        machine: sessions::Machine,
+        folder: Option<super::super::active_context::WorkspaceTarget>,
+        wake: Option<WakeReason>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.computers_shown(cx) {
+            return;
+        }
+        self.sidebar
+            .update(cx, |s, cx| s.keep_place((machine, folder.clone()), cx));
+        match folder {
+            Some(folder) => self.bind_folder(folder, wake, window, cx),
+            None => self.leave_folder(cx),
+        }
+    }
+
+    /// The computer in view has nothing open.
+    fn leave_folder(&mut self, cx: &mut Context<Self>) {
+        self.session.project.update(cx, |p, cx| {
+            p.cancel_workspace_opening(cx);
+            p.revoke_authority(None, cx);
+        });
+        // A folder of this Mac stays open, out of sight, to come back to.
+        if self.workspace_root(cx).is_none() {
+            self.explorer
+                .session
+                .update(cx, |e, cx| e.clear_workspace(cx));
+        }
+        self.sidebar
+            .update(cx, |s, cx| s.begin_context_switch(None, cx));
+    }
+
+    /// The Files tab of any computer.
+    fn open_computer_files(
+        &mut self,
+        machine: &sessions::Machine,
+        show: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.computers_shown(cx) {
+            return;
+        }
+        let folder = self.folder_on(machine, cx);
+        let wake = show.then_some(WakeReason::ComputeSurfaceVisible);
+        self.keep_on_right(machine.clone(), folder, wake, window, cx);
+        if show {
+            self.sidebar.update(cx, |s, cx| s.open_files(cx));
+        }
+    }
+
+    /// A file the chat names. Following it is the one time the right side goes
+    /// to the chat's folder.
+    fn open_linked_file(
+        &mut self,
+        root: &std::path::Path,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use super::super::active_context::WorkspaceTarget;
+        use po_client::application::computers::ConnectionTarget;
+        let target = if let Some((device, folder)) =
+            sessions::Machine::remote_target_from_tab_root(root)
+        {
+            let Some((remote, _)) = self.shared_folder(device, Some(folder), cx) else {
+                return;
+            };
+            WorkspaceTarget::Remote {
+                device_id: remote.device,
+                folder_id: remote.folder,
+            }
+        } else if let Some(project) = ConnectionTarget::cloud_project_from_tab_root(root) {
+            WorkspaceTarget::Cloud(project.to_owned())
+        } else {
+            WorkspaceTarget::Local(root.to_owned())
+        };
+        let local = matches!(target, WorkspaceTarget::Local(_));
+        let (path, found) = if local {
+            let path = match path.strip_prefix("~/") {
+                Some(rest) => crate::platform::paths::home_dir()
+                    .join(rest)
+                    .to_string_lossy()
+                    .into_owned(),
+                None => path,
+            };
+            let Some(found) = resolve_local_agent_file_relative(root, &path) else {
+                let file = PathBuf::from(&path);
+                if file.is_absolute() && file.is_file() {
+                    let _ = crate::app::windows::open_file(file, cx);
+                }
+                return;
+            };
+            (path, Some(found))
+        } else {
+            (path, None)
+        };
+        let wake = ComputeSurface::Preview.wake_reason();
+        self.keep_on_right(target.machine(), Some(target.clone()), wake, window, cx);
+        let files = self.files(cx);
+        let ready = files.cloud_opening().is_none()
+            && files.workspace.as_ref().and_then(|ws| ws.target()).as_ref() == Some(&target);
+        if ready {
+            let rows = &self.explorer.session.read(cx).tree().rows;
+            let Some(file) = found.or_else(|| resolve_cloud_agent_file_relative(&path, rows))
+            else {
+                return;
+            };
+            self.session
+                .docs
+                .update(cx, |d, _| d.begin(Intent::OpenFile(file)));
+        } else {
+            self.session.project.update(cx, |p, _| match found {
+                Some(file) => p.record.open_first = Some(file),
+                None => p.record.open_link = Some((target, path)),
+            });
+        }
+        self.sidebar.update(cx, |s, cx| s.open_preview(cx));
+        self.receive(window, cx);
+    }
+
+    /// The other computer's folder is in: find the file the chat named.
+    pub(super) fn settle_linked_file(
+        &mut self,
+        entered: &super::super::active_context::WorkspaceTarget,
+        cx: &mut Context<Self>,
+    ) {
+        let link = self
+            .session
+            .project
+            .update(cx, |p, _| p.record.open_link.take());
+        if let Some((target, path)) = link
+            && target == *entered
+            && let Some(file) = resolve_cloud_agent_file_relative(
+                &path,
+                &self.explorer.session.read(cx).tree().rows,
+            )
+        {
+            self.session
+                .docs
+                .update(cx, |d, _| d.begin(Intent::OpenFile(file)));
+        }
+    }
+
+    /// The right side gave its own folder up.
+    fn follow_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use super::super::active_context::WorkspaceTarget;
+        if !self.is_agent_view(cx) {
+            // The IDE view has one folder for everything: the one it shows.
+            if let Some(target) = self.files(cx).workspace.as_ref().and_then(|ws| ws.target()) {
+                self.browse_workspace(target, cx);
+            }
+            return;
+        }
+        let context = self.active_context(cx);
+        let machine = context.machine().clone();
+        match (context.workspace().cloned(), machine) {
+            (Some(WorkspaceTarget::Local(root)), _) => {
+                self.sync_local_workspace_silently(root, window, cx);
+            }
+            (Some(WorkspaceTarget::Cloud(project)), _) => {
+                self.sync_cloud_workspace_silently(project, None, window, cx);
+            }
+            (
+                Some(WorkspaceTarget::Remote {
+                    device_id,
+                    folder_id,
+                }),
+                _,
+            ) => {
+                self.sync_remote_workspace_silently(device_id, Some(folder_id), window, cx);
+            }
+            (None, sessions::Machine::Remote(device)) => {
+                self.show_remote_machine(&device, window, cx);
+            }
+            (None, _) => {}
+        }
+    }
+
+    /// The computer whose files the right side keeps open can stop sharing
+    /// them, go offline and come back.
+    fn guard_kept_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let place = self.sidebar.read(cx).own_place(cx).cloned();
+        let Some((machine @ sessions::Machine::Remote(_), folder)) = place else {
+            return;
+        };
+        if !self.computers_shown(cx) {
+            return;
+        }
+        let next = self.folder_on(&machine, cx);
+        if next != folder {
+            self.keep_on_right(machine, next, None, window, cx);
+        }
+    }
+
     /// A chat or folder change ends the input lease, not the visible ADE
     /// monitor on the same computer. Home owns a separate screen selection.
     fn prepare_workspace_screen(&mut self, machine: &sessions::Machine, cx: &mut Context<Self>) {
         if self.agent.overview.open() {
             return;
+        }
+        // The right side keeps the computer it looks at, whatever the chat does.
+        if self.computers_shown(cx) {
+            return self
+                .cloud
+                .update(cx, |c, cx| c.release_screen_control(cx));
         }
         let keep = self.is_agent_view(cx)
             && self.sidebar.read(cx).viewing_screen(cx)
@@ -1663,20 +2038,10 @@ impl Shell {
             window,
             cx,
         );
-        // A screen can belong to a different computer than the chat, so the
-        // workspace's authority guard alone cannot retire a removed monitor.
-        cx.observe(&self.agent.sidebar, |s, sidebar, cx| {
-            let Some(target) = s.agent.overview.focused_machine() else {
-                return;
-            };
-            if !target.is_local() && !sidebar.read(cx).overview_available(target, cx) {
-                let screen = s.cloud.read(cx).screen.clone();
-                screen.update(cx, |screen, cx| screen.retire_home_monitor(target, cx));
-                s.agent.overview.back_to_grid();
-                cx.notify();
-            }
-        })
-        .detach();
+        cx.observe(&self.agent.sidebar, |s, _, cx| s.retire_removed_screen(cx))
+            .detach();
+        cx.observe(&self.sidebar, |s, _, cx| s.sync_computers(cx))
+            .detach();
         self.ensure_server_status_feed(cx);
         let prefs = self.prefs.store.clone();
         cx.observe(&prefs, |s, _, cx| s.ensure_server_status_feed(cx))
@@ -1857,7 +2222,8 @@ impl Shell {
 
     /// Best local folder to inspect when clicking `This Mac` in the left sidebar.
     fn inspect_local_root(&self, cx: &App) -> PathBuf {
-        if self.hosted_project(cx).is_none()
+        if self.sidebar.read(cx).own_place(cx).is_none()
+            && self.hosted_project(cx).is_none()
             && let Some(root) = self.workspace_root(cx)
         {
             return root;
@@ -1933,6 +2299,22 @@ impl Shell {
                     self.enter_remote_path(device, folder, false, window, cx);
                 }
             }
+            AgentSidebarEvent::OpenSharedFolder {
+                device,
+                folder,
+                authority,
+            } => {
+                let machine = sessions::Machine::remote(device);
+                if super::super::cloud_authority::account_key(cx).as_ref() == Some(authority)
+                    && self.sidebar.read(cx).place(cx).is_some_and(|(m, _)| m == machine)
+                {
+                    let folder = super::super::active_context::WorkspaceTarget::Remote {
+                        device_id: device.clone(),
+                        folder_id: folder.clone(),
+                    };
+                    self.keep_on_right(machine, Some(folder), None, window, cx);
+                }
+            }
             AgentSidebarEvent::InspectComputer { machine, surface } => {
                 self.dismiss_overview(cx);
                 if let sessions::Machine::Cloud(project_id) = machine
@@ -1944,11 +2326,18 @@ impl Shell {
                 self.set_popover(None, cx);
                 let sessions = self.agent.sessions.clone();
                 // Inspecting this computer does not select a new chat or workspace.
-                if matches!(surface, InspectComputerSurface::Settings)
-                    && sessions.read(cx).active_machine() == *machine
-                {
-                    self.sidebar.update(cx, |s, cx| s.open_computer_settings(cx));
-                    return;
+                if matches!(surface, InspectComputerSurface::Settings) {
+                    if self.computers_shown(cx) {
+                        let folder = self.folder_on(machine, cx);
+                        self.keep_on_right(machine.clone(), folder, None, window, cx);
+                        self.sidebar
+                            .update(cx, |s, cx| s.open_switched_computer_settings(cx));
+                        return;
+                    }
+                    if sessions.read(cx).active_machine() == *machine {
+                        self.sidebar.update(cx, |s, cx| s.open_computer_settings(cx));
+                        return;
+                    }
                 }
                 self.prepare_workspace_screen(machine, cx);
                 if !machine.is_remote()
@@ -2110,6 +2499,7 @@ impl Shell {
                 self.open_settings(Page::ModelConnections, window, cx)
             }
             AgentBenchEvent::OpenAccount => self.open_credit_sheet(window, cx),
+            AgentBenchEvent::ShowComputer => self.look_at_chat_computer(window, cx),
             AgentBenchEvent::OpenAgentFile { .. } | AgentBenchEvent::OpenAgentUrl(_)
                 if self.agent.overview.open() && !self.agent.overview.showing_chat() => {}
             AgentBenchEvent::OpenAgentFile { root, path } => {
@@ -2132,6 +2522,11 @@ impl Shell {
                     {
                         return;
                     }
+                }
+                if self.computers_shown(cx) {
+                    self.open_linked_file(root, clean, window, cx);
+                    cx.notify();
+                    return;
                 }
                 if let Some((device, folder)) = sessions::Machine::remote_target_from_tab_root(root)
                 {
@@ -2423,6 +2818,7 @@ impl Shell {
     ) {
         use right_sidebar::SidebarEvent;
         match event {
+            SidebarEvent::AddPhone => self.add_iphone(window, cx),
             SidebarEvent::OpenFile(path) => {
                 let path = path.clone();
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
@@ -2434,14 +2830,24 @@ impl Shell {
                 }
             }
             SidebarEvent::ChooseRemoteFolder { device, at } => {
-                if self.active_context(cx).machine() == &sessions::Machine::remote(device) {
-                    self.agent
-                        .sidebar
-                        .update(cx, |s, cx| s.show_remote_projects(device, *at, cx));
+                let kept = self.sidebar.read(cx).own_place(cx).is_some();
+                if let Some((machine, folder)) = self.sidebar.read(cx).place(cx)
+                    && machine == sessions::Machine::remote(device)
+                {
+                    self.agent.sidebar.update(cx, |s, cx| {
+                        if kept {
+                            let open = folder
+                                .as_ref()
+                                .and_then(|f| Some(f.remote_target()?.1.to_owned()));
+                            s.show_shared_folders(device, open, *at, cx);
+                        } else {
+                            s.show_remote_projects(device, *at, cx);
+                        }
+                    });
                 }
             }
             SidebarEvent::ConnectChatApp { project } => {
-                if self.active_context(cx).hosted_project() != Some(project.as_str()) {
+                if self.folder_project(cx).as_deref() != Some(project.as_str()) {
                     return;
                 }
                 let Some(entry) = self
@@ -2477,17 +2883,25 @@ impl Shell {
             SidebarEvent::ComputeSurfaceOpened => {
                 if self.is_agent_view(cx)
                     && self.sidebar.read(cx).needs_cloud_compute(cx)
-                    && let Some(project_id) =
-                        self.active_context(cx).hosted_project().map(str::to_owned)
+                    && let Some(project_id) = self.folder_project(cx)
                 {
-                    self.wake_cloud_compute(
-                        project_id,
-                        WakeReason::ComputeSurfaceVisible,
-                        window,
-                        cx,
-                    );
+                    let wake = WakeReason::ComputeSurfaceVisible;
+                    if self.sidebar.read(cx).own_place(cx).is_some() {
+                        self.bind_folder(
+                            super::super::active_context::WorkspaceTarget::Cloud(project_id),
+                            Some(wake),
+                            window,
+                            cx,
+                        );
+                    } else {
+                        self.wake_cloud_compute(project_id, wake, window, cx);
+                    }
                 }
             }
+            SidebarEvent::OpenComputerFiles { machine, show } => {
+                self.open_computer_files(machine, *show, window, cx);
+            }
+            SidebarEvent::FollowChat => self.follow_chat(window, cx),
         }
         self.receive(window, cx);
         cx.notify();
@@ -2537,15 +2951,23 @@ impl Shell {
         }
         if let ActionsEvent::CloudDeleted { project } = event {
             let project = project.clone();
-            let was_active = self.shows_cloud_project(&project, cx)
-                || self
-                    .agent
-                    .launcher
-                    .read(cx)
-                    .effective_cloud_project()
-                    .as_deref()
-                    == Some(project.as_str())
-                || self.sidebar.read(cx).hosted_project(cx) == Some(project.as_str());
+            let machine = sessions::Machine::cloud(&project);
+            let own = self.sidebar.read(cx).own_place(cx).map(|(m, _)| m.clone());
+            let was_active = self
+                .agent
+                .launcher
+                .read(cx)
+                .effective_cloud_project()
+                .as_deref()
+                == Some(project.as_str())
+                || match &own {
+                    // What the right side shows is not the chat's to follow.
+                    Some(_) => self.active_context(cx).matches_cloud(&project),
+                    None => {
+                        self.shows_cloud_project(&project, cx)
+                            || self.sidebar.read(cx).hosted_project(cx) == Some(project.as_str())
+                    }
+                };
             self.session
                 .docs
                 .update(cx, |d, _| d.evict_cloud_project(&project));
@@ -2555,6 +2977,10 @@ impl Shell {
             self.agent
                 .launcher
                 .update(cx, |l, cx| l.forget_cloud_machine(&project, cx));
+            if own.as_ref() == Some(&machine) {
+                self.sidebar
+                    .update(cx, |s, cx| s.forget_computer(&machine, cx));
+            }
             if was_active {
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
                 if self.is_agent_view(cx) {
@@ -2696,6 +3122,21 @@ impl Shell {
         self.sync_session_view(cx);
         cx.notify();
     }
+    pub(in crate::app) fn sync_cloud_attempts(&mut self, cx: &mut App) {
+        let files = self.files(cx);
+        if files.cloud_attempts().eq(self
+            .session
+            .cloud_attempts
+            .iter()
+            .map(|(id, n)| (id.as_str(), *n)))
+        {
+            return;
+        }
+        self.session.cloud_attempts = files.cloud_attempts()
+            .map(|(id, attempt)| (id.to_owned(), attempt)).collect();
+        self.agent.launcher.update(cx, |l, cx| l.sync_cloud_attempts(&self.session.cloud_attempts, cx));
+    }
+
     pub(in crate::app) fn open_cloud(&mut self, project: String, cx: &mut Context<Self>) {
         if let Err(error) = self
             .session
@@ -2713,9 +3154,11 @@ impl Shell {
         } else if !self.session.project.read(cx).record.restoring_open {
             self.mark_cloud_action(&project, cx);
         }
+        self.sync_cloud_attempts(cx);
         cx.notify();
     }
     pub(in crate::app) fn open_cloud_silently(&mut self, project: String, cx: &mut Context<Self>) {
+        let chat = self.active_context(cx).matches_cloud(&project);
         if let Err(error) = self
             .session
             .project
@@ -2725,11 +3168,14 @@ impl Shell {
                 p.record.pending_agent_session = None;
                 p.record.pending_new_hosted_chat = None;
             });
-            self.agent
-                .launcher
-                .update(cx, |l, cx| l.clear_pending_cloud(cx));
+            if chat {
+                self.agent
+                    .launcher
+                    .update(cx, |l, cx| l.clear_pending_cloud(cx));
+            }
             self.show_error(error, cx);
         }
+        self.sync_cloud_attempts(cx);
         cx.notify();
     }
     /// A machine without a usable path owns all three panes, but no
@@ -2750,6 +3196,11 @@ impl Shell {
         self.agent
             .sessions
             .update(cx, |s, cx| s.browse_remote_machine(device, cx));
+        if self.sidebar.read(cx).own_place(cx).is_some() {
+            self.frame.focus.focus(window, cx);
+            cx.notify();
+            return;
+        }
         self.session.project.update(cx, |p, cx| {
             p.cancel_workspace_opening(cx);
             p.revoke_authority(None, cx);
@@ -2774,6 +3225,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.guard_kept_folder(window, cx);
         let sessions::Machine::Remote(device_id) = self.active_context(cx).machine().clone() else {
             return;
         };
@@ -3206,6 +3658,7 @@ impl Shell {
                 self.push_explorer_host(window, cx);
                 self.guard_cloud_history(cx);
                 self.gate_editors(window, cx);
+                self.sync_computers(cx);
             }
             PaneEvent::PulledOut => self.sidebar.update(cx, |s, cx| s.pulled_out(cx)),
         }

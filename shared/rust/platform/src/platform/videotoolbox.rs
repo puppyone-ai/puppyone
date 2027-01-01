@@ -492,7 +492,8 @@ impl Drop for VideoToolboxDecoder {
 /// Locks a Full-Range NV12 (`420f`) `CVPixelBuffer` read-only and converts it to
 /// packed RGBA8 (`[R, G, B, 0xff]`) or BGRA8 (`[B, G, R, 0xff]`) using the exact
 /// BT.601 Full-Range matrix matching GPUI's `surface_fragment` Metal shader.
-fn pixel_buffer_to_pixels(buf: &CVPixelBuffer, bgra: bool) -> Option<(u32, u32, Vec<u8>)> {
+/// The full-range picture of `buf`, for a still or a screenshot only.
+pub fn pixel_buffer_to_pixels(buf: &CVPixelBuffer, bgra: bool) -> Option<(u32, u32, Vec<u8>)> {
     let w = CVPixelBufferGetWidth(buf);
     let h = CVPixelBufferGetHeight(buf);
     if w == 0

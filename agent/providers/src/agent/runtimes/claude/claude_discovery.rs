@@ -9,6 +9,9 @@ use crate::agent::tooling::connections::runtime_discovery_cache::{
     CacheOptions, CachedRuntimeDiscovery,
 };
 use crate::agent::tooling::discovery::command_environment::EnvMap;
+use crate::agent::tooling::connections::probes::bounded_probe_command::{
+    create_probe_environment, create_probe_environment_for_platform,
+};
 use crate::agent::tooling::discovery::executable_discovery_port::ReadEnvironment;
 use crate::agent::transports::bounded_process_probe::ProbeRunner;
 use crate::agent::transports::executable_discovery::{
@@ -142,12 +145,13 @@ pub async fn discover_claude_runtime(
     discovery.build_probe_environment = Some({
         let (tmpdir, probe_directory) = (tmpdir.clone(), probe_directory.clone());
         Rc::new(
-            move |environment: EnvMap, _executable, _homedir, _platform| {
+            move |environment: EnvMap, _executable, _homedir, platform| {
                 let (tmpdir, probe_directory) = (tmpdir.clone(), probe_directory.clone());
                 Box::pin(async move {
                     let directory = make_temp_dir(&tmpdir, "puppyone-claude-version-probe-")?;
                     *probe_directory.borrow_mut() = Some(directory.clone());
-                    let mut environment = environment;
+                    let mut environment =
+                        create_probe_environment_for_platform(&environment, &platform);
                     environment.insert(
                         "CLAUDE_CONFIG_DIR".into(),
                         directory.to_string_lossy().into_owned(),
@@ -177,7 +181,7 @@ pub async fn discover_claude_runtime(
     {
         let probe = async {
             let directory = make_temp_dir(&tmpdir, "puppyone-claude-capability-probe-")?;
-            let mut env = environment_map(local.get("environment"));
+            let mut env = create_probe_environment(&environment_map(local.get("environment")));
             env.insert(
                 "CLAUDE_CONFIG_DIR".into(),
                 directory.to_string_lossy().into_owned(),

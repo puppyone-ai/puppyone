@@ -2,7 +2,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from check_mobile_results import check_android, check_ios
+from check_mobile_results import (
+    ANDROID_DEVICE, ANDROID_UNIT, IOS_SWIFT_TESTING, IOS_XCTEST, check_android, check_ios,
+)
 
 
 class Discovery(unittest.TestCase):
@@ -17,6 +19,15 @@ class Discovery(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_android(Path(tmp), {'SmokeUiTest', 'StoreTest'})
 
+    def test_missing_or_skipped_mobile_boundary_suites_fail_discovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = Path(tmp) / 'tests.xml'
+            for suites, missing in ((ANDROID_UNIT, 'LiveChatsTest'), (ANDROID_DEVICE, 'DirectoryBridgeTest')):
+                passing = ''.join(f'<testcase classname="app.{name}"/>' for name in suites - {missing})
+                result.write_text(f'<testsuite>{passing}<testcase classname="app.{missing}"><skipped/></testcase></testsuite>')
+                with self.assertRaisesRegex(ValueError, missing):
+                    check_android(Path(tmp), suites)
+
     def test_ios_requires_real_test_output_in_addition_to_compilation(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = Path(tmp) / 'tests.log'
@@ -24,10 +35,14 @@ class Discovery(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_ios(result)
             result.write_text(''.join(f"Test Case '-[PuppyOne.{suite} testExample]' passed (0.2 seconds).\n"
-                                      for suite in ('ArchitectureTests', 'CoreSyncTests', 'RefreshPipelineTests',
-                                                    'SignInTests', 'SmokeTests', 'ChatUITests',
-                                                    'ComputerPageNavigationUITests')))
+                                      for suite in IOS_XCTEST))
             with self.assertRaisesRegex(ValueError, 'ComputerPageAndChatTests'):
                 check_ios(result)
-            result.write_text(result.read_text() + 'Suite ComputerPageAndChatTests passed after 0.1 seconds.\n')
+            xctest = result.read_text()
+            suites = ''.join(f'Suite {name} passed after 0.1 seconds.\n' for name in IOS_SWIFT_TESTING)
+            result.write_text(xctest + suites.replace('Suite MobileSessionContractTests passed',
+                                                     'Suite MobileSessionContractTests started'))
+            with self.assertRaisesRegex(ValueError, 'MobileSessionContractTests'):
+                check_ios(result)
+            result.write_text(xctest + suites)
             check_ios(result)

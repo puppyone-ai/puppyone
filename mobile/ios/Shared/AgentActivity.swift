@@ -11,6 +11,8 @@ struct AgentActivityAttributes: ActivityAttributes {
         var startedAt: Date
         var command: String?
         var requestId: String?
+        var canAllowOnce: Bool?
+        var canDeny: Bool?
     }
     var chatId: String
     var agent: String              // puppy, claude, codex

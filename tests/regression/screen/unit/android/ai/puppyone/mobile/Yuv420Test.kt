@@ -1,8 +1,8 @@
 package ai.puppyone.mobile
 
-import ai.puppyone.mobile.ui.Yuv420Converter
-import ai.puppyone.mobile.ui.YuvMatrix
-import ai.puppyone.mobile.ui.YuvPlane
+import ai.puppyone.mobile.screen.Yuv420Converter
+import ai.puppyone.mobile.screen.YuvMatrix
+import ai.puppyone.mobile.screen.YuvPlane
 import java.nio.ByteBuffer
 import org.junit.Assert.*
 import org.junit.Test

@@ -28,6 +28,7 @@ pub use agent_compute::{
     cloud_trigger_summary, cloud_visible_installations, global_computer_agents,
     render_cloud_status_row, retained_computer_chat,
 };
+pub(crate) use billing::can_manage_project_billing;
 pub use billing::{
     PlanSnapshot, cached as cached_billing, fetch as fetch_billing, namespace as billing_namespace,
     settle as settle_billing,
@@ -52,7 +53,7 @@ pub use home_details_cache::{
     global_home_details, read_home_details,
 };
 pub use organizations::{
-    CloudOrganizations, Status as MachinesStatus, active as active_organization,
+    CloudOrganizations, OrganizationSwitched, Status as MachinesStatus, active as active_organization,
     creation_organization, current as current_memberships, global as global_machines,
     mark as machine_mark, name as machine_name, read as global_machines_read, selected_space,
     switch as switch_organization,

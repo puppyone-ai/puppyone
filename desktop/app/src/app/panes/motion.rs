@@ -131,6 +131,8 @@ pub(super) struct MotionFrame {
     pub from: Option<Widths>,
     /// Authoritative 4-state presentation phase for `(start, end)`.
     pub phases: (PanePhase, PanePhase),
+    /// An open pane is taking another width, not opening or closing.
+    pub gliding: bool,
 }
 
 #[derive(Default)]
@@ -141,8 +143,15 @@ pub(super) struct PaneMotion {
     shown: Option<Widths>,
     /// Where the running motion started, and its timeline.
     running: Option<(Widths, FrameTimeline)>,
+    /// The next frame starts moving to a new width with the same panes open.
+    glide: bool,
+    gliding: bool,
 }
 impl PaneMotion {
+    /// The panes stay as open as they are; one of them changes its width.
+    pub fn glide(&mut self) {
+        self.glide = true;
+    }
     /// `target`: the settled widths of the panes `open` now; `now`: this
     /// frame's time.
     pub fn frame(
@@ -152,7 +161,9 @@ impl PaneMotion {
         animate: bool,
         now: Instant,
     ) -> MotionFrame {
-        if self.open != Some(open) {
+        let glide = std::mem::take(&mut self.glide);
+        if self.open != Some(open) || glide {
+            self.gliding = self.open == Some(open);
             self.running = self
                 .shown
                 .filter(|_| animate && self.open.is_some())
@@ -166,6 +177,7 @@ impl PaneMotion {
                 shown: target,
                 from: None,
                 phases: (PanePhase::settled(open.0), PanePhase::settled(open.1)),
+                gliding: false,
             };
         };
         let from = *from;
@@ -185,6 +197,7 @@ impl PaneMotion {
             shown,
             from: Some(from),
             phases,
+            gliding: self.gliding,
         }
     }
     /// A frame is moving (more frames are needed).

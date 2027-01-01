@@ -16,7 +16,7 @@ final class FileAutosaveTests: XCTestCase {
 
     private func preview() -> MobileFilePreview {
         MobileFilePreview(content: .text(text: "original", kind: "markdown", language: nil),
-                          editor: .markdown, readOnlyReason: nil)
+                          editor: .markdown, maxBytes: 4096, readOnlyReason: nil)
     }
 
     private func waitFor(_ condition: () -> Bool, line: UInt = #line) async throws {
@@ -31,7 +31,7 @@ final class FileAutosaveTests: XCTestCase {
         let (_, s) = try await fixture()
         var writes = [String]()
         await s.start {
-            FileWriter(base: "original") { _, value in
+            FileWriter(base: "original", maxBytes: 4096) { _, value in
                 writes.append(value)
                 return .saved(text: value)
             }
@@ -57,12 +57,12 @@ final class FileAutosaveTests: XCTestCase {
 
     func testDesktopRefreshCannotReplaceCompositionDirtyTextOrACompletedNewerSave() async throws {
         let (_, s) = try await fixture()
-        let next = FileWriter(base: "desktop") { _, _ in
+        let next = FileWriter(base: "desktop", maxBytes: 4096) { _, _ in
             XCTFail("Unexpected replacement writer")
             throw CancellationError()
         }
         await s.start {
-            FileWriter(base: "original") { _, text in .saved(text: text) }
+            FileWriter(base: "original", maxBytes: 4096) { _, text in .saved(text: text) }
         }
         s.composing = true
         let marked = try await s.refresh {
@@ -95,17 +95,17 @@ final class FileAutosaveTests: XCTestCase {
         let key = FileIdentity(account: "tests", computer: "c", registration: nil, path: ["table.csv"])
         let s = FileSession(key, drafts: DraftStore(root: root))
         try await s.load {
-            MobileFilePreview(content: .text(text: "a,b", kind: "csv", language: nil), editor: .csv, readOnlyReason: nil)
+            MobileFilePreview(content: .text(text: "a,b", kind: "csv", language: nil), editor: .csv, maxBytes: 4096, readOnlyReason: nil)
         }
         var saved = [String]()
         await s.start {
-            FileWriter(base: "a,b") { _, _ in
+            FileWriter(base: "a,b", maxBytes: 4096) { _, _ in
                 XCTFail("Stale writer")
                 throw CancellationError()
             }
         }
         let refreshed = try await s.refresh {
-            .writable(FileWriter(base: "a,电脑") { base, next in
+            .writable(FileWriter(base: "a,电脑", maxBytes: 4096) { base, next in
                 XCTAssertEqual(base, "a,电脑")
                 saved.append(next)
                 return .saved(text: next)
@@ -120,7 +120,7 @@ final class FileAutosaveTests: XCTestCase {
         XCTAssertEqual(saved, ["a,手机"])
         let locked = try await s.refresh {
             .readOnly(MobileFilePreview(content: .text(text: "a,锁定", kind: "csv", language: nil),
-                                        editor: .csv, readOnlyReason: "Read only"))
+                                        editor: .csv, maxBytes: 4096, readOnlyReason: "Read only"))
         }
         XCTAssertTrue(locked)
         XCTAssertEqual(s.table?.value(0, 1), "锁定")
@@ -134,7 +134,7 @@ final class FileAutosaveTests: XCTestCase {
         var writes = [String]()
         var inside = false
         await s.start {
-            FileWriter(base: "original") { [weak s] base, value in
+            FileWriter(base: "original", maxBytes: 4096) { [weak s] base, value in
                 XCTAssertFalse(inside)
                 inside = true
                 defer { inside = false }
@@ -162,9 +162,9 @@ final class FileAutosaveTests: XCTestCase {
         for remote in ["original", "phone", "desktop"] {
             let (_, s) = try await fixture()
             var resubmitted = 0
-            await s.start { FileWriter(base: "original") { _, _ in throw URLError(.timedOut) } }
+            await s.start { FileWriter(base: "original", maxBytes: 4096) { _, _ in throw URLError(.timedOut) } }
             s.autosave.reopen = {
-                FileWriter(base: remote) { base, value in
+                FileWriter(base: remote, maxBytes: 4096) { base, value in
                     XCTAssertEqual(base, "original")
                     resubmitted += 1
                     return .saved(text: value)
@@ -185,9 +185,9 @@ final class FileAutosaveTests: XCTestCase {
     func testOfflineEditsRetryWithoutAViewOrManualAction() async throws {
         let (registry, s) = try await fixture()
         var writes = [String]()
-        await s.start { FileWriter(base: "original") { _, _ in throw URLError(.notConnectedToInternet) } }
+        await s.start { FileWriter(base: "original", maxBytes: 4096) { _, _ in throw URLError(.notConnectedToInternet) } }
         s.autosave.reopen = {
-            FileWriter(base: "original") { _, value in
+            FileWriter(base: "original", maxBytes: 4096) { _, value in
                 writes.append(value)
                 return .saved(text: value)
             }
@@ -205,7 +205,7 @@ final class FileAutosaveTests: XCTestCase {
         let (_, s) = try await fixture()
         var writes = 0
         await s.start {
-            FileWriter(base: "original") { _, value in
+            FileWriter(base: "original", maxBytes: 4096) { _, value in
                 writes += 1
                 return .saved(text: value)
             }

@@ -133,7 +133,7 @@ impl Session {
 
     pub(super) async fn authorize(
         &mut self,
-        action: Action<'_>,
+        action: &Action<'_>,
     ) -> Result<Option<Arc<ServerConnections>>, String> {
         if self.lock.is_none() {
             return Err("Computer login is already in use.".into());
@@ -164,7 +164,7 @@ impl Session {
             .filter(|_| state.status == Status::Authenticated)
             .ok_or("not_authenticated: Run 'puppyone account login' to sign in.")?;
         if let Action::Whoami { json } = action {
-            if json {
+            if *json {
                 println!("{}", serde_json::json!({"email": account.email}));
             } else {
                 println!("{:?}", account.email);

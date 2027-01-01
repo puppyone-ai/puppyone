@@ -229,6 +229,11 @@ pub trait ChatRecords {
     /// Cached availability state of the underlying store.
     fn health(&self) -> ChatRecordStoreHealth;
 
+    /// A network store can reconnect on the next scheduled write.
+    fn can_reconnect(&self) -> bool {
+        false
+    }
+
     /// Ensures a `sessions` row exists for a new conversation.
     fn create_session(&self, session: ChatSessionRecord) -> Pending<()>;
 

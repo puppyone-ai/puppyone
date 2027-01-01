@@ -297,7 +297,7 @@ fn before_wake(row: &model::Runtime) -> Result<bool, Failure> {
         ready => ready,
     }
 }
-fn parse_deadline_millis(value: &str) -> Option<i64> {
+pub(crate) fn parse_deadline_millis(value: &str) -> Option<i64> {
     let trimmed = value.trim();
     if let Ok(date) = chrono::DateTime::parse_from_rfc3339(trimmed) {
         return Some(date.timestamp_millis());

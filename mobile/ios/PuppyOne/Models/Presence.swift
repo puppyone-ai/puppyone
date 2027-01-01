@@ -61,12 +61,12 @@ extension ChatDirectory {
                 chatId: ask.id,
                 agent: ask.agent,
                 chatTitle: ask.t,
-                approvalCommand: ask.turns.last?.ask?.cmd,
+                approvalCommand: ask.activityTurn?.ask?.cmd,
                 canDecideApproval: canDecideNow
             )
         }
         if let work = mine.first(where: { $0.st == .working }) {
-            let step = work.turns.last?.steps.last.map { "\($0.v) \($0.o)" } ?? work.t
+            let step = work.activityTurn?.steps.last.map { "\($0.v) \($0.o)" } ?? work.t
             return Presence(
                 tone: .live,
                 text: String(localized: "\(work.agent.name) is working"),
@@ -77,6 +77,12 @@ extension ChatDirectory {
                 chatTitle: work.t,
                 workingStep: step
             )
+        }
+        if let issue = c.computeIssue {
+            return Presence(tone: .off, text: c.statusText, short: issue)
+        }
+        if c.isCloud && [.unknown, .notCreated, .pausing, .retained].contains(c.status) {
+            return Presence(tone: .off, text: c.statusText, short: c.status.label)
         }
         if c.status == .asleep {
             return Presence(tone: .asleep, text: String(localized: "Asleep · wakes when you send"), short: String(localized: "Asleep"))

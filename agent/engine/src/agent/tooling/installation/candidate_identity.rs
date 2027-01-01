@@ -16,19 +16,55 @@ pub mod policy {
     pub const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 }
 
+/// Normalize only executable suffixes recognized by the Windows resolver.
+pub fn executable_basename(path: &str) -> String {
+    let name = path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match name.rsplit_once('.') {
+        Some((stem, "cmd" | "bat" | "exe" | "com")) => stem.into(),
+        _ => name,
+    }
+}
+
+/// Validate the launch shape before accepting identity evidence. In
+/// particular, a symlink's friendly name must not hide a GUI executable.
+pub fn direct_executable(
+    candidate: &ResolvedCandidate,
+    allowed: &[impl AsRef<str>],
+) -> Option<String> {
+    if !candidate.args_prefix.is_empty() || candidate.entrypoint_path.is_some() {
+        return None;
+    }
+    let name = executable_basename(&candidate.executable_path);
+    let target = if candidate.canonical_identity.is_empty() {
+        name.clone()
+    } else {
+        executable_basename(&candidate.canonical_identity)
+    };
+    let accepts = |name: &str| allowed.iter().any(|item| item.as_ref() == name);
+    (accepts(&name) && accepts(&target)).then_some(target)
+}
+
 /// `verifyLocalAgentCandidateIdentity`: whether `candidate` passes the
 /// definition's identity policy.
 pub fn verify_candidate_identity(policy: &IdentityPolicy, candidate: &ResolvedCandidate) -> bool {
-    if matches!(
+    let invocation = if !policy.direct_executables.is_empty() {
+        let Some(target) = direct_executable(candidate, &policy.direct_executables) else {
+            return false;
+        };
+        target
+    } else if matches!(
         candidate.source.as_str(),
         "configured" | "environment-override" | "explicit-configuration"
     ) {
         return true;
-    }
-    if !policy
-        .required_for_invocations
-        .contains(&candidate.invoked_as)
-    {
+    } else {
+        candidate.invoked_as.clone()
+    };
+    if !policy.required_for_invocations.contains(&invocation) {
         return true;
     }
     let identity_path = candidate

@@ -4,6 +4,7 @@ use crate::{application::computers as machine, cloud_access as cloud};
 #[cfg(all(test, feature = "live-tests"))]
 #[path = "../../../../tests/regression/workspace/live/po_client/application/workspace/acceptance.rs"]
 mod e2e_live_tests;
+pub mod editor;
 pub mod files_browser;
 pub mod publication;
 pub use po_contracts::workspace::contracts;
@@ -363,7 +364,7 @@ impl Workspace {
     pub fn save(&self, document: &Document, text: &str) -> Result<WriteOutcome> {
         self.check_document(document)?;
         self.admit(self.capabilities().write)?;
-        if text.len() > self.text_limit() || text.contains(['\0', '\r']) {
+        if !editor::accepts_text(text, self.text_limit()) {
             return Err(Error::from(crate::localization::t(
                 "native.workspace.invalidText",
             )));

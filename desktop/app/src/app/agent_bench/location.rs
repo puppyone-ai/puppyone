@@ -101,6 +101,10 @@ impl AgentBenchLauncher {
             machine,
             segments,
             path,
+            opens: self
+                .preferences
+                .as_ref()
+                .is_some_and(|store| store.read(cx).state.experimental.sidebar_computers),
         })
     }
 }

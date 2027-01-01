@@ -16,21 +16,17 @@ use crate::cloud_access::services::Error as ServiceError;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
-/// The project exists independently of its machine's power state and history.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ComputeStatus {
-    Unknown,
-    Running,
-    Waking,
-    Asleep,
-}
+use super::{ComputeStatus, Observation};
 
 pub struct SessionList {
     pub compute: ComputeStatus,
+    pub observation: Observation,
     /// No update on outage; an authoritative empty answer removes a stale link.
     pub registration: Option<Option<String>>,
     /// A failure to finish paging cannot publish a partial directory.
     pub rows: Option<Vec<ServerChatSessionRecord>>,
+    /// An access refusal must withdraw cached data, including open rows.
+    pub denied: bool,
 }
 
 /// Read status and paginated history without waking compute or probing CLIs.
@@ -39,13 +35,7 @@ pub fn list_sessions(
     project: &str,
 ) -> SessionList {
     let status = client.status(project);
-    let compute = match &status {
-        Ok(Some(wb)) if wb.is_running() => ComputeStatus::Running,
-        Ok(Some(wb)) if wb.is_waking() => ComputeStatus::Waking,
-        Ok(Some(wb)) if wb.operation_error().is_some() => ComputeStatus::Unknown,
-        Ok(_) => ComputeStatus::Asleep,
-        Err(_) => ComputeStatus::Unknown,
-    };
+    let observation = Observation::inspect(&status);
     let denied = |e: &ServiceError| crate::application::account::directory_refused(e.status_code());
     let registration = match &status {
         Ok(wb) => Some(wb.as_ref().and_then(|w| w.server_device_id.clone())),
@@ -78,15 +68,18 @@ pub fn list_sessions(
         rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
         Ok(rows)
     });
+    let refused = result.as_ref().err().is_some_and(denied);
     let rows = match result {
         Ok(rows) => Some(rows),
         Err(error) if denied(&error) => Some(vec![]),
         Err(_) => None,
     };
     SessionList {
-        compute,
+        compute: observation.power,
+        observation,
         registration,
         rows,
+        denied: refused,
     }
 }
 

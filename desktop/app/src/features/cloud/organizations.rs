@@ -43,6 +43,10 @@ impl DerefMut for CloudOrganizations {
     }
 }
 
+/// A deliberate change of workspace, never a membership refresh or login.
+pub struct OrganizationSwitched;
+impl EventEmitter<OrganizationSwitched> for CloudOrganizations {}
+
 struct Service(Entity<CloudOrganizations>);
 impl Global for Service {}
 
@@ -96,14 +100,26 @@ pub fn switch(authority: &str, id: &str, cx: &mut App) -> bool {
     if current(cx).and_then(|m| m.authority()) != Some(authority) {
         return false;
     }
-    global(cx).update(cx, |m, cx| {
+    let Some(changed) = global(cx).update(cx, |m, cx| {
+        let changed = m.core.active_organization().is_none_or(|org| org.id != id);
         if !m.core.select_organization(authority, id) {
-            return false;
+            return None;
         }
         m.created = None;
-        cx.notify();
-        true
-    })
+        if changed {
+            cx.emit(OrganizationSwitched);
+            cx.notify();
+        }
+        Some(changed)
+    }) else {
+        return false;
+    };
+    if changed {
+        // The account catalog also backs live connections. Keep it, but
+        // supersede outstanding reads and discover machines created elsewhere.
+        super::catalog::memberships_changed(true, cx);
+    }
+    true
 }
 
 impl CloudOrganizations {

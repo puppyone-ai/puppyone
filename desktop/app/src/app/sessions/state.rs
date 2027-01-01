@@ -129,7 +129,7 @@ pub enum Mark {
 impl Mark {
     /// A chat has one activity mark. Machine availability belongs to the
     /// computer and cannot displace an unread message in its chat list.
-    pub(super) fn from_remote(state: Option<RemoteSessionState>, unread: bool) -> Option<Self> {
+    pub(in crate::app) fn from_remote(state: Option<RemoteSessionState>, unread: bool) -> Option<Self> {
         use RemoteSessionState::*;
         match state {
             Some(NeedsApproval | NeedsAnswer) => Some(Self::Waiting),

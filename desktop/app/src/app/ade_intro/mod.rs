@@ -95,9 +95,6 @@ pub(super) fn page(
                 owner.frame.focus.focus(window, cx);
             } else {
                 owner.intro = Intro::Done;
-                if owner.is_agent_view(cx) && owner.sidebar_computers(cx) {
-                    owner.show_overview(window, cx);
-                }
             }
         }
     }

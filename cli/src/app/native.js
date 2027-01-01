@@ -85,6 +85,17 @@ export function runNative(args, {
     stderr.write("Install or update PuppyOne to use personal computers. For Cloud credentials use puppyone cloud auth.\n");
     return 125;
   }
+  // Never send old execute syntax to a pre-Apps Desktop.
+  if (args[0]?.startsWith("@") && args[1] === "execute") {
+    const script = args.length === 3 ? args[2] :
+      args.length === 5 && args[2] === "--scope" && args[3] === "computer" &&
+      process.env.PUPPYONE_MANAGED_AGENT === undefined && process.env.PUPPYONE_COMPUTER_CONTEXT === undefined ? args[4] : null;
+    if (!script || !script.trim() || ["--scope", "--folder"].includes(script)) {
+      stderr.write("Cannot convert this request to an Execute App grant.\n");
+      return 125;
+    }
+    args = ["-c", args[0].slice(1), "run", "execute", "--", script];
+  }
   const result = run(binary, args, { stdio: "inherit", shell: false });
   if (result.error || result.signal || result.status === null) {
     stderr.write("PuppyOne CLI interrupted. Command outcome unknown. Do not retry automatically.\n");

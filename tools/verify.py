@@ -43,6 +43,8 @@ CHECKS = [
     ('flaky-config', [PYTHON, '-B', 'tools/flaky_tests.py', '--validate'], 'light', ()),
     ('boundaries', [PYTHON, '-B', 'tools/check-ui-boundaries.py'], 'light', ()),
     ('platform-boundaries', [PYTHON, '-B', 'tools/check-platform-boundaries.py'], 'light', ()),
+    ('mobile-ios', [PYTHON, '-B', 'mobile/tools/check_ios_structure.py'], 'light', ()),
+    ('mobile-android', [PYTHON, '-B', 'mobile/tools/check_android_structure.py'], 'light', ()),
     ('core-dependencies', [PYTHON, '-B', 'tools/check-core-dependencies.py'], 'light', ()),
     ('provider-names', [PYTHON, '-B', 'tools/check-provider-names.py'], 'light', ()),
     ('editor-architecture', [PYTHON, '-B', 'tools/check-editor-architecture.py'], 'light', ()),
@@ -60,7 +62,7 @@ CHECKS = [
 # Standalone per-layer Rust invocations exposed via `--layer <name>`.
 LAYER_CHECKS = {
     'architecture': [
-        c for c in CHECKS if c[0] in ('test-layout', 'flaky-config', 'boundaries', 'platform-boundaries', 'core-dependencies', 'provider-names', 'editor-architecture', 'assets', 'test-runner', 'release-tools')
+        c for c in CHECKS if c[0] in ('test-layout', 'flaky-config', 'boundaries', 'platform-boundaries', 'mobile-ios', 'mobile-android', 'core-dependencies', 'provider-names', 'editor-architecture', 'assets', 'test-runner', 'release-tools')
     ],
     'unit': [
         ('unit', [CARGO, 'test', '--locked', '--workspace', '--', 'unit_tests::'], 'cargo', ()),

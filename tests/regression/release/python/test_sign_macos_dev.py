@@ -42,8 +42,14 @@ class DevSigningTest(unittest.TestCase):
         (self.mac / 'puppyone').symlink_to(self.dev / 'puppyone')
         (self.resources / 'desktop-cloud.json').symlink_to(self.dev / 'desktop-cloud.json')
         (self.resources / 'native-ui-sdk.tar.gz').write_bytes(b'preserve-sdk')
+        self.dev_icon = self.root / 'puppy-app-image-gpui-dev.png'
+        self.dev_icon.write_bytes(b'dev icon')
 
     def refresh(self, failure=None):
+        def build_icon(channel, staged):
+            self.assertEqual(channel, 'dev')
+            (staged / 'Contents/Resources/icon.icns').write_bytes(self.dev_icon.read_bytes())
+
         def run(args, check):
             self.assertTrue(check)
             if '--sign' in args:
@@ -55,6 +61,8 @@ class DevSigningTest(unittest.TestCase):
                 raise subprocess.CalledProcessError(1, args)
 
         with patch.object(self.signer, 'signed_requirement', return_value='previous'), \
+             patch.object(self.signer.icon, 'source_for', return_value=self.dev_icon), \
+             patch.object(self.signer.icon, 'build_for', side_effect=build_icon), \
              patch.object(subprocess, 'check_output', side_effect=[
                  json.dumps(dict(channel='dev', runtime='gpui', version='1')).encode(), 'commit']), \
              patch.object(subprocess, 'run', side_effect=run) as calls:
@@ -76,6 +84,19 @@ class DevSigningTest(unittest.TestCase):
         (self.dev / self.exe).write_text('new binary')
         self.assertEqual(self.refresh(), 4)
         self.assertEqual((self.mac / self.exe).read_text(), 'new binary')
+
+    def test_refreshes_dev_icon_without_writing_through_an_old_link(self):
+        original = self.root / 'old.icns'
+        original.write_bytes(b'original')
+        icon = self.resources / 'icon.icns'
+        icon.symlink_to(original)
+        self.assertEqual(self.refresh(), 4)
+        self.assertEqual(plistlib.loads(self.info.read_bytes())['CFBundleIconFile'], icon.name)
+        self.assertEqual(original.read_bytes(), b'original')
+        self.assertEqual(icon.read_bytes(), b'dev icon')
+        self.dev_icon.write_bytes(b'new dev icon')
+        self.assertEqual(self.refresh(), 4)
+        self.assertEqual(icon.read_bytes(), b'new dev icon')
 
     def test_signing_or_postinstall_failure_preserves_original(self):
         before = self.info.read_bytes()

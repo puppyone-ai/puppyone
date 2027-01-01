@@ -23,8 +23,8 @@ use windows::{
             },
             Pipes::CreatePipe,
             Threading::{
-                CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS, OpenProcess,
-                PROCESS_SET_QUOTA, PROCESS_TERMINATE, TerminateProcess,
+                CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_SUSPENDED, DETACHED_PROCESS,
+                OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE, TerminateProcess,
             },
         },
     },
@@ -56,35 +56,100 @@ impl Drop for JobHandle {
     }
 }
 
-pub(super) fn attach_job(pid: u32) -> Option<JobHandle> {
-    // SAFETY: allocates an anonymous Job Object, configures KILL_ON_JOB_CLOSE,
-    // and assigns the spawned process handle to it.
+fn new_job() -> windows::core::Result<JobHandle> {
+    // SAFETY: the anonymous job is owned immediately, including on setup failure.
     unsafe {
-        let job = CreateJobObjectW(None, PCWSTR::null()).ok()?;
+        let job = JobHandle(CreateJobObjectW(None, PCWSTR::null())?);
         let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if SetInformationJobObject(
-            job,
+        SetInformationJobObject(
+            job.0,
             JobObjectExtendedLimitInformation,
             (&raw const info).cast(),
             std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        )
-        .is_err()
-        {
-            let _ = CloseHandle(job);
-            return None;
-        }
-        let proc_handle = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, false, pid).ok();
-        if let Some(proc_handle) = proc_handle {
-            let assigned = AssignProcessToJobObject(job, proc_handle).is_ok();
-            let _ = CloseHandle(proc_handle);
-            if assigned {
-                return Some(JobHandle(job));
-            }
-        }
-        let _ = CloseHandle(job);
-        None
+        )?;
+        Ok(job)
     }
+}
+
+pub(super) fn attach_job(pid: u32) -> Option<JobHandle> {
+    let job = new_job().ok()?;
+    // SAFETY: the owned process handle is closed after the assignment attempt.
+    unsafe {
+        let process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, false, pid).ok()?;
+        let assigned = AssignProcessToJobObject(job.0, process);
+        let _ = CloseHandle(process);
+        assigned.ok()?;
+    }
+    Some(job)
+}
+
+/// A batch launcher can start another executable before spawn returns.
+/// Keep its primary thread suspended until the job owns the whole tree.
+pub(super) async fn spawn_probe(
+    command: &mut tokio::process::Command,
+) -> std::io::Result<(tokio::process::Child, JobHandle)> {
+    let job = new_job().map_err(std::io::Error::other)?;
+    command.creation_flags((CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW).0);
+    let mut child = command.spawn()?;
+    let start = || -> std::io::Result<()> {
+        let handle = child
+            .raw_handle()
+            .ok_or_else(|| std::io::Error::other("Missing child handle"))?;
+        let pid = child
+            .id()
+            .ok_or_else(|| std::io::Error::other("Missing child PID"))?;
+        // SAFETY: both handles are borrowed from live owners. Never reopen a
+        // potentially reused PID to assign a probe or clean it up.
+        unsafe { AssignProcessToJobObject(job.0, HANDLE(handle)) }
+            .map_err(std::io::Error::other)?;
+        resume_probe(pid)
+    };
+    if let Err(error) = start() {
+        // Assignment failure must not leave a suspended child or run it unowned.
+        let _ = child.kill().await;
+        return Err(error);
+    }
+    Ok((child, job))
+}
+
+fn resume_probe(pid: u32) -> std::io::Result<()> {
+    use windows::Win32::System::{
+        Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+        },
+        Threading::{
+            GetProcessIdOfThread, OpenThread, ResumeThread, THREAD_QUERY_LIMITED_INFORMATION,
+            THREAD_SUSPEND_RESUME,
+        },
+    };
+    // Tokio exposes the process handle but not the primary thread handle.
+    // SAFETY: the just-created child is suspended and its process handle is
+    // held by the caller. Check the opened thread's owner again before resuming.
+    unsafe {
+        let snapshot =
+            CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0).map_err(std::io::Error::other)?;
+        let _snapshot = OwnedHandle::from_raw_handle(snapshot.0);
+        let mut entry = THREADENTRY32 {
+            dwSize: std::mem::size_of::<THREADENTRY32>() as u32,
+            ..Default::default()
+        };
+        Thread32First(snapshot, &mut entry).map_err(std::io::Error::other)?;
+        while entry.th32OwnerProcessID != pid {
+            Thread32Next(snapshot, &mut entry).map_err(std::io::Error::other)?;
+        }
+        let thread = OpenThread(
+            THREAD_SUSPEND_RESUME | THREAD_QUERY_LIMITED_INFORMATION,
+            false,
+            entry.th32ThreadID,
+        )
+        .map_err(std::io::Error::other)?;
+        let _thread = OwnedHandle::from_raw_handle(thread.0);
+        if GetProcessIdOfThread(thread) != pid || ResumeThread(thread) != 1 {
+            return Err(std::io::Error::other("Failed to resume isolated probe"));
+        }
+    }
+    Ok(())
 }
 
 pub(super) struct BootstrapPipe {

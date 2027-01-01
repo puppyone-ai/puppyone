@@ -46,19 +46,32 @@ pub fn reach_with(
     servers: &ServerConnections,
     project_id: &str,
     pace: Pace,
+    on_phase: impl FnMut(&str),
+) -> Result<CloudComputerEndpoint, SessionPortError> {
+    reach_reporting(client, servers, project_id, pace, on_phase, |_| {})
+}
+
+pub(super) fn reach_reporting(
+    client: &Client,
+    servers: &ServerConnections,
+    project_id: &str,
+    pace: Pace,
     mut on_phase: impl FnMut(&str),
+    on_failure: impl FnOnce(crate::cloud_access::failure::Described),
 ) -> Result<CloudComputerEndpoint, SessionPortError> {
     let computer = open_and_wait_until_running_detailed(client, project_id, pace, &mut on_phase)
         .map_err(|error| {
+            let detail = error.description();
+            on_failure(detail);
             SessionPortError::new(
                 SessionPortErrorCode::Unavailable,
                 format_wake_error(error),
-                true,
+                detail.action == crate::cloud_access::failure::Action::Retry,
             )
         })?;
     on_phase(SERVER_PHASE);
     let deadline = Instant::now() + pace.server_wait;
-    let mut device = computer.server_device_id;
+    let mut device = computer.server_device_id.clone();
     loop {
         if let Some(id) = device.as_deref() {
             match blocking(servers.catalog()) {
@@ -98,11 +111,25 @@ pub fn reach_with(
                 device.is_some(),
             ));
         }
-        std::thread::sleep(pace.wake_poll);
-        if device.is_none()
-            && let Ok(Some(status)) = client.status(project_id)
-        {
-            device = status.server_device_id;
+        std::thread::sleep(pace.wake_poll.min(deadline.saturating_duration_since(Instant::now())));
+        if device.is_none() && Instant::now() < deadline {
+            match client.status(project_id) {
+                Ok(Some(status)) if super::wake::same_computer(&computer, &status)
+                    && status.is_running() && status.operation_error().is_none() => {
+                    device = status.server_device_id;
+                }
+                Err(error) if matches!(error.status_code(), Some(401 | 403)) => {
+                    return Err(SessionPortError::new(
+                        SessionPortErrorCode::PermissionDenied,
+                        t("hosts.folder.denied"),
+                        false,
+                    ));
+                }
+                Err(error) if super::wake::is_transient_open_error(&error) => {}
+                _ => return Err(SessionPortError::new(
+                    SessionPortErrorCode::Unavailable, t("cloud.computer.noHost"), true,
+                )),
+            }
         }
     }
 }
@@ -124,7 +151,7 @@ fn answering(devices: &[Device], id: &str) -> Option<CloudComputerEndpoint> {
     })
 }
 
-fn blocking<T>(future: impl std::future::Future<Output = T>) -> T {
+pub(super) fn blocking<T>(future: impl std::future::Future<Output = T>) -> T {
     match tokio::runtime::Handle::try_current() {
         Ok(handle) => tokio::task::block_in_place(|| handle.block_on(future)),
         Err(_) => runtime().block_on(future),

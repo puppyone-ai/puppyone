@@ -72,10 +72,17 @@ pub struct InstallationService {
 }
 impl InstallationService {
     pub fn system(publish: Option<SnapshotPublisher>) -> Self {
+        Self::with_port(DiscoveryPortOptions::default(), publish)
+    }
+
+    pub(crate) fn with_port(
+        options: DiscoveryPortOptions,
+        publish: Option<SnapshotPublisher>,
+    ) -> Self {
         let registry = DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY.clone();
         let resolver = Rc::new(LocalAgentExecutableResolver::new(
             Some(registry.clone()),
-            ExecutableDiscoveryPort::new(DiscoveryPortOptions::default()),
+            ExecutableDiscoveryPort::new(options),
         ));
         let context = resolver.clone();
         Self::new(

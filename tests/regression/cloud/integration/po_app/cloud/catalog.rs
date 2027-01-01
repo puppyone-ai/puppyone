@@ -468,6 +468,47 @@ fn memberships(team: bool) -> Value {
 }
 
 #[gpui::test]
+fn organization_switch_revalidates_the_same_login_and_keeps_only_target_rows_visible(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::cloud;
+
+    let f = fixture(cx);
+    let orgs = cx.update(cloud::global_machines);
+    f.script.answer("/organizations/", Some(memberships(true)));
+    orgs.update(cx, |o, cx| o.ensure(true, true, true, cx));
+    settle(cx, |cx| orgs.read(cx).organizations().len() == 2);
+    let key = orgs.read_with(cx, |o, _| o.authority().unwrap().to_owned());
+    let mut old = listing(&["lisa"]);
+    old["data"][0]["org_id"] = json!("home");
+    f.script.answer(LISTING, Some(old.clone()));
+    ensure(&f, cx);
+    settle(cx, |cx| f.catalog.read(cx).fresh);
+    let visible = |cx: &App| f.catalog.read(cx).visible_projects(cx)
+        .into_iter().map(|e| e.id).collect::<Vec<_>>();
+    let mut updated = listing(&["test"]);
+    updated["data"].as_array_mut().unwrap().push(old["data"][0].clone());
+    f.script.answer(LISTING, Some(updated));
+    cx.update(|cx| {
+        assert_eq!(visible(cx), ["lisa"]);
+        let epoch = f.catalog.read(cx).epoch;
+        assert!(!cloud::switch_organization(&key, "unknown", cx));
+        assert!(cloud::switch_organization(&key, "home", cx));
+        assert_eq!(f.catalog.read(cx).epoch, epoch);
+        assert!(cloud::switch_organization(&key, "org", cx));
+        assert!(visible(cx).is_empty());
+        assert!(f.catalog.read(cx).epoch > epoch);
+    });
+    settle(cx, |cx| f.catalog.read(cx).fresh);
+    cx.update(|cx| {
+        assert_eq!(visible(cx), ["test"]);
+        assert_eq!(f.catalog.read(cx).projects().len(), 2);
+        assert!(cloud::switch_organization(&key, "home", cx));
+        assert_eq!(visible(cx), ["lisa"]);
+    });
+}
+
+#[gpui::test]
 fn membership_change_retires_only_the_missing_organization_even_during_an_outage(
     cx: &mut TestAppContext,
 ) {

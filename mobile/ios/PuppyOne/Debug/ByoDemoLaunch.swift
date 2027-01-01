@@ -4,7 +4,7 @@ import Foundation
 enum ByoDemoLaunch {
     static let computerId = "demo-studio"
 
-    /// Parses `-PuppyOneByoDemo <menu|waking|device-code>` (or `=...`) from launch args.
+    /// Parses `-PuppyOneByoDemo <menu|waking|needs>` (or `=...`) from launch args.
     static var mode: String? {
         let args = ProcessInfo.processInfo.arguments
         if let idx = args.firstIndex(of: "-PuppyOneByoDemo"), idx + 1 < args.count {

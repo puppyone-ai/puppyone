@@ -1045,18 +1045,51 @@ fn sidebar_computers_switches_one_expanded_group_and_opens_the_selected_cloud_ch
     click(cx, "agent-sidebar-device-local");
     assert!(cx.debug_bounds(local_title).is_some());
     assert!(cx.debug_bounds(cloud_title).is_none());
-    click(cx, "agent-sidebar-overview");
-    let a = cx.debug_bounds("ade-overview-screen-local").unwrap();
-    let b = cx.debug_bounds("ade-overview-screen-project-a").unwrap();
-    assert_eq!(a.size, b.size);
-    assert!(a.right() < b.left());
-    click(
-        cx,
-        Box::leak(format!("device-chat-{cloud}").into_boxed_str()),
-    );
+    view.update_in(cx, |s, w, cx| {
+        s.agent
+            .sidebar
+            .update(cx, |side, cx| side.show_card(&cloud, None, w, cx));
+    });
+    cx.run_until_parked();
+    draw(cx);
     view.read_with(cx, |s, cx| {
         assert!(!s.agent.overview.open());
         assert_eq!(s.active_context(cx).hosted_project(), Some("project-a"));
         assert_eq!(s.agent.sessions.read(cx).shown(), Some(cloud.as_str()));
+    });
+}
+
+#[gpui::test]
+fn prewarm_eviction_promotion_and_logout_track_only_the_accepted_work(cx: &mut TestAppContext) {
+    use crate::app::agent_bench::CloudConnectionState::{Cold, Connecting};
+    let (view, cx, _dir, _root, _live) =
+        setup_ade_with_local_and_cloud(cx, cloud_project_responder());
+    // Stay on the UI thread so the runtime cannot poll a completion between steps.
+    view.update(cx, |s, cx| {
+        let (broker, binding) = account::broker_and_binding(cx).unwrap();
+        let state = |s: &Shell, project: &str, cx: &gpui::App| {
+            s.agent.launcher.read(cx).cloud_state(project)
+        };
+        s.prewarm_cloud_machine("project-z".into(), cx);
+        s.prewarm_cloud_machine("project-a".into(), cx);
+        let second = state(s, "project-a", cx);
+        assert!(matches!(second, Connecting { .. }));
+        s.prewarm_cloud_machine("project-a".into(), cx);
+        assert_eq!(state(s, "project-a", cx), second);
+        s.prewarm_cloud_machine("project-b".into(), cx);
+        assert_eq!(state(s, "project-z", cx), Cold);
+        assert_eq!(state(s, "project-a", cx), second);
+        assert!(matches!(state(s, "project-b", cx), Connecting { .. }));
+        s.session.docs.update(cx, |docs, _| {
+            docs.open_cloud(broker, binding, "project-a".into());
+        });
+        s.sync_cloud_attempts(cx);
+        assert_eq!(state(s, "project-a", cx), second);
+        assert_eq!(s.files(cx).cloud_attempts().count(), 2);
+        s.session.docs.update(cx, |docs, _| docs.clear_cloud_pool());
+        s.sync_cloud_attempts(cx);
+        assert_eq!(state(s, "project-a", cx), Cold);
+        assert_eq!(state(s, "project-b", cx), Cold);
+        assert_eq!(s.files(cx).cloud_attempts().count(), 0);
     });
 }

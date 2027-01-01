@@ -8,6 +8,7 @@ import { useProject, useProjects } from '@/lib/hooks/useData';
 import { useAuth } from '@/contexts/AccountProvider';
 import {
   OrganizationProvider,
+  useRouteOrganization,
   useOrganization,
 } from '@/contexts/OrganizationContext';
 import { OnboardingProvider } from '@/contexts/OnboardingContext';
@@ -46,7 +47,8 @@ const MainLayoutInner = memo(function MainLayoutInner({
     [selectedSegments]
   );
   const { session, isAuthReady } = useAuth();
-  const { currentOrg, switchOrg, isLoading: orgsLoading, error: orgsError, refreshOrgs } = useOrganization();
+  const organization = useOrganization();
+  const { currentOrg, isLoading: orgsLoading, error: orgsError, refreshOrgs } = organization;
 
   const activeBaseId = useMemo(() => {
     return segments[0] === 'projects' && segments[1] ? segments[1] : '';
@@ -55,17 +57,12 @@ const MainLayoutInner = memo(function MainLayoutInner({
   const { project: routeProject } = useProject(
     session ? activeBaseId || null : null
   );
+  useRouteOrganization(activeBaseId, routeProject?.org_id, organization);
   // Deep-linked project metadata can identify the org before the org list
   // arrives. Its files and the navigation list are independent read lanes.
   const { projects, isLoading: projectsLoading, error: projectsError, refresh: refreshProjectList } = useProjects(
     session ? routeProject?.org_id ?? currentOrg?.id ?? null : null
   );
-
-  useEffect(() => {
-    const routeOrgId = routeProject?.org_id;
-    if (!routeOrgId || currentOrg?.id === routeOrgId) return;
-    switchOrg(routeOrgId);
-  }, [currentOrg?.id, routeProject?.org_id, switchOrg]);
 
   useEffect(() => {
     if (activeBaseId) rememberLastProject(activeBaseId);

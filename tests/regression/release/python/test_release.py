@@ -861,5 +861,38 @@ class WindowsSigningPolicyTest(unittest.TestCase):
         self.assertTrue(windows_signing_policy.inspect_stable_release_workflow(without_gate))
 
 
+class SystemPackagesTest(unittest.TestCase):
+    def test_rejects_modified_archives_before_extracting(self):
+        import system_packages
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, PUPPYONE_PACKAGE_CACHE=temp):
+            folder = Path(temp)
+            version = system_packages.DRIVER["version"]
+            (folder / f"cua-driver-rs-{version}-darwin-universal-binary.tar.gz").write_bytes(b"invalid")
+            with self.assertRaisesRegex(ValueError, "Invalid PuppyOne system package"):
+                system_packages.stage_driver(folder, folder, "macos")
+            self.assertFalse((folder / "cua-driver").exists())
+
+    def test_windows_payload_and_final_receipt(self):
+        import system_packages
+        import json
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, PUPPYONE_PACKAGE_CACHE=temp):
+            folder = Path(temp)
+            version = system_packages.DRIVER["version"]
+            suffix = "windows-x86_64-binary.zip"
+            source = folder / f"cua-driver-rs-{version}-{suffix}"
+            with zipfile.ZipFile(source, "w") as z:
+                z.writestr("cua-driver.exe", b"main")
+                z.writestr("cua-driver-uia.exe", b"helper")
+                z.writestr("unrelated.exe", b"extra")
+            with patch.dict(system_packages.DRIVER["archives"], {suffix: bundle.digest(source)}):
+                drivers = system_packages.stage_driver(folder, folder, "win-x64")
+            self.assertFalse((folder / "unrelated.exe").exists())
+            self.assertTrue((folder / "cua-driver-LICENSE.txt").exists())
+            drivers[0].write_bytes(b"after signing")
+            system_packages.receipt(drivers, folder)
+            receipt = json.loads((folder / "cua-driver.json").read_text())
+            self.assertEqual(receipt["files"], {item.name: bundle.digest(item) for item in drivers})
+
+
 if __name__ == '__main__':
     unittest.main()

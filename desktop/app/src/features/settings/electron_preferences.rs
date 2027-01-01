@@ -474,9 +474,6 @@ fn experimental_settings(v: &Value) -> (Experimental, bool) {
     let on = |key: &str| v.get(key) == Some(&Value::Bool(true));
     let not_off = |key: &str| v.get(key) != Some(&Value::Bool(false));
     let experimental = Experimental {
-        sidebar_computers: false,
-        hide_sidebar_session_icons: false,
-        iphone_mirroring: false,
         always_show_onboarding_coachmarks: on("enableAlwaysShowOnboardingCoachmarks"),
         cloud_workspace: match v.get("enableCloudWorkspace") {
             None => Experimental::default().cloud_workspace,
@@ -507,6 +504,7 @@ fn experimental_settings(v: &Value) -> (Experimental, bool) {
             || on("enableObsidianImport"),
         payments: not_off("enablePayments"),
         puppy_flow_files: on("enablePuppyFlowFiles"),
+        ..Experimental::default()
     };
     (experimental, on("enableProjectSwitcherRail"))
 }

@@ -49,7 +49,12 @@ fn public_constants_and_typed_operations_match_the_executed_typescript_contract(
     .unwrap();
     let contract = &oracle["agentContract"];
     assert_eq!(json!(AGENT_EVENT_TYPES), contract["eventTypes"]);
-    assert_eq!(json!(agent_readiness_codes()), contract["readinessCodes"]);
+    // Static installation summaries were added after the frozen TS snapshot.
+    // Preserve every previous code, its order, and its exact status.
+    let mut codes = contract["readinessCodes"].as_array().unwrap().clone();
+    assert_eq!(codes.first(), Some(&json!("READY")));
+    codes.insert(1, json!("RUNTIME_DETECTED"));
+    assert_eq!(json!(agent_readiness_codes()), Value::Array(codes));
     assert_eq!(json!(AGENT_RUNTIME_CAPABILITIES), contract["capabilities"]);
     assert_eq!(
         json!(AGENT_SESSION_OPEN_ERROR_CODES),
@@ -59,7 +64,9 @@ fn public_constants_and_typed_operations_match_the_executed_typescript_contract(
         .iter()
         .map(|(code, status)| ((*code).into(), json!(status)))
         .collect();
-    assert_eq!(Value::Object(statuses), contract["readinessCodeStatus"]);
+    let mut expected = contract["readinessCodeStatus"].clone();
+    expected["RUNTIME_DETECTED"] = json!("detected");
+    assert_eq!(Value::Object(statuses), expected);
     // Rust dispatches typed commands directly; the compatibility parser retains
     // TS's generic dispatch envelope in addition to these concrete operations.
     let mut concrete: Vec<Value> = contract["ipcChannels"]

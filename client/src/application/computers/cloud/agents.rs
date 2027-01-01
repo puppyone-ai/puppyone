@@ -21,9 +21,9 @@ use super::catalog::{
     is_built_in_agent,
 };
 use super::history::session_record_to_summary;
-use super::reach::{CloudComputerEndpoint, is_missing_server, reach_with};
-use super::wake::format_api_error;
-use super::{AgentChoice, Pace};
+use super::reach::{CloudComputerEndpoint, is_missing_server, reach_reporting};
+use crate::cloud_access::failure::Described;
+use super::{AgentChoice, Observation, Pace};
 use crate::agent::contract::session_port::{
     AgentAvailability, AgentCatalogMode, AgentListing, AgentSessionPort, MachineCapabilities,
     ProviderCapability, SessionPortError, SessionSummary,
@@ -58,6 +58,8 @@ pub struct Access {
 #[must_use = "run its jobs and open its sign-in"]
 #[derive(Default)]
 pub struct Step {
+    /// A bounded, read-only poll for an existing server operation.
+    pub observe: Option<Observe>,
     /// Work to run off the UI thread; give each [`Done`] back to
     /// [`ComputerAgents::finish`].
     pub jobs: Vec<Job>,
@@ -68,14 +70,16 @@ pub struct Step {
 }
 
 impl Step {
-    fn job(project: &str, epoch: u64, work: Work) -> Self {
+    fn job(project: &str, epoch: u64, attempt: Arc<()>, work: Work) -> Self {
         Self {
             jobs: vec![Job {
+                attempt,
                 epoch,
                 project: project.to_owned(),
                 work,
             }],
             sign_in: None,
+            observe: None,
             catalog_watch: None,
         }
     }
@@ -93,14 +97,26 @@ pub struct SignIn {
 
 /// Blocking work for one computer.
 pub struct Job {
+    attempt: Arc<()>,
     epoch: u64,
     project: String,
     work: Work,
 }
 
+pub struct Observe {
+    pub project: String,
+    pub delay: std::time::Duration,
+    attempt: Arc<()>,
+    until: Instant,
+}
+
 enum Work {
-    Probe {
+    Observe {
         client: Client,
+        until: Instant,
+    },
+    Probe {
+        access: Access,
     },
     Reach {
         refresh: bool,
@@ -112,6 +128,8 @@ enum Work {
 
 /// A finished [`Job`], for [`ComputerAgents::finish`].
 pub struct Done {
+    refusal: Option<Described>,
+    attempt: Arc<()>,
     epoch: u64,
     project: String,
     outcome: Outcome,
@@ -128,6 +146,10 @@ struct Reached {
 }
 
 enum Outcome {
+    Observed(
+        Result<Option<PersonalAgentWorkbench>, ServiceError>,
+        Instant,
+    ),
     Probe {
         status: Result<Option<PersonalAgentWorkbench>, ServiceError>,
         catalog: Option<Vec<CatalogAgent>>,
@@ -151,25 +173,43 @@ impl Job {
     /// Does the work. Blocks (network, polling); never call it on a UI thread.
     pub fn run(self) -> Done {
         let project = self.project;
+        let mut refusal = None;
         let outcome = match self.work {
-            Work::Probe { client } => {
+            Work::Observe { client, until } => Outcome::Observed(client.status(&project), until),
+            Work::Probe { access } => {
+                let client = access.client;
                 let status = client.status(&project);
                 let catalog = if status.is_ok() {
                     client.catalog(&project).ok().filter(|list| !list.is_empty())
                 } else {
                     None
                 };
-                // Step 17g: when the cloud computer is asleep but already has an
-                // enrolled Server device_id, list persisted sessions read-only
-                // from the Cloud DB without waking the VM.
-                let chats = match &status {
-                    Ok(Some(wb)) if !wb.is_running() && !wb.is_waking() => wb
-                        .server_device_id
-                        .as_deref()
-                        .and_then(|dev| client.list_server_chat_sessions(dev, LISTED_CHATS).ok())
-                        .map(|rows| rows.iter().map(session_record_to_summary).collect()),
-                    _ => None,
-                };
+                // A turn can be newer than the persisted directory. Reuse only
+                // an existing connection to the exact enrolled Server.
+                let chats = status
+                    .as_ref()
+                    .ok()
+                    .and_then(Option::as_ref)
+                    .and_then(|wb| {
+                        let device = wb.server_device_id.as_deref()?;
+                        if wb.is_running()
+                            && let Some(session) = super::reach::blocking(
+                                access.servers.existing_agent_session(device),
+                            )
+                            && let Ok(rows) = AgentClient::direct(
+                                session,
+                                crate::agent::contract::session_port::MachineKind::Cloud,
+                                None,
+                            )
+                            .list_sessions(LISTED_CHATS)
+                        {
+                            return Some(rows);
+                        }
+                        client
+                            .list_server_chat_sessions(device, LISTED_CHATS)
+                            .ok()
+                            .map(|rows| rows.iter().map(session_record_to_summary).collect())
+                    });
                 Outcome::Probe {
                     status,
                     catalog,
@@ -182,9 +222,16 @@ impl Job {
                 phase,
                 pace,
             } => Outcome::Reach((|| {
-                let endpoint = reach_with(&access.client, &access.servers, &project, pace, |p| {
-                    *phase.lock().unwrap() = Some(p.to_owned());
-                })?;
+                let endpoint = reach_reporting(
+                    &access.client,
+                    &access.servers,
+                    &project,
+                    pace,
+                    |p| {
+                        *phase.lock().unwrap() = Some(p.to_owned());
+                    },
+                    |detail| refusal = Some(detail),
+                )?;
                 // Reach already runs on a worker and needs the full catalog.
                 let port = AgentClient::remote_ssh(
                     access.servers.clone(),
@@ -198,7 +245,13 @@ impl Job {
                 })
             })()),
         };
-        Done { epoch: self.epoch, project, outcome }
+        Done {
+            epoch: self.epoch,
+            attempt: self.attempt,
+            project,
+            outcome,
+            refusal,
+        }
     }
 }
 
@@ -210,8 +263,8 @@ pub enum ComputerState {
     Unknown,
     /// Reading whether it runs.
     Checking,
-    /// Not running (or not made yet): reaching it wakes it.
-    Asleep,
+    /// Read-only lifecycle result. Only an explicit reach can contact the Server.
+    Observed(Observation),
     /// Waking it and waiting for its Server.
     Reaching,
     /// Its Server answers.
@@ -226,7 +279,11 @@ pub enum ComputerState {
 /// One cloud computer's Agents as the apps know them.
 #[derive(Clone, Debug, Default)]
 pub struct Computer {
+    pub refusal: Option<Described>,
     pub state: ComputerState,
+    // A fresh token even if a project disappears and returns within one login.
+    attempt: Arc<()>,
+    inspected_at: Option<Instant>,
     /// What the computer is doing while it is reached (`queued`, `starting`,
     /// ..., `host`).
     pub phase: Arc<Mutex<Option<String>>>,
@@ -275,6 +332,17 @@ pub enum Readiness {
 }
 
 impl Computer {
+    pub fn observation_stale(&self) -> bool {
+        let ComputerState::Observed(row) = &self.state else { return false };
+        let lifetime = match row.power {
+            super::ComputeStatus::Waking | super::ComputeStatus::Pausing => 5,
+            super::ComputeStatus::Unknown => 10,
+            _ => 60,
+        };
+        self.inspected_at
+            .is_some_and(|at| at.elapsed().as_secs() >= lifetime)
+    }
+
     fn apply_catalog(&mut self, caps: MachineCapabilities) {
         self.signed_out
             .retain(|id| !caps.providers.iter().any(|p| &p.id == id));
@@ -359,7 +427,7 @@ impl Computer {
         }
         if is_built_in_agent(agent) {
             return match self.state {
-                ComputerState::Checking | ComputerState::Reaching => Readiness::Preparing,
+                ComputerState::Reaching => Readiness::Preparing,
                 ComputerState::Reached(_) => Readiness::Ready,
                 _ => Readiness::Unknown,
             };
@@ -367,10 +435,7 @@ impl Computer {
         if self.signing_in.as_deref() == Some(agent) {
             return Readiness::SigningIn;
         }
-        if matches!(
-            self.state,
-            ComputerState::Checking | ComputerState::Reaching
-        ) {
+        if matches!(self.state, ComputerState::Reaching) {
             return Readiness::Preparing;
         }
         if self.signed_out.contains(agent) {
@@ -503,10 +568,7 @@ impl Computer {
 
     /// Reaching it is under way.
     pub fn is_reaching(&self) -> bool {
-        matches!(
-            self.state,
-            ComputerState::Checking | ComputerState::Reaching
-        )
+        matches!(self.state, ComputerState::Reaching)
     }
 }
 
@@ -586,25 +648,51 @@ impl ComputerAgents {
         self.projects.entry(project_id.to_owned()).or_default()
     }
 
-    /// Reads whether the computer runs (no wake); when it does, asks its Server
-    /// which Agents it runs.
+    /// Discovery only reads the Cloud catalog, status and saved chats. A
+    /// remembered picker selection is not permission to start compute.
     pub fn probe_status(&mut self, project_id: &str, access: Option<Access>) -> Step {
-        let state = self.project(project_id).map(|p| p.state.clone());
-        if !matches!(
-            state,
-            None | Some(ComputerState::Unknown | ComputerState::Failed(_))
-        ) {
-            return Step::default();
+        if let Some(entry) = self.project(project_id) {
+            match &entry.state {
+                ComputerState::Unknown | ComputerState::Failed(_) => {}
+                ComputerState::Observed(_) if entry.observation_stale() => {}
+                _ => return Step::default(),
+            }
         }
         let Some(access) = access else {
             return Step::default();
         };
-        self.entry(project_id).state = ComputerState::Checking;
+        let epoch = self.epoch;
+        let entry = self.entry(project_id);
+        entry.attempt = Arc::new(());
+        entry.refusal = None;
+        entry.state = ComputerState::Checking;
         Step::job(
             project_id,
+            epoch,
+            entry.attempt.clone(),
+            Work::Probe { access },
+        )
+    }
+
+    /// Re-check the token after the timer fires. A removed/readded project,
+    /// a new login, or a concurrent user action cancels this watch.
+    pub fn observe(&mut self, watch: Observe, access: Option<Access>) -> Step {
+        let Some(entry) = self.projects.get_mut(&watch.project) else { return Step::default() };
+        if !Arc::ptr_eq(&entry.attempt, &watch.attempt) {
+            return Step::default();
+        }
+        let Some(access) = access.filter(|_| Instant::now() < watch.until) else {
+            entry.state = ComputerState::Unknown;
+            return Step::default();
+        };
+        entry.attempt = Arc::new(());
+        Step::job(
+            &watch.project,
             self.epoch,
-            Work::Probe {
+            entry.attempt.clone(),
+            Work::Observe {
                 client: access.client,
+                until: watch.until,
             },
         )
     }
@@ -630,12 +718,15 @@ impl ComputerAgents {
         let pace = self.pace;
         let epoch = self.epoch;
         let entry = self.entry(project_id);
+        entry.attempt = Arc::new(());
+        entry.refusal = None;
         entry.state = ComputerState::Reaching;
         entry.reach_started_at = Some(Instant::now());
         *entry.phase.lock().unwrap() = Some("queued".into());
         Step::job(
             project_id,
             epoch,
+            entry.attempt.clone(),
             Work::Reach {
                 refresh,
                 access,
@@ -716,6 +807,7 @@ impl ComputerAgents {
         if matches!(entry.state, ComputerState::Reached(_)) {
             return Step {
                 jobs: Vec::new(),
+                observe: None,
                 catalog_watch: None,
                 sign_in: self.take_sign_in(project_id),
             };
@@ -809,10 +901,15 @@ impl ComputerAgents {
     }
 
     /// Takes in a finished job and decides what comes next.
-    pub fn finish(&mut self, done: Done, access: Option<Access>) -> Step {
+    pub fn finish(&mut self, done: Done, _access: Option<Access>) -> Step {
         // Even a successful reply may have been queued before logout. Do not
         // recreate a project or start a follow-up job under a new identity.
-        if done.epoch != self.epoch {
+        if done.epoch != self.epoch
+            || !self
+                .projects
+                .get(&done.project)
+                .is_some_and(|p| Arc::ptr_eq(&p.attempt, &done.attempt))
+        {
             return Step::default();
         }
         let project = done.project;
@@ -821,8 +918,9 @@ impl ComputerAgents {
                 status,
                 catalog,
                 chats,
-            } => self.finish_probe(&project, status, catalog, chats, access),
-            Outcome::Reach(result) => self.finish_reach(&project, result),
+            } => self.finish_probe(&project, status, catalog, chats, None),
+            Outcome::Observed(status, until) => self.finish_probe(&project, status, None, None, Some(until)),
+            Outcome::Reach(result) => self.finish_reach(&project, result, done.refusal),
         }
     }
 
@@ -832,55 +930,81 @@ impl ComputerAgents {
         result: Result<Option<PersonalAgentWorkbench>, ServiceError>,
         catalog: Option<Vec<CatalogAgent>>,
         chats: Option<Vec<SessionSummary>>,
-        access: Option<Access>,
+        until: Option<Instant>,
     ) -> Step {
         // Discovery can finish after an explicit reach already supplied newer
         // information. Never recreate a removed project from an old probe.
         let Some(entry) = self.projects.get_mut(project) else { return Step::default() };
-        if entry.state != ComputerState::Checking {
+        if until.is_none() && entry.state != ComputerState::Checking {
             return Step::default();
         }
         if let Some(catalog) = catalog {
             entry.catalog = Some(catalog);
         }
-        if let Ok(Some(computer)) = &result
-            && let Some(device_id) = computer.server_device_id.as_ref()
-        {
-            entry.server_device_id = Some(device_id.clone());
+        let denied = result.as_ref().err().is_some_and(|e| {
+            crate::application::account::directory_refused(e.status_code())
+        });
+        if result.is_ok() || denied {
+            let device = result
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .and_then(|wb| wb.server_device_id.clone());
+            if denied || device.is_none() || entry.server_device_id != device {
+                entry.chats.clear();
+                entry.offered = None;
+                entry.agent_list = None;
+            }
+            entry.server_device_id = device;
         }
         if let Some(chats) = chats {
             entry.chats = chats;
         }
-        match result {
-            Ok(Some(computer)) if computer.is_running() || computer.is_waking() => {
-                entry.state = ComputerState::Asleep;
-                self.reach(project, access)
+        entry.inspected_at = Some(Instant::now());
+        entry.state = if result.as_ref().is_err_and(Client::is_route_missing) {
+            entry.selected = None;
+            ComputerState::Unsupported
+        } else {
+            ComputerState::Observed(Observation::inspect(&result))
+        };
+        if let ComputerState::Observed(row) = &entry.state
+            && matches!(
+                row.power,
+                super::ComputeStatus::Waking | super::ComputeStatus::Pausing
+            )
+        {
+            let now = Instant::now();
+            let mut until = until.unwrap_or(now + self.pace.wake_timeout);
+            if let Some(deadline) = row.deadline_ms {
+                let ms = deadline
+                    .saturating_sub(chrono::Utc::now().timestamp_millis())
+                    .max(0);
+                until = until.min(now + std::time::Duration::from_millis(ms.min(620_000) as u64));
             }
-            Ok(_) => {
-                entry.state = ComputerState::Asleep;
-                if entry.selected.is_some() || entry.sign_in_requested.is_some() {
-                    return self.reach(project, access);
-                }
-                Step::default()
-            }
-            Err(error) if Client::is_route_missing(&error) => {
-                entry.state = ComputerState::Unsupported;
-                entry.selected = None;
-                Step::default()
-            }
-            Err(error) => {
-                entry.state = ComputerState::Failed(format_api_error(error));
-                Step::default()
+            if now >= until {
+                entry.state = ComputerState::Unknown;
+            } else {
+                return Step {
+                    observe: Some(Observe {
+                        project: project.to_owned(),
+                        delay: self.pace.wake_poll.min(until - now),
+                        attempt: entry.attempt.clone(),
+                        until,
+                    }),
+                    ..Step::default()
+                };
             }
         }
+        Step::default()
     }
 
-    fn finish_reach(&mut self, project: &str, result: Result<Reached, SessionPortError>) -> Step {
+    fn finish_reach(&mut self, project: &str, result: Result<Reached, SessionPortError>, refusal: Option<Described>) -> Step {
         let Some(entry) = self.projects.get_mut(project) else { return Step::default() };
         if entry.state != ComputerState::Reaching {
             return Step::default();
         }
         entry.reach_started_at = None;
+        entry.refusal = refusal;
         *entry.phase.lock().unwrap() = None;
         match result {
             Ok(Reached {
@@ -896,6 +1020,7 @@ impl ComputerAgents {
                 }
                 Step {
                     jobs: Vec::new(),
+                    observe: None,
                     catalog_watch: Some((project.to_owned(), endpoint, catalog.updates)),
                     sign_in: self.take_sign_in(project),
                 }
@@ -904,7 +1029,7 @@ impl ComputerAgents {
                 entry.offered = None;
                 entry.agent_list = None;
                 entry.sign_in_requested = None;
-                entry.state = if is_missing_server(&error) {
+                entry.state = if refusal.is_none() && is_missing_server(&error) {
                     ComputerState::NoServer
                 } else {
                     ComputerState::Failed(error.message)

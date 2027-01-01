@@ -12,14 +12,33 @@ extension AppStore {
 
     func filesReady(_ cid: String) -> Bool { workspace(cid).files.ready }
 
-    func versions(_ cid: String, more: Bool) async throws -> VersionList {
-        guard let files = backend.files else { throw ServiceUnavailable() }
-        return try await files.versions(computerId: cid, more: more)
+    struct VersionKey: Equatable {
+        let target: MachineTarget
+        let id: String
     }
 
-    func version(_ cid: String, id: String) async throws -> VersionInfo {
-        guard let files = backend.files else { throw ServiceUnavailable() }
-        return try await files.version(computerId: cid, versionId: id)
+    private func history(on target: MachineTarget) throws -> any FileBrowser {
+        guard signedIn, !signingOut, target.kind == .cloud, directory.computer(target.id)?.target == target,
+              let files = backend.files else { throw ServiceUnavailable() }
+        return files
+    }
+
+    func loadVersions(_ page: PageRead<MachineTarget, VersionList>, on computer: Computer, more: Bool = false) {
+        page.load(computer.target, more: more) { [weak self] target in
+            guard let self else { throw CancellationError() }
+            let result = try await history(on: target).versions(target: target, more: more)
+            _ = try history(on: target)
+            return result
+        }
+    }
+
+    func loadVersion(_ page: PageRead<VersionKey, VersionInfo>, for key: VersionKey?) {
+        page.load(key) { [weak self] selection in
+            guard let self else { throw CancellationError() }
+            let result = try await history(on: selection.target).version(target: selection.target, versionId: selection.id)
+            _ = try history(on: selection.target)
+            return result
+        }
     }
 
     // MARK: Offline files and history (`capabilities.localFiles`)
@@ -58,31 +77,21 @@ extension AppStore {
         backend.terminal?.runTerminal(computerId: cid, folder: folder, line: line)
     }
 
-    // MARK: The user's own CLIs (`capabilities.personalAgents`)
+    // MARK: The user's own CLIs (`capabilities.cloudAgents`)
 
     func probeAgents(_ cid: String) {
-        backend.agents?.probeAgents(computerId: cid)
+        guard signedIn, !signingOut, let target = directory.computer(cid)?.target else { return }
+        backend.agents?.probeAgents(target: target)
     }
 
-    func selectPersonalAgent(_ cid: String, cliId: String?, model: String?, effort: String?) {
-        backend.agents?.selectPersonalAgent(computerId: cid, cliId: cliId, model: model, effort: effort)
+    func selectCloudAgent(_ target: MachineTarget, cliId: String?, model: String?, effort: String?) -> Bool {
+        guard signedIn, !signingOut, let agents = backend.agents, target.kind == .cloud,
+              directory.computer(target.id)?.target == target else { return false }
+        return agents.selectCloudAgent(target: target, cliId: cliId, model: model, effort: effort)
     }
 
-    func requestCliSignIn(_ cid: String, cliId: String) {
-        backend.agents?.requestCliSignIn(computerId: cid, cliId: cliId)
+    func retryCli(_ target: MachineTarget, cliId: String) {
+        guard signedIn, !signingOut, directory.computer(target.id)?.target == target else { return }
+        backend.agents?.retryCli(target: target, cliId: cliId)
     }
-
-    func reopenCliSignIn(_ cid: String) {
-        backend.agents?.reopenCliSignIn(computerId: cid)
-    }
-
-    func retryCli(_ cid: String, cliId: String) {
-        backend.agents?.retryCli(computerId: cid, cliId: cliId)
-    }
-
-    func cancelCliSignIn(_ cid: String) {
-        backend.agents?.cancelCliSignIn(computerId: cid)
-    }
-
-
 }

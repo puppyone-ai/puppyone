@@ -11,6 +11,16 @@ pub const fn supports_chat_cli() -> bool {
     !cfg!(target_os = "ios")
 }
 
+/// Supply a predictable executable search path for a cleared App environment.
+pub fn set_app_path(command: &mut tokio::process::Command) {
+    #[cfg(unix)]
+    command.env("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin");
+    #[cfg(windows)]
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        command.env("PATH", std::path::PathBuf::from(root).join("System32"));
+    }
+}
+
 /// Device-wide SSH commands must never inherit a privileged Server token.
 pub fn unprivileged_user() -> bool {
     #[cfg(unix)]
@@ -105,6 +115,51 @@ impl SubtreeGuard {
             let _ = (self.pid, force);
             false
         }
+    }
+}
+
+/// Short-lived probes own their descendants even when the wrapper exits
+/// successfully or the waiting future is dropped. Never fall back to a bare
+/// PID after wait() has reaped the group leader.
+#[must_use = "keep the probe group alive while collecting output"]
+pub struct ProbeGroup {
+    #[cfg(unix)]
+    pgid: u32,
+    #[cfg(windows)]
+    _job: windows::JobHandle,
+}
+
+#[cfg(unix)]
+impl Drop for ProbeGroup {
+    fn drop(&mut self) {
+        unix::kill_probe_group(self.pgid);
+    }
+}
+
+pub async fn spawn_probe(
+    command: &mut tokio::process::Command,
+) -> std::io::Result<(tokio::process::Child, ProbeGroup)> {
+    command.kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        let (child, job) = windows::spawn_probe(command).await?;
+        Ok((child, ProbeGroup { _job: job }))
+    }
+    #[cfg(unix)]
+    {
+        unix::isolate_tokio(command);
+        let child = command.spawn()?;
+        let pgid = child
+            .id()
+            .ok_or_else(|| std::io::Error::other("Missing child PID"))?;
+        Ok((child, ProbeGroup { pgid }))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "Cannot isolate probe",
+        ))
     }
 }
 

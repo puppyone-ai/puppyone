@@ -4,6 +4,8 @@ pub mod session;
 
 pub(crate) const OPERATIONS: &str = include_str!("operations.json");
 #[cfg(not(target_arch = "wasm32"))]
+pub mod apps;
+#[cfg(not(target_arch = "wasm32"))]
 pub use po_transport::{agent_session, identity, profile::AVAILABLE};
 // Only protocol tests need an untyped peer. Product callers use local::LocalServer.
 #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-support")))]

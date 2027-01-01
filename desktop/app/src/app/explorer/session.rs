@@ -90,6 +90,22 @@ impl SwitchingTarget {
         }
     }
 
+    pub fn into_workspace(self) -> crate::app::active_context::WorkspaceTarget {
+        use crate::app::active_context::WorkspaceTarget;
+        match self {
+            Self::Local(root) => WorkspaceTarget::Local(root),
+            Self::Cloud { project_id, .. } => WorkspaceTarget::Cloud(project_id),
+            Self::Remote {
+                device_id,
+                folder_id,
+                ..
+            } => WorkspaceTarget::Remote {
+                device_id,
+                folder_id,
+            },
+        }
+    }
+
     pub fn display_name(&self) -> Option<String> {
         match self {
             Self::Cloud { label, .. } | Self::Remote { label, .. } => {

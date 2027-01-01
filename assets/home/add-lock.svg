@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 81 172">
+  <defs>
+    <linearGradient id="wall" x2=".15" y2="1">
+      <stop stop-color="#24476a"/><stop offset=".48" stop-color="#80607f"/><stop offset="1" stop-color="#22395c"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy=".45" r=".6">
+      <stop stop-color="#e08a62"/><stop offset="1" stop-color="#e08a62" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sky" cx=".9" cy="0" r=".65">
+      <stop stop-color="#4f8bb0"/><stop offset="1" stop-color="#4f8bb0" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="81" height="172" rx="14" fill="#090909"/>
+  <rect x="1.6" y="1.6" width="77.8" height="168.8" rx="12.5" fill="url(#wall)"/>
+  <rect x="1.6" y="1.6" width="77.8" height="168.8" rx="12.5" fill="url(#glow)"/>
+  <rect x="1.6" y="1.6" width="77.8" height="168.8" rx="12.5" fill="url(#sky)"/>
+  <rect x="29" y="5" width="23" height="6.5" rx="3.25"/>
+  <g fill="white"><path d="M8 9h1v1H8zm2-1h1v2h-1zm2-1h1v3h-1zm2-1h1v4h-1z"/><rect x="66" y="7" width="6" height="3" rx=".9"/></g>
+</svg>

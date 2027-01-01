@@ -4,7 +4,19 @@ import Observation
 /// Observable catalog of computers, spaces, chats, folded sections, and per-computer presence.
 @MainActor @Observable
 final class ChatDirectory {
-    var computers: [Computer]
+    var computers: [Computer] {
+        didSet {
+            if oldValue != computers { suggestions = Self.suggest(for: computers) }
+        }
+    }
+    private(set) var suggestions: AppearanceSuggestions
+
+    private static func suggest(for computers: [Computer]) -> AppearanceSuggestions {
+        suggestAppearance(cloud: computers.filter(\.isCloud).map {
+            AppearanceInUse(shape: $0.shape, color: $0.color, name: $0.name)
+        })
+    }
+
     var spaces: [SpaceInfo] = []
     var personalLoaded = false
     var personalIssue: PersonalIssue?
@@ -23,6 +35,7 @@ final class ChatDirectory {
 
     init(computers: [Computer], chats: [ChatModel], folded: Set<String>) {
         self.computers = computers
+        suggestions = Self.suggest(for: computers)
         self.folded = folded
         setChats(chats)
     }
@@ -114,29 +127,11 @@ final class ChatDirectory {
         recomputePresence(canDecide: canDecide)
     }
 
-    func mergeSessions(
-        computerId cid: String,
-        rows: [SessionInfo],
-        openIds: Set<String>,
-        canDecide: (String) -> Bool
-    ) {
-        let merged = ChatModel.mergeSessions(
-            computerId: cid,
-            rows: rows,
-            existing: allChats,
-            byId: chatsById,
-            openIds: openIds,
-            computerName: computer(cid)?.name
-        )
-        setChats(merged)
-        syncedAt = .now
-        recomputePresence(canDecide: canDecide)
-    }
-
     func reset() {
         computers = []
         spaces = []
         chatsById = [:]
+        folded.removeAll()
         chatOrder = []
         presence = [:]
         syncedAt = nil

@@ -81,7 +81,7 @@ pub(in crate::app) struct TopChromeState {
 /// (`WorkspaceView::Agent`).
 pub(super) struct AdeShellHandles<'a> {
     pub overview_main: Option<AnyElement>,
-    pub overview_end: Option<AnyElement>,
+    pub overview_end: Option<super::overview::EndSurface>,
     pub template: super::template_view::Frame,
     pub chrome: &'a Entity<chrome::WindowChrome>,
     pub panes: &'a Entity<panes::PaneLayout>,
@@ -273,7 +273,7 @@ pub(super) fn render_ade_shell(
         "ADE Shell never reserves IDE ProjectSwitcherRail width"
     );
     let mut layers = Vec::with_capacity(10);
-    let overview_end = handles.overview_end.is_some();
+    let drawer = handles.overview_end.as_ref().is_none_or(|end| end.drawer);
     let (body, bench_has_header) = render_agent_body(&mut handles, &frame, window, cx);
     layers.push(body);
     if let Some(live) = screens.live {
@@ -316,7 +316,7 @@ pub(super) fn render_ade_shell(
         layers.push(flying);
     }
     if !frame.opening {
-        if frame.panes.end.is_some() && !overview_end {
+        if frame.panes.end.is_some() && drawer {
             let drawer_body = chrome::seam::end_drawer_body(
                 frame.layout.auxiliary,
                 frame.headerless,
@@ -503,7 +503,16 @@ fn render_agent_body(
         .into_any_element()
     });
     let overview_main = handles.overview_main.is_some();
-    let overview_end = handles.overview_end.is_some();
+    let overview_end = handles.overview_end.as_ref().is_some_and(|end| end.home);
+    let mut end_surface = handles.overview_end.take().map(|end| match bar {
+        Some(bar) if !end.home => bar.end_pane(
+            end.content,
+            handles.sidebar.read(cx).surface_bg(cx),
+            window,
+            cx,
+        ),
+        _ => end.content,
+    });
     let notice = handles.overview_main.take().or(notice);
     // Both standard and custom layouts can delegate Row 1 to AgentBench.
     let next_top_state = TopChromeState {
@@ -521,7 +530,7 @@ fn render_agent_body(
             Some(notice.unwrap_or_else(|| handles.agent_bench.clone().into_any_element()));
         let mut sidebar =
             Some(AgentSidebarColumn::new(handles.agent_sidebar.clone()).into_any_element());
-        let mut end = handles.overview_end.take().or_else(|| {
+        let mut end = end_surface.take().or_else(|| {
             frame.panes.end.map(|_| {
                 chrome::seam::end_column(
                     bar,
@@ -639,7 +648,7 @@ fn render_agent_body(
         stack = stack.start(plane, visible, column);
     }
     if let Some(visible) = frame.panes.end {
-        let end = handles.overview_end.take().unwrap_or_else(|| {
+        let end = end_surface.take().unwrap_or_else(|| {
             chrome::seam::end_column(
                 bar,
                 handles.sidebar,

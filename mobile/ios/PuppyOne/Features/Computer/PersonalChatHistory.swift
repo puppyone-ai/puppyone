@@ -9,27 +9,24 @@ struct PersonalChatHistory: View {
     let empty: Bool
     let canStart: Bool
     let suggest: (String) -> Void
-    @State private var loading = true
-    @State private var failure: String?
     @State private var attempt = 0
 
     private struct Request: Equatable {
         let id: String
-        let registration: String?
-        let folders: [String]
+        let locations: [AgentLocation]
         let refresh: Int
         let attempt: Int
         let active: Bool
     }
 
     var body: some View {
-        let folders = Array(Set(computer.folders)).sorted()
-        let request = Request(id: computer.id, registration: computer.registration,
-                              folders: folders, refresh: refreshID, attempt: attempt, active: phase == .active)
+        let history = store.workspace(computer.id).chats.history
+        let request = Request(id: computer.id, locations: computer.historyLocations, refresh: refreshID,
+                              attempt: attempt, active: phase == .active)
         VStack(alignment: .leading, spacing: 0) {
-            if loading {
+            if history.loading {
                 if empty { Ring().frame(maxWidth: .infinity, minHeight: 44).accessibilityLabel("Loading chats") }
-            } else if let failure {
+            } else if let failure = history.failure {
                 Button { attempt &+= 1 } label: {
                     Label("\(failure) Retry", systemImage: "arrow.clockwise").frame(minHeight: 44)
                 }
@@ -42,23 +39,7 @@ struct PersonalChatHistory: View {
         }
         .task(id: request) {
             guard request.active else { return }
-            loading = true
-            failure = nil
-            // Bound the number of simultaneous SSH requests. Publish each grant as it arrives.
-            for folder in request.folders {
-                guard !Task.isCancelled else { return }
-                do { try await store.loadPersonalChats(computer, folder: folder) }
-                catch {
-                    guard !Task.isCancelled else { return }
-                    failure = (error as? MobileError)?.text ?? error.localizedDescription
-                }
-            }
-            if !Task.isCancelled { loading = false }
-            // Reconcile an open page after a desktop edit. SwiftUI cancels
-            // this wait on navigation, suspension, registration or grant changes.
-            guard !request.folders.isEmpty else { return }
-            do { try await Task.sleep(for: .seconds(30)) } catch { return }
-            if !Task.isCancelled { attempt &+= 1 }
+            await store.followChatHistory(on: request.id, locations: request.locations)
         }
     }
 }

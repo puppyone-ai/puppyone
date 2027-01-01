@@ -15,11 +15,11 @@ use crate::ui::{
     components::{ComputerIdentity, ComputerShape},
     form_input::{InputEvent, TextInput},
 };
+use po_client::application::computers::cloud::creation::{CreationIntent, CreationProblem};
+use po_client::application::computers::identity::{CloudAppearancePool, CloudNames};
 use po_client::cloud_access::{
     organizations::{OrganizationMembership, Member},
     opening::BootStage,
-    services::Error as ServiceError,
-
 };
 use gpui::{prelude::*, *};
 use std::{
@@ -154,7 +154,7 @@ pub(super) struct NewMachineSheet {
     pub invited_user_ids: HashSet<String>,
     pub invite_input: Entity<TextInput>,
     pub invited_emails: Vec<String>,
-    pub cloud_operation: Option<(String, String)>,
+    pub cloud_operation: Option<CreationIntent>,
     pub error: Option<String>,
     pub phase: Phase,
     /// `true` once the user clicks "Keep working" while booting: the modal is
@@ -541,24 +541,9 @@ impl NewCloudMachine {
     /// Computer names (`"Bondi"`, `"Bondi 2"`, `"Bondi 3"`, …). Users can freely
     /// reuse any computer logo as long as the computer name is distinct.
     fn unique_default_name(&self, shape: ComputerShape, cx: &App) -> String {
-        let base = tr(shape.label_key()).to_owned();
-        let existing: HashSet<String> = self
-            .catalog
-            .read(cx)
-            .visible_projects(cx)
-            .iter()
-            .map(|e| e.name.trim().to_lowercase())
-            .collect();
-        if !existing.contains(&base.to_lowercase()) {
-            return base;
-        }
-        for n in 2..=999 {
-            let candidate = format!("{base} {n}");
-            if !existing.contains(&candidate.to_lowercase()) {
-                return candidate;
-            }
-        }
-        base
+        let catalog = self.catalog.read(cx).visible_projects(cx);
+        CloudNames::from_visible(catalog.iter().map(|entry| entry.name.as_str()))
+            .suggest(tr(shape.label_key()))
     }
 
     fn destinations(&self, cx: &App) -> Vec<OrganizationMembership> {
@@ -966,18 +951,17 @@ impl NewCloudMachine {
             return;
         };
 
-        let op_key = format!("{space_id}\n{name}");
-        if sheet.cloud_operation.as_ref().map(|(k, _)| k) != Some(&op_key) {
-            sheet.cloud_operation = Some((op_key, uuid::Uuid::new_v4().to_string()));
-        }
-        let op_id = sheet
-            .cloud_operation
-            .as_ref()
-            .map(|(_, id)| id.clone())
-            .unwrap_or_default();
-
         let shape = sheet.shape;
         let color = sheet.color;
+        let intent = CreationIntent::prepare(
+            sheet.cloud_operation.as_ref(),
+            Some(&space_id),
+            &name,
+            shape.id(),
+            &po_client::cloud_access::projects::format_hex_color(color),
+        );
+        let op_id = intent.operation.clone();
+        sheet.cloud_operation = Some(intent);
         let appearance = ComputerIdentity {
             name: None, shape, color, banner_color: None, banner: None,
         };
@@ -1041,11 +1025,12 @@ impl NewCloudMachine {
                             && sheet.attempt == attempt
                         {
                             sheet.phase = Phase::Pick;
-                            sheet.error = Some(create_error(&error));
+                            let problem = CreationProblem::from(&error);
+                            sheet.error = Some(tr(problem.message_key()).into());
                             if sheet.minimized {
                                 sheet.minimized = false;
                                 s.present_on_dialog_layer(cx);
-                            } else if matches!(error, ServiceError::ProjectLimitReached)
+                            } else if problem == CreationProblem::ProjectLimitReached
                                 && same_account(cx)
                                 && cloud::active_organization(cx)
                                     .is_some_and(|org| org.id == space_id)
@@ -1155,7 +1140,7 @@ impl NewCloudMachine {
                 }
                 if let Err(ref failure) = access {
                     *shared_count = None;
-                    *error = Some(create_error(failure));
+                    *error = Some(tr(CreationProblem::from(failure).message_key()).into());
                     cx.notify();
                     return;
                 }
@@ -1285,7 +1270,8 @@ impl NewCloudMachine {
                 });
                 cx.notify();
             }
-            CloudConnectionState::Failed(reason) => {
+            CloudConnectionState::Failed(failure) => {
+                let reason = failure.message;
                 let (minimized, attempt) = self
                     .sheet
                     .as_ref()
@@ -1362,70 +1348,11 @@ fn pick_random_appearance(
     shape_roll: u64,
     color_roll: u64,
 ) -> (ComputerShape, u32) {
-    let last_shape = last.map(|(s, _)| s);
-    let last_color = last.map(|(_, c)| c);
-
-    let mut shape_pool: Vec<ComputerShape> = ComputerShape::CLOUD_PICKER_ORDER
-        .iter()
-        .copied()
-        .filter(|s| !used_shapes.contains(s) && Some(*s) != last_shape)
-        .collect();
-    if shape_pool.is_empty() {
-        shape_pool = ComputerShape::CLOUD_PICKER_ORDER
-            .iter()
-            .copied()
-            .filter(|s| !used_shapes.contains(s))
-            .collect();
-    }
-    if shape_pool.is_empty() {
-        shape_pool = ComputerShape::CLOUD_PICKER_ORDER
-            .iter()
-            .copied()
-            .filter(|s| Some(*s) != last_shape)
-            .collect();
-    }
-    if shape_pool.is_empty() {
-        shape_pool = ComputerShape::CLOUD_PICKER_ORDER.to_vec();
-    }
-    let shape = shape_pool[(shape_roll as usize) % shape_pool.len()];
-
-    let vibrant_colors = &crate::ui::components::COMPUTER_COLORS[1..];
-    let all_colors = &crate::ui::components::COMPUTER_COLORS;
-    let mut color_pool: Vec<u32> = vibrant_colors
-        .iter()
-        .copied()
-        .filter(|c| !used_colors.contains(c) && Some(*c) != last_color)
-        .collect();
-    if color_pool.is_empty() {
-        color_pool = vibrant_colors
-            .iter()
-            .copied()
-            .filter(|c| !used_colors.contains(c))
-            .collect();
-    }
-    if color_pool.is_empty() {
-        color_pool = all_colors
-            .iter()
-            .copied()
-            .filter(|c| Some(*c) != last_color)
-            .collect();
-    }
-    if color_pool.is_empty() {
-        color_pool = all_colors.to_vec();
-    }
-    let color = color_pool[(color_roll as usize) % color_pool.len()];
-
-    (shape, color)
-}
-
-fn create_error(error: &ServiceError) -> String {
-    match error {
-        ServiceError::Status(401) => tr("cloud.auth.signInRequired").into(),
-        ServiceError::ProjectLimitReached => tr("cloud.catalog.projectLimitReached").into(),
-        ServiceError::Status(403) => tr("cloud.initialize.permissionDenied").into(),
-        ServiceError::Unavailable => tr("cloud.message.connection-unreachable").into(),
-        _ => tr("cloud.catalog.createFailed").into(),
-    }
+    let options = CloudAppearancePool::new(used_shapes, used_colors, last);
+    (
+        options.shapes[shape_roll as usize % options.shapes.len()],
+        options.colors[color_roll as usize % options.colors.len()],
+    )
 }
 
 #[cfg(test)]

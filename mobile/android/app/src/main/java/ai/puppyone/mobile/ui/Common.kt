@@ -198,18 +198,9 @@ fun Blocks(blocks: List<Block>, modifier: Modifier = Modifier) {
 
 // MARK: files
 
-fun fileIcon(n: FileNode): Int = when {
-    n.isFolder -> R.drawable.ms_folder_filled
-    n.ext == "md" || n.ext == "txt" -> R.drawable.ms_description
-    n.ext in setOf("html", "js", "py", "rs", "css", "toml", "json") -> R.drawable.ms_code
-    n.ext == "csv" -> R.drawable.ms_table
-    n.ext in setOf("png", "jpg", "jpeg") -> R.drawable.ms_image
-    else -> R.drawable.ms_description
-}
-
 @Composable
 fun FileIcon(n: FileNode, size: Dp = 24.dp) =
-    Icon(painterResource(fileIcon(n)), null, Modifier.size(size), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    Icon(painterResource(kindIcon(n.kind)), null, Modifier.size(size), tint = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
 fun Sym(id: Int, size: Dp = 24.dp, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant, modifier: Modifier = Modifier) =

@@ -3,8 +3,7 @@
 //! routing preference resolution, model-connection compute derivation, and
 //! [`AgentChatViewModel`] policy assembly.
 use super::view_model::{
-    AgentChatViewModel, AgentChatViewOptions, derive_agent_chat_runtime,
-    derive_agent_chat_view_model,
+    AgentChatViewModel, AgentChatViewOptions, derive_agent_chat_runtime, derive_with_interactions,
 };
 use crate::agent::contract::dto::Model;
 use crate::agent::contract::session_port::AgentControllerState;
@@ -238,6 +237,7 @@ pub struct ChatPolicy<'a> {
 pub fn chat_view_model(
     state: &AgentControllerState,
     policy: &ChatPolicy<'_>,
+    interactions: super::interactions::Interactions,
 ) -> AgentChatViewModel {
     let runtime = derive_agent_chat_runtime(state, policy.hidden_runtime_ids);
     let compute = derive_compute(
@@ -249,7 +249,7 @@ pub fn chat_view_model(
     );
     let preferences_ready =
         pending_preferences(state, &runtime.runtime_models, policy.routing).ready();
-    derive_agent_chat_view_model(
+    derive_with_interactions(
         state,
         runtime,
         &AgentChatViewOptions {
@@ -259,6 +259,7 @@ pub fn chat_view_model(
             compute_access_required: compute.access_required.map(str::to_string),
             preferences_ready,
         },
+        interactions,
     )
 }
 

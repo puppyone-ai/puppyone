@@ -228,7 +228,7 @@ pub fn platform() -> &'static str {
         _ => "linux",
     }
 }
-/// Only device registration and its folder resources can be delegated
+/// Only device registration and its resources can be delegated
 /// to the signed-in Client. Match full path segments at both ends of IPC.
 pub fn is_registration_route(route: &str) -> bool {
     if route == "/hosts/devices" {
@@ -241,7 +241,7 @@ pub fn is_registration_route(route: &str) -> bool {
     let id = |s: &str| s.len() == 36 && uuid::Uuid::try_parse(s).is_ok();
     match parts.as_slice() {
         [device] => id(device),
-        [device, "folders"] => id(device),
+        [device, "folders" | "attachments"] => id(device),
         [device, "folders", folder] => id(device) && id(folder),
         _ => false,
     }

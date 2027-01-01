@@ -428,14 +428,13 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
 #[gpui::test]
 fn computer_picker_in_reply_navigates_online_peers_and_keeps_typing(cx: &mut TestAppContext) {
     use crate::features::{cloud::account, flags, computers};
-    use po_client::server_access::execute::cli::CommandAccess;
     let (chat, cx) = history(cx);
     cx.update(|_, cx| {
         account::install_signed_in_fixture(cx);
         flags::open_personal_computers_rollout(cx);
         let data = json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"CNM","state":"active","online":true,
-                "folders":[{"name":"Home","id":"11111111-1111-4111-8111-111111111111","revision":2,
+                "client_disabled":["apps"],"folders":[{"name":"Home","id":"11111111-1111-4111-8111-111111111111","revision":2,
                 "state":"active","is_home":true,"capabilities":["folder.read"]}]},
             {"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","name":"Offline","state":"active",
                 "online":false,"folders":[]},
@@ -473,22 +472,16 @@ fn computer_picker_in_reply_navigates_online_peers_and_keeps_typing(cx: &mut Tes
     cx.simulate_input("检查状态");
     draw(cx);
     assert_eq!(chat.text(cx).trim(), "继续 @Studio-Mac检查状态");
-    let CommandAccess::Ask { folders, request } = access(cx) else { panic!("expected a project choice") };
-    assert_eq!(folders.len(), 2);
+    // Two human project shells cannot become Chat scopes or trigger a prompt.
+    let selected = access(cx).folder_revision();
+    assert!(selected.0.starts_with("apps:"));
     assert!(!cx.has_pending_prompt());
-    let (reply, mut answer) = tokio::sync::oneshot::channel();
-    assert!(request.send(reply).is_ok());
-    cx.run_until_parked();
-    assert!(cx.has_pending_prompt());
-    cx.simulate_prompt_answer(&crate::localization::bidi_isolate("Two"));
-    cx.run_until_parked();
-    assert_eq!(answer.try_recv(), Ok(1));
 
     click(cx, "chat-computer");
     cx.simulate_keystrokes("enter");
     draw(cx);
     assert_eq!(chat.text(cx).trim(), "继续 @Studio-Mac检查状态");
-    assert!(matches!(access(cx), CommandAccess::Folder(_)));
+    assert_eq!(access(cx).folder_revision(), selected);
     assert!(chat.machine.turns.lock().unwrap().is_empty());
     cx.simulate_keystrokes("enter");
     chat.until(cx, |_| !chat.machine.turns.lock().unwrap().is_empty());
@@ -580,7 +573,10 @@ fn computer_picker_updates_only_the_selected_lease_while_running(cx: &mut TestAp
     assert_eq!(refs.len(), 2);
     assert_eq!(refs[0].alias, "CNM");
     assert_eq!(refs[1].alias, "Ding");
-    assert_ne!(refs[0].shell, refs[1].shell);
+    for reference in &refs {
+        let selection = &reference.intent.as_ref().unwrap().selection;
+        assert_eq!(selection.commands, vec![(format!("apps:{}", selection.registration), 1)]);
+    }
     assert!(
         refs.iter()
             .all(|r| std::path::Path::new(&r.endpoint).exists())

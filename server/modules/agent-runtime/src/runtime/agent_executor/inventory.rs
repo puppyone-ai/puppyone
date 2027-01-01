@@ -154,10 +154,11 @@ impl AgentEngineDriver {
         mode: AgentCatalogMode,
         refresh: bool,
     ) -> Result<AgentCatalog, SessionPortError> {
-        // An unbound Core query reads registry evidence only. A refresh
-        // clears Core readiness once, before any per-runtime inspections.
+        // A summary must not run version, authentication or protocol probes,
+        // even on a cold start or when the user rescans installed Agents.
         let resp = self.request(AgentRequest::DiscoverRuntimes(RuntimeQuery {
             refresh: refresh.then_some(true),
+            probe_all: (mode == AgentCatalogMode::Detailed).then_some(true),
             ..Default::default()
         }))?;
         let AgentResponse::Inspection(inspection) = resp else {
@@ -221,6 +222,7 @@ impl AgentEngineDriver {
 
 fn availability(readiness: &RuntimeReadiness) -> AgentAvailability {
     match readiness.code.as_str() {
+        "RUNTIME_DETECTED" => AgentAvailability::Detected,
         "AUTHENTICATION_REQUIRED" | "AUTHENTICATION_EXPIRED" | "AUTH_REQUIRED" | "AUTH_EXPIRED" => {
             AgentAvailability::SignInRequired
         }
