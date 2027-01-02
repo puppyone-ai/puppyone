@@ -39,3 +39,37 @@ def test_staging_admission(monkeypatch):
     config["services"]["api"]["id"] = "frontend"
     with pytest.raises(ValueError, match="duplicated"):
         release.validate(config, sha, image)
+
+
+@pytest.mark.parametrize(
+    "fault", ["none", "wrong_api", "wrong_web", "git", "fallback", "devices", "ready", "mcp"]
+)
+def test_qubits_live_verification(monkeypatch, fault):
+    api = "https://qubits-api.puppyone.ai"
+    origin = "https://qubits-try.puppyone.ai"
+    responses = {
+        api + "/.well-known/puppyone": {
+            "apiBase": "unexpected" if fault == "wrong_api" else api + "/api/v1",
+            "webOrigin": "unexpected" if fault == "wrong_web" else origin,
+            "capabilities": {
+                "gitHosting": fault != "git",
+                "repositoryVersions": True,
+                "personalComputers": True,
+            },
+        },
+        origin + "/api/deployment": {
+            "source": "fallback" if fault == "fallback" else "published",
+            "capabilities": {"personalComputers": fault != "devices"},
+        },
+        api + "/ready": {"status": "starting" if fault == "ready" else "ready"},
+        "https://mcp-qubits.up.railway.app/healthz": {
+            "status": "starting" if fault == "mcp" else "healthy"
+        },
+    }
+    monkeypatch.setattr(release.web, "get_json", responses.__getitem__)
+    monkeypatch.setattr(release.time, "sleep", lambda _: None)
+    if fault == "none":
+        release.verify_public_services()
+    else:
+        with pytest.raises(RuntimeError, match="failed verification"):
+            release.verify_public_services()

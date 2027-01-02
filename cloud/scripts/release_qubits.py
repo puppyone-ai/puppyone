@@ -48,22 +48,30 @@ def validate(config, sha, image):
         raise RuntimeError("Superseded Qubits candidate")
 
 
-def verify_api():
+def verify_public_services():
     base = "https://qubits-api.puppyone.ai"
+    origin = web.ORIGINS["staging"]
     for _ in range(30):
         try:
-            flags = web.get_json(base + "/.well-known/puppyone")["capabilities"]
+            discovery = web.get_json(base + "/.well-known/puppyone")
+            flags = discovery["capabilities"]
+            client = web.get_json(origin + "/api/deployment")
             if (
-                flags.get("gitHosting") is True
+                discovery["apiBase"] == base + "/api/v1"
+                and discovery["webOrigin"] == origin
+                and flags.get("gitHosting") is True
                 and flags.get("repositoryVersions") is True
                 and flags.get("personalComputers") is True
+                and client["source"] == "published"
+                and client["capabilities"]["personalComputers"] is True
                 and web.get_json(base + "/ready")["status"] == "ready"
+                and web.get_json("https://mcp-qubits.up.railway.app/healthz")["status"] == "healthy"
             ):
                 return
         except (OSError, KeyError, ValueError):
             pass
         time.sleep(5)
-    raise RuntimeError("The public Qubits API did not confirm the required capabilities")
+    raise RuntimeError("Public Qubits API, Web or MCP failed verification")
 
 
 def main():
@@ -80,29 +88,15 @@ def main():
     if env != {"name": "qubits", "projectId": config["project_id"]}:
         raise ValueError("Only the Qubits environment can be promoted")
     images = dict.fromkeys(ROLES, image)
-    # On initial takeover only, verify each source is the exact approved
-    # predecessor or already running the new package (restartable rollout).
-    previous = os.getenv("CUTOVER_IMAGE")
-    current = {}
-    for role in sorted(ROLES):
-        instance = railway.query(
-            "query($e:String!,$s:String!){serviceInstance(environmentId:$e,serviceId:$s){source{image}}}",
-            {"e": config["environment_id"], "s": config["services"][role]["id"]},
-        )["serviceInstance"]
-        source = instance["source"]["image"]
-        if not source or (
-            source != previous
-            and not re.fullmatch(re.escape(IMAGE) + "@sha256:[a-f0-9]{64}", source)
-        ):
-            raise ValueError(f"Unexpected Railway source for {role}")
-        current[role] = source
-    railway.preflight(current)
+    # All Qubits roles now require this repository's published image. The
+    # shared preflight also checks service automation and concurrent deploys.
+    railway.preflight(images)
     validate(config, sha, image)
     print(f"Deploying {image} and Web {revision}", flush=True)
     deployed = railway.deploy(sha, images)
     print("Verified Railway deployments", json.dumps(deployed, sort_keys=True), flush=True)
     web.verify(web.ORIGINS["staging"], revision)
-    verify_api()
+    verify_public_services()
 
 
 if __name__ == "__main__":
