@@ -4,7 +4,7 @@ mod session;
 use super::ServerConnections;
 use crate::agent::contract::session_port::ComputerReference;
 use crate::agent::contract::session_port::ComputerShell;
-use crate::application::computers::{Device, remote_commands};
+use crate::application::computers::Device;
 use crate::platform::chat_ipc as local_ipc;
 use crate::platform::fs;
 use crate::server_access::connections::runtime;
@@ -251,7 +251,7 @@ async fn respond(
             if op != "apps" || name == "local" {
                 return exit_status(stream, 2).await;
             }
-            let device = match remote_commands::resolve(peers, name) {
+            let device = match Device::resolve_personal(peers, name) {
                 Ok(d) => d,
                 Err(e) => return reject(stream, e).await,
             };

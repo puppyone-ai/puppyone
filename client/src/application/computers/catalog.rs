@@ -102,7 +102,37 @@ fn relay_routes<'de, D: serde::Deserializer<'de>>(
     ))
 }
 
+pub(super) fn matches(value: &str, id: &str, name: &str) -> bool {
+    if uuid::Uuid::try_parse(value).is_ok() {
+        id.eq_ignore_ascii_case(value)
+    } else {
+        value == name
+    }
+}
+
+pub(super) fn personal(device: &Device) -> bool {
+    device.managed_by.is_none() && !device.id.starts_with("vm:")
+}
+
 impl Device {
+    /// Match an unambiguous personal device against a fixed directory snapshot.
+    pub fn resolve_personal<'a>(
+        devices: &'a [Device],
+        computer: &str,
+    ) -> Result<&'a Device, &'static str> {
+        let mut candidates = devices.iter().filter(|d| matches(computer, &d.id, &d.name));
+        let device = candidates
+            .next()
+            .ok_or("computer_not_found: Check the computer name or ID.")?;
+        if candidates.next().is_some() {
+            return Err("computer_ambiguous: Specify the computer ID.");
+        }
+        if !personal(device) {
+            return Err("wrong_target: Only personal computers support this operation.");
+        }
+        Ok(device)
+    }
+
     pub fn registration(&self) -> &str {
         if self.registration_id.is_empty() {
             &self.id
