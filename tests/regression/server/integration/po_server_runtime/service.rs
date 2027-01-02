@@ -698,3 +698,100 @@ fn attached_devices_require_the_current_session_and_sign_only_directory_metadata
     );
     host.dispose();
 }
+
+#[test]
+fn app_access_control_binds_current_desktop_and_upgrades_presence_without_human_services() {
+    use po_contracts::apps::{
+        Error, Reply, Request,
+        access::{Edit, State},
+    };
+    use po_server_ports::apps::Apps;
+
+    struct Inbox(PathBuf);
+    impl Apps for Inbox {
+        fn handle(&self, _: &str, _: Request) -> Reply {
+            Err(Error::PermissionDenied)
+        }
+        fn access(
+            &self,
+            account: &str,
+            device: &str,
+            revision: u64,
+            edit: Edit,
+        ) -> Result<State, Error> {
+            assert_eq!(account, ACCOUNT);
+            assert_eq!(device, DEVICE);
+            assert_eq!(revision, 0);
+            assert!(matches!(edit, Edit::Requests(true)));
+            std::fs::write(&self.0, b"on").unwrap();
+            Ok(State {
+                account: account.parse().unwrap(),
+                device: device.parse().unwrap(),
+                requests: true,
+                revision: 1,
+                ..Default::default()
+            })
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let mut host = ServerService::with_access(
+        tmp.path().join("host"),
+        vec![],
+        "0.4.0",
+        Some(Arc::new(|_| Arc::new(Unreachable))),
+        Arc::new(|| Box::new(MemoryKeys::default())),
+        None,
+        FolderAccess::personal(false, false),
+        super::super::access::AgentAuthority::PersonalOwner,
+        super::super::process::ServerModules {
+            apps: Some(|path, account, _| {
+                let marker = path.join("inbox");
+                if account == "local" || marker.exists() {
+                    Some(Arc::new(Inbox(marker)))
+                } else {
+                    None
+                }
+            }),
+            ..Default::default()
+        },
+    );
+    simulate_personal_profile(&mut host);
+    host.configure(API).unwrap();
+    let params = json!({"accountId":ACCOUNT,"generation":"g1","device":DEVICE,"revision":0,
+        "edit":{"requests":true}});
+    let apply = |p: &Value| host.call("appAccess", p);
+    assert!(apply(&params).is_err());
+    host.set_person(Some(Arc::new(App::default())));
+    assert!(apply(&params).is_err());
+    host.call(
+        "ensurePresence",
+        &json!({"name":"Mac","accountId":ACCOUNT,"generation":"g1"}),
+    )
+    .unwrap();
+    for field in ["accountId", "generation", "device"] {
+        let mut stale = params.clone();
+        stale[field] = json!("other");
+        assert!(apply(&stale).is_err());
+    }
+    if host.local_apps().is_none() {
+        assert!(apply(&params).is_err());
+        return;
+    }
+    assert!(host.services().unwrap().ssh.lock().unwrap().is_none());
+    assert_eq!(apply(&params).unwrap()["requests"], true);
+    assert!(
+        host.services()
+            .unwrap()
+            .ssh
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .apps
+            .is_some()
+    );
+    assert!(host.sharing().device_exec.is_none());
+    assert!(host.sharing().active.is_none());
+    assert!(host.call("registryList", &json!({})).is_err());
+    host.stop_sharing().unwrap();
+}

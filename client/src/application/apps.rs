@@ -2,7 +2,7 @@
 use super::computers::{Device, remote_commands};
 use crate::server_access::ServerError;
 pub use crate::server_access::apps::Session;
-pub use po_contracts::apps::{Action, Invocation, Origin, Request, Response, valid_id};
+pub use po_contracts::apps::{Action, Invocation, Origin, Request, Response, access, valid_id};
 pub async fn local() -> Result<Session, ServerError> {
     Session::local().await
 }

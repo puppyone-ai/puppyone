@@ -5,6 +5,7 @@
 //! sharing after the App quits. The App lends it the signed-in person only
 //! for the Cloud calls that need one ([`Person`]); that credential never
 //! enters the Server.
+mod app_access;
 mod attached_devices;
 mod device_exec;
 mod folders;
@@ -13,8 +14,8 @@ mod screen_access;
 use super::{
     access::FolderAccess,
     connector::{Connector, Gateway, HttpGateway, Status as Connection},
-    process_channel::{FolderSandbox, Mechanism},
     identity::{DeviceIdentity, KeyStore, Owner},
+    process_channel::{FolderSandbox, Mechanism},
     registry::{Execution, Registry, Shared},
     relay::runtime,
     ssh::{Authorities, ServerIdentity, ServerSsh},
@@ -1374,6 +1375,7 @@ impl ServerService {
                     | "status"
                     | "ensurePresence"
                     | "reconnect"
+                    | "appAccess"
                     | "changeAttachment"
                     | "rotateDeviceKey"
                     | "identityExisting"
@@ -1422,6 +1424,7 @@ impl ServerService {
             "reconnect" => self.reconnect(&text("accountId"), &text("generation"), &text("name")),
             "rotateDeviceKey" => self.rotate_device_key(&text("deviceId")),
             "identityExisting" => value(self.identity_existing(&text("accountId"))),
+            "appAccess" => self.app_access(params),
             "changeAttachment" => self.change_attachment(params),
             "identityRegister" => value(self.identity_register(&text("name"), &text("platform"))),
             method if method.starts_with("registry") => {

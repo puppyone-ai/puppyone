@@ -17,6 +17,20 @@ pub struct Prepared {
     pub current: Box<dyn Fn() -> bool + Send + Sync>,
 }
 pub trait Apps: Send + Sync {
+    /// Owner control socket only. Never dispatched by an Apps exchange.
+    fn access(
+        &self,
+        _account: &str,
+        _device: &str,
+        _revision: u64,
+        _edit: po_contracts::apps::access::Edit,
+    ) -> Result<po_contracts::apps::access::State, Error> {
+        Err(Error::UnsupportedOperation)
+    }
+    /// Re-check the direction before exposing any background job state.
+    fn may_control_jobs(&self, _caller: &str) -> bool {
+        false
+    }
     fn job_scope(&self) -> Option<String> {
         None
     }

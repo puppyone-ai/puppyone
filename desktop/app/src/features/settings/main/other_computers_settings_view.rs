@@ -24,6 +24,7 @@ use gpui_kit::{
 use po_client::application::computers::presence::ConnectionProgress;
 
 mod access_dialog;
+mod app_access;
 mod hosted;
 mod local;
 mod security;
@@ -126,6 +127,17 @@ impl SettingsWorkspaceSurface {
             AccessPage::Overview | AccessPage::Folders => self.local_panel(&state, t, cx),
         };
         content = content.child(panel);
+        if state.available()
+            && state.enabled(self, cx)
+            && matches!(self.access_page, AccessPage::Overview | AccessPage::Peer(_))
+            && computers::current(cx)
+                .and_then(|d| d.this_device())
+                .is_some()
+        {
+            let link = computers::local_server(cx);
+            cx.defer(move |cx| link.update(cx, |l, cx| l.refresh_access(cx)));
+            content = content.child(self.app_access_panel(t, cx));
+        }
         if state.sharing.as_ref().is_some_and(|s| s.screen_viewing) {
             content = content.child(
                 h_flex()
