@@ -264,7 +264,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices",
       "sources": [
-        "server/runtime/src/service.rs:60"
+        "server/runtime/src/service.rs:61"
       ]
     },
     {
@@ -376,15 +376,15 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/folders",
       "sources": [
-        "server/runtime/src/service.rs:1054",
-        "server/runtime/src/service.rs:1163"
+        "server/runtime/src/service.rs:1055",
+        "server/runtime/src/service.rs:1164"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "server/runtime/src/service.rs:1245"
+        "server/runtime/src/service.rs:1246"
       ]
     },
     {
