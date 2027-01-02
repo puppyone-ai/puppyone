@@ -67,6 +67,9 @@ fn localized_cloud_auth_error_messages_give_actionable_os_guidance() {
     assert!(win_zh.contains("Windows 凭据管理器"), "{win_zh}");
     let linux_zh = error_message_for_os(Error::SecureStorage, Some(Status::SignedOut), Os::Linux);
     assert!(linux_zh.contains("GNOME Keyring"), "{linux_zh}");
+    assert!(!linux_zh.contains("重启"), "{linux_zh}");
+    let locked = error_message_for_os(Error::SecureStorageLocked, Some(Status::SignedOut), Os::Linux);
+    assert!(locked.contains("已锁定") && !locked.contains("安装"), "{locked}");
     let signout_zh = error_message_for_os(
         Error::SecureStorage,
         Some(Status::StorageBlocked),

@@ -662,7 +662,7 @@
   "native.auth.error.remoteLogoutUnavailable": "Signed out on this device. Remote session revocation could not be confirmed.",
   "native.auth.error.requestFailed": "The Cloud service could not complete this request.",
   "native.auth.error.secureStorageGeneric": "Secure credential storage is unavailable on this device. Unlock or enable your system credential store, then try signing in again.",
-  "native.auth.error.secureStorageLinux": "Secure credential storage is unavailable on Linux. Install or unlock a desktop keyring service (such as GNOME Keyring or KWallet), restart PuppyOne, and try signing in again.",
+  "native.auth.error.secureStorageLinux": "PuppyOne can’t reach the desktop keyring. Start a Secret Service provider such as GNOME Keyring or KWallet in this desktop session, then try signing in again.",
   "native.auth.error.secureStorageMac": "Secure credential storage is unavailable on this Mac. Open Keychain Access to unlock your login keychain and allow PuppyOne access, then try signing in again.",
   "native.auth.error.secureStorageSignOut": "Secure credential storage failed. A saved sign-in may remain; unlock your system credential store and retry sign-out before leaving this device.",
   "native.auth.error.secureStorageWindows": "Secure credential storage is unavailable on Windows. Make sure Windows Credential Manager is enabled for your user account, restart PuppyOne, and try signing in again.",

@@ -662,7 +662,7 @@
   "native.auth.error.remoteLogoutUnavailable": "Déconnecté sur cet appareil. La révocation distante n’a pas pu être confirmée.",
   "native.auth.error.requestFailed": "Le service Cloud n’a pas pu terminer cette requête.",
   "native.auth.error.secureStorageGeneric": "Le stockage sécurisé des identifiants n’est pas disponible sur cet appareil. Déverrouillez ou activez le trousseau du système, puis réessayez de vous connecter.",
-  "native.auth.error.secureStorageLinux": "Le stockage sécurisé des identifiants n’est pas disponible sous Linux. Installez ou déverrouillez un service de trousseau de bureau (comme GNOME Keyring ou KWallet), redémarrez PuppyOne, puis réessayez de vous connecter.",
+  "native.auth.error.secureStorageLinux": "PuppyOne ne peut pas accéder au trousseau. Démarrez un service compatible avec Secret Service, comme GNOME Keyring ou KWallet, dans cette session de bureau, puis réessayez de vous connecter.",
   "native.auth.error.secureStorageMac": "Le stockage sécurisé des identifiants n’est pas disponible sur ce Mac. Ouvrez Trousseau d’accès pour déverrouiller votre trousseau de session et autoriser PuppyOne, puis réessayez de vous connecter.",
   "native.auth.error.secureStorageSignOut": "Échec du stockage sécurisé des identifiants. Une session enregistrée peut subsister ; déverrouillez le trousseau du système et réessayez de vous déconnecter avant de quitter cet appareil.",
   "native.auth.error.secureStorageWindows": "Le stockage sécurisé des identifiants n’est pas disponible sous Windows. Vérifiez que le Gestionnaire d’informations d’identification Windows est activé pour votre compte, redémarrez PuppyOne, puis réessayez de vous connecter.",

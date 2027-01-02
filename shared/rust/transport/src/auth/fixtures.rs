@@ -17,6 +17,7 @@ pub(super) struct MemoryStore {
     pub saved: Mutex<Option<Credential>>,
     pub before_save: Mutex<Option<Hook>>,
     pub unavailable: AtomicBool,
+    pub locked: AtomicBool,
     pub fail_save: AtomicBool,
     pub fail_clear: AtomicBool,
 }
@@ -42,8 +43,14 @@ impl Store for MemoryStore {
         *self.saved.lock().unwrap() = None;
         Ok(())
     }
-    fn is_available(&self) -> bool {
-        !self.unavailable.load(Ordering::SeqCst)
+    fn prepare_sign_in(&self) -> Result<()> {
+        if self.unavailable.load(Ordering::SeqCst) {
+            Err(Error::SecureStorage)
+        } else if self.locked.load(Ordering::SeqCst) {
+            Err(Error::SecureStorageLocked)
+        } else {
+            Ok(())
+        }
     }
 }
 pub(super) struct FakeRemote {

@@ -50,7 +50,9 @@ impl Homepage {
         let signing_in = snapshot
             .as_ref()
             .is_some_and(|s| s.status == Status::SigningIn);
-        let error = snapshot.and_then(|s| s.error).map(|e| e.to_string());
+        let error = snapshot.and_then(|s| {
+            s.error.map(|error| crate::features::cloud::account::error_message(error, Some(s.status)))
+        });
         let action = |id: &'static str, label: &str, primary: bool| {
             Button::new(id)
                 .debug_selector(move || id.into())

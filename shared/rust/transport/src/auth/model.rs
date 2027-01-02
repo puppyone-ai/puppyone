@@ -11,6 +11,7 @@ use zeroize::Zeroize;
 pub enum Error {
     Configuration,
     SecureStorage,
+    SecureStorageLocked,
     Unavailable,
     Timeout,
     InvalidResponse,
@@ -103,6 +104,7 @@ impl std::fmt::Display for Error {
         f.write_str(match self {
             Self::Configuration => "Cloud endpoints are missing or invalid. Configure this native build's API and Web origins.",
             Self::SecureStorage => "Secure credential storage failed. A saved sign-in may remain; retry sign-out before leaving this device.",
+            Self::SecureStorageLocked => "Unlock your desktop keyring and try signing in again.",
             Self::Unavailable => "Cloud authentication is temporarily unavailable. Your saved sign-in has not been discarded.",
             Self::Timeout => "The Cloud request timed out.",
             Self::InvalidResponse => "The authentication response could not be verified.",

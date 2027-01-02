@@ -25,7 +25,7 @@ pub struct CloudAccount {
 impl CloudAccount {
     fn new(enabled: bool, cx: &mut Context<Self>) -> Self {
         let configured = if enabled {
-            Environment::configured().and_then(Broker::native)
+            Environment::configured().and_then(Broker::desktop)
         } else {
             Err(Error::Unsupported)
         };

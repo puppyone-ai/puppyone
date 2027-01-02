@@ -73,6 +73,16 @@ pub trait CredentialStore: Send + Sync {
     fn set(&self, ns: Namespace, account: &str, secret: &[u8]) -> Result<(), Error>;
     fn delete(&self, ns: Namespace, account: &str) -> Result<(), Error>;
     fn availability(&self) -> Availability;
+
+    /// User-initiated preflight on a worker thread. The OS may ask the user
+    /// to unlock the store here. Never call this from a background restore.
+    fn prepare_write(&self, _ns: Namespace, account: &str) -> Result<(), Error> {
+        validate_account(account)?;
+        match self.availability() {
+            Availability::Available => Ok(()),
+            Availability::Unavailable(reason) => Err(Error::Unavailable(reason.to_string())),
+        }
+    }
 }
 
 /// Validates account identifiers shared by all backends.
@@ -117,6 +127,9 @@ impl CredentialStore for Installed {
     }
     fn availability(&self) -> Availability {
         self.0.availability()
+    }
+    fn prepare_write(&self, ns: Namespace, account: &str) -> Result<(), Error> {
+        self.0.prepare_write(ns, account)
     }
 }
 

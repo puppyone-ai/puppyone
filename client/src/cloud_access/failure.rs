@@ -236,7 +236,9 @@ pub fn from_auth(error: &AuthError) -> Cause {
         AuthError::Timeout => cause(None, Some("CLOUD_REQUEST_TIMEOUT"), None),
         AuthError::InvalidResponse => cause(None, Some("CLOUD_INVALID_RESPONSE"), None),
         AuthError::OutcomeUnknown => cause(None, Some("CLOUD_OUTCOME_UNKNOWN"), None),
-        AuthError::SecureStorage => cause(None, Some("CLOUD_SECURE_STORAGE_FAILED"), Some(false)),
+        AuthError::SecureStorage | AuthError::SecureStorageLocked => {
+            cause(None, Some("CLOUD_SECURE_STORAGE_FAILED"), Some(false))
+        }
         AuthError::Configuration => cause(None, Some("CLOUD_CONFIGURATION_INVALID"), Some(false)),
         AuthError::SessionChanged | AuthError::Cancelled => cause(None, None, Some(false)),
         AuthError::Unsupported | AuthError::NoProviders => cause(None, None, Some(false)),

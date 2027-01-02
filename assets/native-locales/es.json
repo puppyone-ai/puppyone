@@ -662,7 +662,7 @@
   "native.auth.error.remoteLogoutUnavailable": "Sesión cerrada en este dispositivo. No se pudo confirmar la revocación remota.",
   "native.auth.error.requestFailed": "El servicio de Cloud no pudo completar esta solicitud.",
   "native.auth.error.secureStorageGeneric": "El almacenamiento seguro de credenciales no está disponible en este dispositivo. Desbloquea o activa el almacén de credenciales del sistema y vuelve a iniciar sesión.",
-  "native.auth.error.secureStorageLinux": "El almacenamiento seguro de credenciales no está disponible en Linux. Instala o desbloquea un servicio de llavero de escritorio (como GNOME Keyring o KWallet), reinicia PuppyOne y vuelve a iniciar sesión.",
+  "native.auth.error.secureStorageLinux": "PuppyOne no puede acceder al llavero del escritorio. Inicia un proveedor de Secret Service como GNOME Keyring o KWallet en esta sesión y vuelve a iniciar sesión.",
   "native.auth.error.secureStorageMac": "El almacenamiento seguro de credenciales no está disponible en este Mac. Abre Acceso a Llaveros para desbloquear tu llavero de inicio de sesión y permitir el acceso a PuppyOne, luego vuelve a iniciar sesión.",
   "native.auth.error.secureStorageSignOut": "Falló el almacenamiento seguro de credenciales. Puede quedar una sesión guardada; desbloquea el almacén de credenciales del sistema y reintenta cerrar sesión antes de dejar este dispositivo.",
   "native.auth.error.secureStorageWindows": "El almacenamiento seguro de credenciales no está disponible en Windows. Comprueba que el Administrador de credenciales de Windows esté habilitado para tu cuenta, reinicia PuppyOne y vuelve a iniciar sesión.",

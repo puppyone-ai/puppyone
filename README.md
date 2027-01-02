@@ -46,6 +46,8 @@ This repository contains the desktop, web, and mobile apps, the CLI, and the ser
 >
 > Want an agent to read files on another computer? On the computer with the files, review the shared folders in **Settings → Computers → Files and Agents**. Automatic setup may share your home folder. Agents run as your user and may access files outside their working folder.
 
+**Linux sign-in** requires a Secret Service provider in your desktop session for both the AppImage and the `.deb`. Open puppyone as your regular desktop user. If prompted, unlock GNOME Keyring or KWallet and try signing in again. You can skip sign-in and work locally.
+
 Working with a team? On the Team plan, invite a teammate to a cloud computer and set a chat to **Team visible** so they can take over. As long as the cloud computer stays on, the task can continue when you close your laptop.
 
 Want to self-host? [Deploy puppyone Cloud](https://github.com/puppyone-ai/puppyone-cloud#self-host).

@@ -662,7 +662,7 @@
   "native.auth.error.remoteLogoutUnavailable": "このデバイスからサインアウトしました。リモートセッションの取り消しは確認できませんでした。",
   "native.auth.error.requestFailed": "Cloud サービスはこのリクエストを完了できませんでした。",
   "native.auth.error.secureStorageGeneric": "このデバイスでは安全な資格情報ストレージを利用できません。システムの資格情報ストレージを有効またはロック解除してから、もう一度サインインしてください。",
-  "native.auth.error.secureStorageLinux": "Linux では安全な資格情報ストレージを利用できません。GNOME Keyring や KWallet などのデスクトップキーリングサービスをインストールまたはロック解除し、PuppyOne を再起動してからもう一度サインインしてください。",
+  "native.auth.error.secureStorageLinux": "PuppyOne がデスクトップのキーリングにアクセスできません。現在のデスクトップセッションで GNOME Keyring や KWallet などの Secret Service 対応サービスを起動し、もう一度サインインしてください。",
   "native.auth.error.secureStorageMac": "この Mac では安全な資格情報ストレージを利用できません。キーチェーンアクセスを開いてログインキーチェーンのロックを解除し、PuppyOne のアクセスを許可してからもう一度サインインしてください。",
   "native.auth.error.secureStorageSignOut": "安全な資格情報ストレージでエラーが発生しました。保存済みのサインインが残っている可能性があります。このデバイスを離れる前にシステムの資格情報ストレージをロック解除してサインアウトを再試行してください。",
   "native.auth.error.secureStorageWindows": "Windows では安全な資格情報ストレージを利用できません。お使いのアカウントで Windows 資格情報マネージャーが有効になっているか確認し、PuppyOne を再起動してからもう一度サインインしてください。",

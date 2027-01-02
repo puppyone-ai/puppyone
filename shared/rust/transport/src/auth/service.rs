@@ -94,7 +94,14 @@ impl Broker {
     pub fn native(
         environment: Environment,
     ) -> Result<(Arc<Self>, async_channel::Receiver<BrowserEvent>)> {
-        Self::native_profile(environment, None)
+        Self::native_profile(environment, None, true)
+    }
+    /// Desktop restores on a worker and checks storage again on each explicit
+    /// login. A keyring unavailable at launch must not disable that broker.
+    pub fn desktop(
+        environment: Environment,
+    ) -> Result<(Arc<Self>, async_channel::Receiver<BrowserEvent>)> {
+        Self::native_profile(environment, None, false)
     }
     /// Keep the desktop's rotating refresh credential and caller key out of
     /// the command-line client, even when both use the same Cloud account.
@@ -102,7 +109,7 @@ impl Broker {
         environment: Environment,
     ) -> Result<(Arc<Self>, async_channel::Receiver<BrowserEvent>)> {
         let profile = Self::computer_directory(&environment);
-        Self::native_profile(environment, Some(profile))
+        Self::native_profile(environment, Some(profile), true)
     }
     pub fn computer_directory(environment: &Environment) -> std::path::PathBuf {
         let service = format!("{}\n{}", environment.api(), environment.web());
@@ -113,12 +120,13 @@ impl Broker {
     fn native_profile(
         environment: Environment,
         profile: Option<std::path::PathBuf>,
+        probe_now: bool,
     ) -> Result<(Arc<Self>, async_channel::Receiver<BrowserEvent>)> {
         let mut keychain = super::store::Keychain::new(profile.as_deref());
         if environment.self_hosted {
             keychain.scope_to(&environment);
         }
-        if !keychain.is_available() {
+        if probe_now && !keychain.is_available() {
             return Err(Error::Unsupported);
         }
         Ok(Self::build(
@@ -289,7 +297,9 @@ impl Broker {
         let _ = self.update(&completion, |s| {
             s.login = None;
             s.status =
-                if error == Error::SecureStorage && (s.credential.is_some() || s.logout_pending) {
+                if matches!(error, Error::SecureStorage | Error::SecureStorageLocked)
+                    && (s.credential.is_some() || s.logout_pending)
+                {
                     Status::StorageBlocked
                 } else if matches!(s.status, Status::SigningIn | Status::SignedOut)
                     && s.session.as_ref().is_some_and(Session::fresh)
@@ -399,8 +409,13 @@ impl Broker {
         Ok(std::thread::spawn(move || {
             let mut fence = fence;
             fence.deadline = Some(deadline);
-            if !broker.store.is_available() {
-                broker.fail(&fence, Error::SecureStorage);
+            // A system unlock prompt can outlive this sign-in attempt.
+            if let Err(error) = fence
+                .check()
+                .and_then(|_| broker.store.prepare_sign_in())
+                .and_then(|_| fence.check())
+            {
+                broker.fail(&fence, error);
                 return;
             }
             let environment = broker.state.lock().unwrap().environment.clone();

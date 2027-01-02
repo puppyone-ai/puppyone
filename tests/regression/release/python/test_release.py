@@ -537,6 +537,7 @@ class LinuxTargetTest(unittest.TestCase):
             self.assertIn('Package: puppyone-internal', control)
             self.assertIn('Version: 0.4.5-internal.4', control)
             self.assertIn('Architecture: amd64', control)
+            self.assertIn('Recommends: zenity, gnome-keyring | kwallet6 | libkf5wallet-bin', control)
             self.assertTrue((deb_root / 'usr/lib/puppyone/libpdfium.so').is_file())
             self.assertEqual((deb_root / 'usr/bin/puppyone').read_bytes(), b'cli')
 

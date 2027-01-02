@@ -63,6 +63,7 @@ pub fn error_message(error: Error, status: Option<Status>, os: crate::platform::
     use crate::platform::os::Os;
     let key = match error {
         Error::SecureStorage if status == Some(Status::StorageBlocked) => "native.auth.error.secureStorageSignOut",
+        Error::SecureStorageLocked => "native.credentials.locked",
         Error::SecureStorage | Error::Unsupported => match os {
             Os::Macos => "native.auth.error.secureStorageMac",
             Os::Windows => "native.auth.error.secureStorageWindows",
