@@ -48,3 +48,15 @@ fn computer_hint_is_provider_neutral_and_contains_no_private_arguments() {
     request["computer"][0]["alias"] = json!("other\nname");
     assert!(provider_prompt(original, &request).is_err());
 }
+
+#[test]
+fn private_directory_has_no_persisted_alias_or_personal_fallback() {
+    let entry = json!({"alias":"directory","directory":true,"endpoint":std::env::temp_dir().join("po-turn-private")});
+    let (prompt, refs) = provider_prompt("Find my phone", &json!({"computer":[entry]})).unwrap();
+    assert!(prompt.contains("puppyone ls --json"));
+    assert!(!prompt.contains("po-turn-private"));
+    assert!(!prompt.contains("@directory"));
+    assert!(refs.unwrap().entries()[0].directory);
+    let pin = json!({"alias":"Mac","endpoint":std::env::temp_dir().join("po-turn-pin")});
+    assert!(provider_prompt("no", &json!({"computer":[entry,pin]})).is_err());
+}

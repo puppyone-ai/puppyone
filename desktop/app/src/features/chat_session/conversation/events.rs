@@ -108,13 +108,28 @@ impl UnifiedChatConversation {
                                 self.drop_notice = Some(
                                     crate::localization::t("agent.computer.unavailable").into(),
                                 );
+                            } else if state.chat_computers.len() == 1
+                                && self.computer.selected.is_empty()
+                            {
+                                self.computer.local_only = true;
                             }
                         } else {
                             self.computer.remove(&selected.device);
+                            if self.computer.selected.is_empty() && state.chat_computers.is_empty()
+                            {
+                                self.computer.local_only = true;
+                            }
                         }
                         self.on_state_change(window, cx);
                     }
                     ComputerAction::Retry => self.session.reload_chat_computer(),
+                    ComputerAction::ToggleScope => {
+                        self.computer.local_only = !self.computer.local_only;
+                        if self.computer.local_only {
+                            self.session.revoke_computer_access();
+                        }
+                        self.on_state_change(window, cx);
+                    }
                 }
                 self.focus_composer(window, cx);
             }
@@ -237,9 +252,17 @@ impl UnifiedChatConversation {
                 return;
             }
         };
-        match self.session.submit_draft_with_computers(selection) {
+        let directory = self
+            .computer
+            .automatic_directory(&self.session.snapshot(), cx);
+        match self
+            .session
+            .submit_draft_with_directory(selection, directory)
+        {
             Ok(_) => {
+                let local_only = self.computer.local_only;
                 self.computer = Default::default();
+                self.computer.local_only = local_only;
                 cx.emit(UnifiedChatEvent::Submitted);
             }
             Err(err) => self.drop_notice = Some(err.message.into()),

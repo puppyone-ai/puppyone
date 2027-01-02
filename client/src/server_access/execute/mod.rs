@@ -5,7 +5,8 @@ use crate::agent::contract::session_port::ComputerShell;
 use crate::application::computers::Device;
 use crate::application::computers::Operation;
 use russh::ChannelMsg;
-pub mod cli;
+// Compatibility import for older Client consumers.
+pub use super::apps::managed as cli;
 
 use po_transport::relay::CertificateScope;
 
@@ -32,6 +33,9 @@ fn shell_name(platform: &str, shell: ComputerShell) -> &'static str {
 }
 
 impl Target {
+    pub(crate) fn app_platform(&self) -> (&str, ComputerShell) {
+        (&self.platform, self.shell)
+    }
     pub(crate) fn shell_name(&self) -> String {
         shell_name(&self.platform, self.shell).into()
     }

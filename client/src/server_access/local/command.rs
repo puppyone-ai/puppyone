@@ -36,6 +36,12 @@ pub enum LocalCommand {
     EnsurePresence(Registration),
     Reconnect(Registration),
     RegisterIdentity(String),
+    AppAccess {
+        session: Registration,
+        device: String,
+        revision: u64,
+        edit: po_contracts::apps::access::Edit,
+    },
     ChangeAttachment {
         session: Registration,
         change: po_contracts::attached_devices::AttachmentChange,
@@ -80,6 +86,15 @@ impl LocalCommand {
             Self::RegisterIdentity(name) => (
                 "identityRegister",
                 json!({"name":name,"platform":control::platform()}),
+            ),
+            Self::AppAccess {
+                session,
+                device,
+                revision,
+                edit,
+            } => (
+                "appAccess",
+                json!({"accountId":session.account_id,"generation":session.generation,"device":device,"revision":revision,"edit":edit}),
             ),
             Self::ChangeAttachment { session, change } => (
                 "changeAttachment",

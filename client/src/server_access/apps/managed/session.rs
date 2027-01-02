@@ -1,6 +1,7 @@
 //! A local adapter owns a private, replaceable index of the current turn's
 //! leases. No login credentials, tokens or tool arguments live in the index.
 use super::invoke;
+use crate::agent::contract::session_port::ComputerReference;
 use crate::agent::contract::session_port::ComputerReferences;
 use crate::application::computers::Device;
 use crate::platform::process::{COMPUTER_CONTEXT_ENV, MANAGED_AGENT_ENV};
@@ -26,7 +27,8 @@ pub fn managed() -> Option<Result<Managed, String>> {
     Some(
         dir.as_deref()
             .and_then(|dir| Managed::load(Path::new(dir)).ok())
-            .ok_or_else(|| UNAVAILABLE.into()),
+            .filter(|ctx|ctx.0.is_some())
+            .ok_or_else(|| "no_computer_scope: No active computer directory. Check the local private Chat scope and account status. No command was sent.".into()),
     )
 }
 
@@ -64,6 +66,10 @@ impl Managed {
         Ok(Self(Some(refs)))
     }
 
+    fn directory(&self) -> Option<&ComputerReference> {
+        self.0.as_ref()?.entries().first().filter(|r| r.directory)
+    }
+
     pub async fn apps(
         &self,
         computer: &str,
@@ -72,21 +78,43 @@ impl Managed {
             .0
             .as_ref()
             .and_then(|r| r.find(computer))
+            .or_else(|| self.directory())
             .ok_or("not_allowed: Computer not selected for this chat.")?;
         let args = ["apps".into(), computer.into()];
         let (mut stream, data) = super::prepare_invocation(Path::new(&reference.endpoint), &args)
             .await
             .map_err(|e| super::InvocationError::Local(e).to_string())?;
-        let status = super::exchange(&mut stream, &data, &mut Vec::new(), &mut Vec::new())
+        let mut reason = Vec::new();
+        let status = super::exchange(&mut stream, &data, &mut Vec::new(), &mut reason)
             .await
             .map_err(|_| UNAVAILABLE)?;
         if status != 0 {
+            if reference.directory && !reason.is_empty() {
+                return Err(String::from_utf8_lossy(&reason).into_owned());
+            }
             return Err("not_allowed: Apps unavailable for this selection.".into());
         }
         Ok(crate::server_access::apps::Session::ipc(stream))
     }
 
     pub async fn inspect(&self, alias: &str) -> Result<Listing, String> {
+        if self.directory().is_some() {
+            let mut rows = self.list().await?.into_iter().filter(|r| {
+                if uuid::Uuid::try_parse(alias).is_ok() {
+                    r.id.as_deref()
+                        .is_some_and(|id| id.eq_ignore_ascii_case(alias))
+                } else {
+                    r.name == alias
+                }
+            });
+            let row = rows
+                .next()
+                .ok_or("computer_not_found: Check the name or ID.")?;
+            if rows.next().is_some() {
+                return Err("computer_ambiguous: Specify the computer ID.".into());
+            }
+            return Ok(row);
+        }
         self.list_selected(Some(alias))
             .await?
             .pop()
@@ -94,6 +122,25 @@ impl Managed {
     }
 
     pub async fn list(&self) -> Result<Vec<Listing>, String> {
+        if let Some(entry) = self.directory() {
+            let (mut buf, mut err) = (Vec::new(), Vec::new());
+            let status = invoke(
+                Path::new(&entry.endpoint),
+                &["ls".into()],
+                &mut buf,
+                &mut err,
+            )
+            .await
+            .map_err(|_| UNAVAILABLE)?;
+            if status != 0 {
+                return Err(if err.is_empty() {
+                    UNAVAILABLE.into()
+                } else {
+                    String::from_utf8_lossy(&err).into_owned()
+                });
+            }
+            return directory_rows(&buf);
+        }
         self.list_selected(None).await
     }
 
@@ -125,6 +172,27 @@ impl Managed {
         }
         Ok(rows)
     }
+}
+
+// Only the new authenticated directory endpoint returns attachments. Legacy
+// one-target IPC still cannot inject a directory through a selected alias.
+fn directory_rows(data: &[u8]) -> Result<Vec<Listing>, String> {
+    #[derive(Deserialize)]
+    struct Row {
+        #[serde(flatten)]
+        listing: Listing,
+        attachments: Option<Vec<po_contracts::attached_devices::Attachment>>,
+    }
+    let rows: Vec<Row> = serde_json::from_slice(data).map_err(|_| UNAVAILABLE)?;
+    rows.into_iter()
+        .map(|mut r| {
+            if r.listing.id.is_none() {
+                return Err(UNAVAILABLE.into());
+            }
+            r.listing.attachments = r.attachments;
+            Ok(r.listing)
+        })
+        .collect()
 }
 
 #[derive(Debug, Serialize, Deserialize)]

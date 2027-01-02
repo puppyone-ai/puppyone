@@ -1,6 +1,8 @@
 //! Management and invocation are separate. Neither accepts a binary path or identity.
 use serde::{Deserialize, Serialize};
 
+pub mod access;
+
 pub const SUBSYSTEM: &str = "puppyone-apps-v1";
 pub const HEADLESS: &str = "puppyone-apps-v2";
 pub const CHAT: &str = "puppyone-chat-apps-v2";
@@ -171,6 +173,7 @@ pub enum Response {
 pub enum Error {
     InvalidRequest,
     PermissionDenied,
+    ApprovalRequired,
     Unavailable,
     VerificationFailed,
     NotInstalled,
@@ -187,6 +190,7 @@ impl Error {
     pub fn code(self) -> &'static str {
         match self {
             Self::InvalidRequest => "invalid_request",
+            Self::ApprovalRequired => "approval_required",
             Self::PermissionDenied => "permission_denied",
             Self::Unavailable => "apps_unavailable",
             Self::VerificationFailed => "verification_failed",

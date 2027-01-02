@@ -19,7 +19,7 @@ fn version() -> &'static str {
 use parser::Action;
 #[cfg(test)]
 use po_client::application::computers::remote_commands::Scope;
-use po_client::server_access::{AVAILABLE, connections::runtime, execute::cli};
+use po_client::server_access::{AVAILABLE, apps::managed as cli, connections::runtime};
 use std::io::{self, Write};
 
 const HELP: &str = "PuppyOne CLI
@@ -41,7 +41,7 @@ const HELP: &str = "PuppyOne CLI
   puppyone -c COMPUTER apps status|cancel RUN_ID
   puppyone -c COMPUTER run [-it] [-d] [-w DIR] [-e KEY=VALUE]... ID [-- ARG...]
 
-Use -c or --computer with an exact name, ID or local. Chat uses selected aliases.
+Use -c or --computer with an exact name, ID or local. In private Chat use a listed ID or pinned alias. @ narrows scope.
 Use --json or --timeout 30s before --. After -- every argument belongs to the App.
 -i forwards stdin. -t merges both streams into a PTY. -d requires a background grant.
 No implicit shell. Never retry an unknown outcome automatically.";
@@ -56,8 +56,8 @@ fn diagnostic(action: Action<'_>, reason: &str) -> String {
             | Action::App { json: true, .. }
     ) {
         let code = reason
-            .split_once(": ")
-            .map(|(code, _)| code)
+            .split(": ")
+            .next()
             .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
             .unwrap_or("cli_error");
         serde_json::json!({"error":{"code":code,"message":reason}}).to_string()

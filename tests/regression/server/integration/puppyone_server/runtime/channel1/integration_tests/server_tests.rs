@@ -1351,6 +1351,43 @@ mod lifecycle {
     }
 
     #[test]
+    fn automatic_directory_does_not_create_selections_or_enter_a_shared_turn() {
+        use crate::agent::contract::session_port::{ComputerReference, SessionVisibility};
+        use crate::agent::storage::chat_record_store::ChatRecordStore;
+        let dir = tempfile::tempdir().unwrap();
+        let home = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+        let recorder = Arc::new(Recorder::default());
+        let (local, _) = AgentSessionService::paired_owners(recorder.clone(), recorder.clone());
+        let db = ChatRecordStore::open(home.join("chats.sqlite"));
+        let local = local.with_fixture_directory(db, home.clone());
+        let mut t = turn("discover");
+        t.session_id = None;
+        t.parts.push(InputPart::Computer(ComputerReference {
+            directory: true,
+            alias: "directory".into(),
+            shell: Default::default(),
+            intent: None,
+            endpoint: home.join("po-turn-auto").to_string_lossy().into_owned(),
+        }));
+        let call = |r| local.handle_with_root("local", Some(home.clone()), r);
+        let mut shared = t.clone();
+        shared.visibility = Some(SessionVisibility::Project);
+        assert!(call(Request::Submit { turn: shared }).is_err());
+        let Response::Run { run } = call(Request::Submit { turn: t }).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            call(Request::ChatComputers {
+                session_id: run.session_id,
+                update: None
+            })
+            .unwrap(),
+            Response::ChatComputers { selections: vec![] }
+        );
+        recorder.sinks.lock().unwrap()[0].finish(DurableRunState::Succeeded, None);
+    }
+
+    #[test]
     fn chat_computer_survives_restart_but_not_detach_or_replay() {
         use crate::agent::contract::session_port::{
             ChatComputer, ComputerIntent, ComputerReference,
@@ -1382,6 +1419,7 @@ mod lifecycle {
         let send = |id: &str, explicit| {
             let mut t = turn(id);
             t.parts.push(InputPart::Computer(ComputerReference {
+                directory: false,
                 shell: Default::default(),
                 alias: selected.alias.clone(),
                 endpoint: home
@@ -1428,9 +1466,31 @@ mod lifecycle {
                     .any(|op| op == "chat_computer")
             );
             let call = |r| local.handle_with_root("local", Some(home.clone()), r);
+            let auto = |id: &str| {
+                let mut t = turn(id);
+                t.parts.push(InputPart::Computer(ComputerReference {
+                    directory: true,
+                    shell: Default::default(),
+                    alias: "directory".into(),
+                    endpoint: home
+                        .join(format!("po-turn-{id}"))
+                        .to_string_lossy()
+                        .into_owned(),
+                    intent: None,
+                }));
+                Request::Submit { turn: t }
+            };
+            assert!(local.capabilities().supports_chat_directory());
+            assert!(!remote.capabilities().supports_chat_directory());
+            assert!(
+                remote
+                    .handle_with_root("ssh", Some(home.clone()), auto("denied"))
+                    .is_err()
+            );
             assert!(call(send("forged", false)).is_err());
             assert_eq!(call(read()).unwrap(), empty);
             assert!(call(send("one", true)).is_ok());
+            assert!(call(auto("do-not-widen")).is_err());
             assert_eq!(call(read()).unwrap(), pinned);
             assert_eq!(
                 local

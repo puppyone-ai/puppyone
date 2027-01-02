@@ -489,6 +489,10 @@ impl MachineCapabilities {
             && self.supported_ops.iter().any(|op| op == "chat_computer")
     }
 
+    pub fn supports_chat_directory(&self) -> bool {
+        self.supports_chat_computers() && self.supported_ops.iter().any(|op| op == "chat_directory")
+    }
+
     pub fn supports_chat_computers(&self) -> bool {
         self.machine_kind == MachineKind::Local
             && self.supported_ops.iter().any(|op| op == "chat_computers")

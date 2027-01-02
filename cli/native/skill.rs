@@ -8,13 +8,14 @@ use std::{
 
 const GUIDE: &str = include_str!("guide.md");
 const CHAT_ONLY: &str = "Personal computer access is disabled in this build.
-Only an active Chat selection can grant access. In that session, run
-`puppyone ls --json` and use the exact selected alias. If unavailable, stop.
+Use only the current Chat scope. Run `puppyone ls --json` once and use
+a listed ID or pinned alias. An @mention limits scope and grants nothing.
+If unavailable, denied or pending approval, stop.
 Example for a confirmed selection:
 `puppyone -c Studio apps ls --available --json`. Read apps skill ID before
 using `puppyone -c Studio run ID -- ARGS`. Never bypass a denied App.
-Phones are host resources. This Chat selection supplies no phone directory
-or control grant. Stop here for phone requests. Computer Use requires the
+Phones are host resources. Pinned aliases supply no phone directory
+or control grant. Stop here for phone requests without a verified binding. Computer Use requires the
 Cua Driver CLI (`cua-driver`) on the owning computer, never MCP.
 iPhone Mirroring requires that Mac. Android requires verified ADB access or an
 authorized mirror. Never substitute the current desktop.

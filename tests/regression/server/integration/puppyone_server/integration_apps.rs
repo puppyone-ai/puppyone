@@ -570,3 +570,249 @@ fn local_policy_is_separate_and_never_implies_execution() {
     };
     assert!(handler.prepare("local", &read).is_err());
 }
+
+#[tokio::test]
+async fn unpinned_chat_can_request_and_revoke_only_one_files_operation_over_apps() {
+    use apps::access::{Decision, Direction, Edit};
+    use po_client::server_access::apps::managed::{Directory, Lease, Managed};
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("allowed");
+    fs::create_dir(&base).unwrap();
+    fs::write(base.join("hello"), b"hello").unwrap();
+    let create = puppyone_server::modules().apps.unwrap();
+    assert!(create(dir.path(), ACCOUNT, DEVICE).is_none());
+    let owner = create(dir.path(), "local", "local").unwrap();
+    let edit = |revision, edit| owner.access(ACCOUNT, DEVICE, revision, edit).unwrap();
+    let state = edit(0, Edit::Requests(true));
+    assert!(state.requests);
+    assert!(
+        owner
+            .access(ACCOUNT, DEVICE, 0, Edit::Requests(false))
+            .is_err()
+    );
+    let mut cloud = fake(dir.path().to_owned());
+    Arc::get_mut(&mut cloud)
+        .unwrap()
+        .enable_apps(create, dir.path());
+    let servers = ServerConnections::new(cloud.clone());
+    let peers = servers.catalog().await.unwrap();
+    let lease = Lease::directory(
+        Directory {
+            servers: servers.clone(),
+            peers: peers.clone(),
+        },
+        Arc::new(|| Box::pin(async { true })),
+    )
+    .await
+    .unwrap();
+    let ctx = Managed::from_lease(&lease);
+    assert_eq!(ctx.list().await.unwrap()[0].id.as_deref(), Some(DEVICE));
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
+    let read = apps::Invocation {
+        id: "files".into(),
+        args: vec!["cat".into(), "hello".into()],
+        ..Default::default()
+    };
+    let run = |req: apps::Invocation| {
+        let ctx = &ctx;
+        async move {
+            let mut out = Vec::new();
+            ctx.apps(DEVICE)
+                .await
+                .unwrap()
+                .run(req, tokio::io::empty(), &mut out, &mut vec![])
+                .await
+                .map(|_| out)
+        }
+    };
+    for _ in 0..2 {
+        assert_eq!(
+            run(read.clone()).await.unwrap_err().code,
+            "approval_required"
+        );
+    }
+    let state = edit(0, Edit::Read);
+    assert_eq!(state.rules.len(), 1);
+    let rule = &state.rules[0];
+    assert!(rule.chat);
+    assert_eq!(rule.source.to_string(), APPS_CALLER);
+    assert_eq!(rule.operation.as_deref(), Some("read"));
+    assert!(!serde_json::to_string(rule).unwrap().contains("hello"));
+    let source = rule.source;
+    let decide = |key, decision| Edit::Decide {
+        key,
+        decision,
+        root: Some(base.clone()),
+    };
+    let state = edit(state.revision, decide(rule.key, Decision::Once));
+    let mut changed = read.clone();
+    changed.args[1] = "other".into();
+    assert_eq!(run(changed).await.unwrap_err().code, "permission_denied");
+    assert_eq!(run(read.clone()).await.unwrap(), b"hello");
+    assert_eq!(
+        run(read.clone()).await.unwrap_err().code,
+        "approval_required"
+    );
+    let state = edit(state.revision + 1, Edit::Read);
+    assert_eq!(state.rules.len(), 1);
+    let state = edit(state.revision, decide(state.rules[0].key, Decision::Always));
+    assert_eq!(run(read.clone()).await.unwrap(), b"hello");
+    let state = edit(state.revision, Edit::Requests(false));
+    let target = create(dir.path(), ACCOUNT, DEVICE).unwrap();
+    assert!(target.access(ACCOUNT, DEVICE, 0, Edit::Read).is_err());
+    assert!(target.prepare(APPS_CALLER, &read).is_err());
+    let active = target
+        .prepare(&format!("chat/{APPS_CALLER}"), &read)
+        .unwrap();
+    assert!((active.current)());
+    let shell = apps::Invocation {
+        id: "execute".into(),
+        args: vec!["echo forbidden".into()],
+        ..Default::default()
+    };
+    assert_eq!(run(shell).await.unwrap_err().code, "permission_denied");
+    let change = |direction| Edit::Computer { source, direction };
+    let state = edit(state.revision, change(Direction::Block));
+    assert!(!(active.current)());
+    assert_eq!(
+        run(read.clone()).await.unwrap_err().code,
+        "permission_denied"
+    );
+    let state = edit(state.revision, change(Direction::Apps));
+    assert_eq!(run(read.clone()).await.unwrap(), b"hello");
+    let state = edit(
+        state.revision,
+        Edit::Enabled {
+            app: "files".into(),
+            enabled: false,
+        },
+    );
+    assert_eq!(run(read.clone()).await.unwrap_err().code, "app_disabled");
+    let state = edit(
+        state.revision,
+        Edit::Enabled {
+            app: "files".into(),
+            enabled: true,
+        },
+    );
+    let state = edit(
+        state.revision,
+        Edit::Forget {
+            key: state.rules[0].key,
+        },
+    );
+    assert!(state.rules.is_empty());
+    assert_eq!(run(read).await.unwrap_err().code, "permission_denied");
+    assert!(
+        cloud
+            .tunnels
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|u| u.ends_with("/apps"))
+    );
+}
+
+#[test]
+fn direction_and_app_decisions_compose_without_extending_provisioned_grants() {
+    use apps::access::{Decision, Direction, Edit};
+    let dir = tempfile::tempdir().unwrap();
+    let create = puppyone_server::modules().apps.unwrap();
+    let owner = create(dir.path(), "local", "local").unwrap();
+    let edit = |revision, edit| owner.access(ACCOUNT, DEVICE, revision, edit).unwrap();
+    let state = edit(0, Edit::Requests(true));
+    let target = create(dir.path(), ACCOUNT, DEVICE).unwrap();
+    fs::write(
+        dir.path().join("apps/policy.json"),
+        json!({"account":ACCOUNT,"device":DEVICE,"grants":[
+            {"caller":APPS_CALLER,"id":"files","action":"inspect"},
+            {"caller":APPS_CALLER,"id":"execute","action":"inspect"}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let inspect = |id: &str| {
+        target.handle(
+            APPS_CALLER,
+            Request {
+                action: Action::Inspect,
+                id: Some(id.into()),
+            },
+        )
+    };
+    let source = APPS_CALLER.parse().unwrap();
+    let direction = |direction| Edit::Computer { source, direction };
+    edit(state.revision, direction(Direction::Ask));
+    assert!(!target.may_control_jobs(APPS_CALLER));
+    assert_eq!(inspect("files").unwrap_err().code(), "approval_required");
+    let state = edit(0, Edit::Read);
+    assert_eq!(state.rules.len(), 1);
+    let key = state.rules[0].key;
+    let decide = |decision| Edit::Decide {
+        key,
+        decision,
+        root: None,
+    };
+    assert!(
+        owner
+            .access(ACCOUNT, DEVICE, state.revision, decide(Decision::Always))
+            .is_err()
+    );
+    let state = edit(state.revision, decide(Decision::Deny));
+    let state = edit(state.revision, direction(Direction::Apps));
+    assert!(target.may_control_jobs(APPS_CALLER));
+    assert_eq!(inspect("files").unwrap_err().code(), "permission_denied");
+    assert!(inspect("execute").is_ok());
+    let state = edit(state.revision, Edit::Forget { key });
+    assert!(inspect("files").is_ok());
+    let state = edit(state.revision, direction(Direction::Block));
+    assert_eq!(inspect("execute").unwrap_err().code(), "permission_denied");
+    let list = Request {
+        action: Action::List,
+        id: None,
+    };
+    let chat = format!("chat/{APPS_CALLER}");
+    assert_eq!(
+        target.handle(&chat, list.clone()).unwrap_err().code(),
+        "permission_denied"
+    );
+    edit(state.revision, direction(Direction::Apps));
+    assert_eq!(
+        target.handle(&chat, list.clone()).unwrap_err().code(),
+        "approval_required"
+    );
+    let state = edit(0, Edit::Read);
+    let key = state.rules[0].key;
+    edit(
+        state.revision,
+        Edit::Decide {
+            key,
+            decision: Decision::Once,
+            root: None,
+        },
+    );
+    assert!(matches!(target.handle(&chat,list.clone()),Ok(Response::List(rows)) if rows.len()>=2));
+    assert_eq!(
+        target.handle(&chat, list).unwrap_err().code(),
+        "approval_required"
+    );
+    assert!(
+        owner
+            .access(ACCOUNT, DEVICE, 0, Edit::Read)
+            .unwrap()
+            .rules
+            .iter()
+            .all(|r| r.key != key)
+    );
+    let other = "acbdaf01-9607-4658-8725-a5395e40ac74";
+    assert!(edit(0, Edit::Read).device.to_string() == DEVICE);
+    assert!(
+        owner
+            .access(ACCOUNT, other, 0, Edit::Read)
+            .unwrap()
+            .rules
+            .is_empty()
+    );
+    fs::write(dir.path().join("apps/policy.json"), "{bad policy").unwrap();
+    assert_eq!(inspect("files").unwrap_err().code(), "permission_denied");
+}

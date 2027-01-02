@@ -6,8 +6,9 @@ use crate::agent::contract::session_port::{
     DurableRun, SessionPortError,
 };
 use crate::server_access::{
-    execute::{Target, cli::{CheckAttachment, Lease}},
+    apps::managed::{CheckAttachment, Lease},
     connections::{ServerConnections, runtime},
+    execute::Target,
 };
 use std::sync::{Arc, atomic::Ordering};
 
@@ -132,7 +133,10 @@ impl UnifiedSessionController {
     pub fn edit_chat_computers(&self, expected: &[ChatComputer], next: Vec<ChatComputer>) -> bool {
         let state = self.snapshot();
         let multi = state.capabilities.supports_chat_computers();
-        if !state.capabilities.machine_kind.accepts_client_lease(state.shared)
+        if !state
+            .capabilities
+            .machine_kind
+            .accepts_client_lease(state.shared)
             || state.submitting
             || !ChatComputer::valid_set(&next)
             || (!multi && (!next.is_empty() || expected.len() != 1))
@@ -176,6 +180,10 @@ impl UnifiedSessionController {
         true
     }
 
+    pub fn revoke_computer_access(&self) {
+        self.core.revoke_computer();
+    }
+
     pub fn reload_chat_computer(&self) {
         self.core.invalidate_computer();
         self.core.wake.notify();
@@ -188,7 +196,7 @@ impl UnifiedSessionController {
 fn live_check(
     port: Arc<dyn AgentSessionPort>,
     receipt: tokio::sync::watch::Receiver<Option<String>>,
-    expected: ChatComputer,
+    expected: Option<ChatComputer>,
 ) -> CheckAttachment {
     Arc::new(move || {
         let (port, mut receipt, expected) = (port.clone(), receipt.clone(), expected.clone());
@@ -201,7 +209,10 @@ fn live_check(
             let Some(id) = id else { return false };
             tokio::task::spawn_blocking(move || {
                 port.chat_computers(id, None)
-                    .is_ok_and(|set| set.contains(&expected))
+                    .is_ok_and(|set| match expected {
+                        Some(c) => set.contains(&c),
+                        None => set.is_empty(),
+                    })
             })
             .await
             .unwrap_or(false)
@@ -222,18 +233,30 @@ impl ControllerCore {
         &self,
         id: &str,
         selections: Vec<ComputerSelection>,
+        directory: Option<crate::server_access::apps::managed::Directory>,
         port: Arc<dyn AgentSessionPort>,
         multi: bool,
     ) -> Result<Vec<ComputerReference>, SessionPortError> {
         let (session, receipt) = tokio::sync::watch::channel(None::<String>);
         let mut leases = Vec::new();
         let mut references = Vec::new();
+        if let Some(directory) = directory {
+            if !multi || !selections.is_empty() {
+                return Err(SessionPortError::conflict("Incompatible computer scopes."));
+            }
+            let check = live_check(port.clone(), receipt.clone(), None);
+            let lease = runtime()
+                .block_on(Lease::directory(directory, check))
+                .map_err(|_| SessionPortError::unavailable("Computer directory unavailable."))?;
+            references.push(lease.reference.clone());
+            leases.push((None, lease));
+        }
         for selection in selections {
             let pinned = selection.intent.as_ref().map(|i| i.selection.clone());
             let check = pinned
                 .clone()
                 .filter(|_| multi)
-                .map(|expected| live_check(port.clone(), receipt.clone(), expected));
+                .map(|expected| live_check(port.clone(), receipt.clone(), Some(expected)));
             let lease = runtime()
                 .block_on(Lease::open_checked(
                     selection.servers,
@@ -285,7 +308,11 @@ impl ControllerCore {
             .as_ref()
             .and_then(|t| t.run.as_ref())
             .is_some_and(|id| {
-                state.stopping
+                !state
+                    .capabilities
+                    .machine_kind
+                    .accepts_client_lease(state.shared)
+                    || state.stopping
                     || !state.running()
                     || state
                         .active_run_id

@@ -15,7 +15,12 @@ The desktop application includes the native client and requires no Node.js.
 The npm distribution bundles the same client for macOS and Linux on x64 and
 arm64, and Windows on x64. The release tarball carries all five builds.
 It does not fetch executables at install time. Managed sessions keep using
-the host's client. Run `type -a puppyone` or `where.exe puppyone` to check
+the host's client. Local private Chat discovers the signed-in directory
+without an @mention. Pins restrict the list to selected aliases. Discovery
+does not authorize an App. The target owner reviews `approval_required` in
+Settings → Computers. No denied or uncertain operation is retried.
+
+Run `type -a puppyone` or `where.exe puppyone` to check
 which distribution your shell resolves first.
 
 ```sh

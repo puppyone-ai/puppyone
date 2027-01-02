@@ -1357,6 +1357,7 @@ impl AgentSessionService {
                 caps.supported_ops.push("local_directory".into());
                 caps.supported_ops.push("chat_computer".into());
                 caps.supported_ops.push("chat_computers".into());
+                caps.supported_ops.push("chat_directory".into());
             }
         }
         caps
@@ -2618,6 +2619,18 @@ impl AgentSessionService {
         };
         // Serialize with remove and other submissions for this session. Never
         // wait for SQLite while holding the global folders lock.
+        if turn.computers().any(|reference| reference.directory) {
+            use crate::agent::storage::chat_record_store::ComputerEdit;
+            if waiting
+                || !self
+                    .chat_computer(folder_id, &session_id, ComputerEdit::Read)?
+                    .is_empty()
+            {
+                return Err(SessionPortError::conflict(
+                    "The chat computer scope changed.",
+                ));
+            }
+        }
         if !computers.is_empty() {
             use crate::agent::contract::session_port::ChatComputerUpdate;
             use crate::agent::storage::chat_record_store::ComputerEdit;

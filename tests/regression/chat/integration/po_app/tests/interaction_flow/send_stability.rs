@@ -315,11 +315,61 @@ fn computer_picker_in_reply_keeps_the_editor_in_place_and_offers_local_files(
 }
 
 #[gpui::test]
+fn computer_directory_in_private_chat_is_automatic_until_local_only(cx: &mut TestAppContext) {
+    use crate::features::{cloud::account, computers, flags};
+    let mut caps = super::combined::models();
+    caps.supported_ops
+        .extend(["chat_computers".into(), "chat_directory".into()]);
+    let (chat, cx) = setup_on(cx, caps, None);
+    cx.update(|_,cx| {
+        account::install_signed_in_fixture(cx);
+        flags::open_personal_computers_rollout(cx);
+        let data = json!({"devices":[
+            {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Desk","state":"active","online":true,
+            "folders":[{"name":"Project","id":"11111111-1111-4111-8111-111111111111","revision":2,
+            "state":"active","capabilities":["folder.read","folder.write","folder.shell"]}]}
+        ]});
+        let pool = computers::account_connections(cx).unwrap();
+        computers::global(cx).update(cx,|h,cx| {
+            h.install_fixture(&data,"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",cx);
+            h.install(pool,h.devices().to_vec(),cx);
+        });
+    });
+
+    cx.simulate_input("find my phone");
+    draw(cx);
+    assert!(cx.debug_bounds("chat-computer-scope").is_some());
+    cx.simulate_keystrokes("enter");
+    chat.until(cx, |_| !chat.machine.turns.lock().unwrap().is_empty());
+    {
+        let turns = chat.machine.turns.lock().unwrap();
+        let route = turns[0].computer().unwrap();
+        assert!(route.directory && route.intent.is_none());
+        assert_eq!(turns[0].prompt_text(), "find my phone");
+    }
+    chat.machine
+        .push(|run| run.state = DurableRunState::Succeeded);
+    chat.until(cx, |_| {
+        let state = chat.ctrl.snapshot();
+        !state.running() && !state.computer_pending
+    });
+    draw(cx);
+    assert!(chat.ctrl.snapshot().chat_computers.is_empty());
+    click(cx, "chat-computer-scope");
+    cx.simulate_input("local");
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    chat.until(cx, |_| chat.machine.turns.lock().unwrap().len() == 2);
+    assert!(chat.machine.turns.lock().unwrap()[1].computer().is_none());
+}
+
+#[gpui::test]
 fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mut TestAppContext) {
     use crate::features::chat_session::computers::LauncherSubmission;
-    use crate::features::{cloud::account, flags, computers};
+    use crate::features::{cloud::account, computers, flags};
     let mut caps = super::combined::models();
-    caps.supported_ops.push("chat_computers".into());
+    caps.supported_ops
+        .extend(["chat_computers".into(), "chat_directory".into()]);
     let (chat, cx) = setup_on(cx, caps, None);
     cx.update(|_,cx| {
         account::install_signed_in_fixture(cx);
@@ -427,7 +477,7 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
 
 #[gpui::test]
 fn computer_picker_in_reply_navigates_online_peers_and_keeps_typing(cx: &mut TestAppContext) {
-    use crate::features::{cloud::account, flags, computers};
+    use crate::features::{cloud::account, computers, flags};
     let (chat, cx) = history(cx);
     cx.update(|_, cx| {
         account::install_signed_in_fixture(cx);
@@ -508,7 +558,7 @@ fn computer_picker_in_reply_never_submits_an_empty_result(cx: &mut TestAppContex
 
 #[gpui::test]
 fn computer_picker_updates_only_the_selected_lease_while_running(cx: &mut TestAppContext) {
-    use crate::features::{cloud::account, flags, computers};
+    use crate::features::{cloud::account, computers, flags};
     let mut caps = super::combined::models();
     use crate::agent::contract::session_port::permission;
     caps.providers[0].modes = vec![permission::DEFAULT.into(), permission::UNTRUSTED.into()];
@@ -575,7 +625,10 @@ fn computer_picker_updates_only_the_selected_lease_while_running(cx: &mut TestAp
     assert_eq!(refs[1].alias, "Ding");
     for reference in &refs {
         let selection = &reference.intent.as_ref().unwrap().selection;
-        assert_eq!(selection.commands, vec![(format!("apps:{}", selection.registration), 1)]);
+        assert_eq!(
+            selection.commands,
+            vec![(format!("apps:{}", selection.registration), 1)]
+        );
     }
     assert!(
         refs.iter()

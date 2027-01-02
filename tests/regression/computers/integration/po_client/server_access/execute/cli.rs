@@ -195,3 +195,80 @@ fn attached_devices_are_in_the_owner_json_only() {
     let from_ipc: Listing = serde_json::from_value(rows[0].clone()).unwrap();
     assert!(from_ipc.attachments.is_none());
 }
+
+#[tokio::test]
+async fn private_directory_lists_phones_without_dialing_and_expires_with_chat() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let root = tempfile::tempdir().unwrap();
+    let cloud = fake(root.path().to_owned());
+    let servers = ServerConnections::new(cloud.clone());
+    let mut peer = servers.catalog().await.unwrap().remove(0);
+    let phone = uuid::Uuid::new_v4();
+    peer.attachments = Some(
+        serde_json::from_value(serde_json::json!([
+            {"id":phone,"kind":"phone","name":"Pixel","adapter":"adb"}
+        ]))
+        .unwrap(),
+    );
+    let mut other = peer.clone();
+    other.id = uuid::Uuid::new_v4().to_string();
+    other.attachments = None;
+    other.online = false;
+    let mut disabled = peer.clone();
+    disabled.id = uuid::Uuid::new_v4().to_string();
+    disabled.name = "Apps disabled".into();
+    disabled.client_disabled = vec!["apps".into()];
+    let mut cloud_vm = peer.clone();
+    cloud_vm.id = "vm:hidden".into();
+    let active = Arc::new(AtomicBool::new(true));
+    let flag = active.clone();
+    let lease = Lease::directory(
+        Directory {
+            servers,
+            peers: vec![peer.clone(), other.clone(), disabled.clone(), cloud_vm],
+        },
+        Arc::new(move || {
+            let ok = flag.load(Ordering::SeqCst);
+            Box::pin(async move { ok })
+        }),
+    )
+    .await
+    .unwrap();
+    let chat = ChatSession::new().unwrap();
+    use crate::agent::contract::session_port::ComputerReferences;
+    chat.bind(&ComputerReferences::Many(vec![lease.reference.clone()]))
+        .unwrap();
+    let ctx = Managed::load(chat.directory()).unwrap();
+    assert_eq!(ctx.list().await.unwrap().len(), 3);
+    assert!(
+        ctx.apps(&disabled.id)
+            .await
+            .err()
+            .unwrap()
+            .contains("apps_unavailable")
+    );
+    let row = ctx.inspect(&peer.id).await.unwrap();
+    assert_eq!(row.attachments.unwrap()[0].id.0, phone);
+    assert!(
+        ctx.inspect(&peer.name)
+            .await
+            .unwrap_err()
+            .contains("ambiguous")
+    );
+    assert!(
+        ctx.apps(&peer.name)
+            .await
+            .err()
+            .unwrap()
+            .contains("ambiguous")
+    );
+    assert!(ctx.apps(&other.id).await.err().unwrap().contains("offline"));
+    assert!(ctx.apps("local").await.is_err());
+    assert!(ctx.apps("unlisted").await.is_err());
+    active.store(false, Ordering::SeqCst);
+    assert!(ctx.list().await.is_err());
+    assert!(ctx.apps(&peer.id).await.is_err());
+    drop(lease);
+    assert!(ctx.list().await.is_err());
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
+}

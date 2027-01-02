@@ -23,7 +23,7 @@ impl AgentBenchLauncher {
                         draft.show_peer(Some(id));
                     }
                     ComputerAction::Remove(selected) => draft.remove(&selected.device),
-                    ComputerAction::Retry => return,
+                    ComputerAction::Retry | ComputerAction::ToggleScope => return,
                 }
                 field.focus_handle(cx).focus(window, cx);
                 cx.notify();

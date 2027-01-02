@@ -141,7 +141,14 @@ pub(crate) async fn serve(
                 && matches!(req.action, Action::Status | Action::Cancel)
                 && now() < expires =>
         {
-            jobs::control(handler.job_scope(), &caller, req)
+            tokio::task::spawn_blocking(move || {
+                if !handler.may_control_jobs(&caller) {
+                    return Err(Error::PermissionDenied);
+                }
+                jobs::control(handler.job_scope(), &caller, req)
+            })
+            .await
+            .unwrap_or(Err(Error::Unavailable))
         }
         Some(req)
             if !legacy

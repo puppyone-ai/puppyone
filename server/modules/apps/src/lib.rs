@@ -1,4 +1,5 @@
 //! Only the trusted local owner installs a registry or edits grants.
+mod access;
 mod files;
 use po_contracts::apps::{
     Action, App, Error, Invocation, Origin, Reply, Request, Response, valid_id,
@@ -65,94 +66,6 @@ pub fn service(dir: &Path, account: &str, device: &str) -> Option<Arc<dyn Apps>>
     }
     s.policy().ok()?;
     Some(Arc::new(s))
-}
-impl Server {
-    fn policy(&self) -> Result<Policy, Error> {
-        self.read_policy(None)
-    }
-    fn read_policy(&self, installed: Option<&Manager>) -> Result<Policy, Error> {
-        let local = self.account.is_nil() && self.device.is_nil();
-        if local && matches!(self.root.join("local.json").try_exists(), Ok(false)) {
-            // Only the signed-in OS user's authenticated control socket can reach
-            // this catalog. Never implicitly authorize a remote user or execution.
-            let manager = installed.ok_or(Error::PermissionDenied)?;
-            let mut ids = vec!["execute", "files", "cua-driver"];
-            ids.extend(manager.catalog().map(|p| p.id.as_str()));
-            let mut grants = vec![];
-            for id in ids {
-                for action in [
-                    Action::List,
-                    Action::Inspect,
-                    Action::Search,
-                    Action::Skill,
-                    Action::Describe,
-                    Action::Enable,
-                    Action::Disable,
-                ] {
-                    grants.push(Grant {
-                        caller: "local".into(),
-                        id: id.into(),
-                        action,
-                        operation: None,
-                        root: None,
-                        workdir: None,
-                        env: vec![],
-                        detach: false,
-                        once: None,
-                    });
-                }
-            }
-            return Ok(Policy {
-                account: self.account,
-                device: self.device,
-                grants,
-            });
-        }
-        let f = File::open(
-            self.root
-                .join(if local { "local.json" } else { "policy.json" }),
-        )
-        .map_err(|_| Error::PermissionDenied)?;
-        if f.metadata().map_err(|_| Error::PermissionDenied)?.len() > 1024 * 1024 {
-            return Err(Error::PermissionDenied);
-        }
-        let policy: Policy = serde_json::from_reader(f).map_err(|_| Error::PermissionDenied)?;
-        if policy.account != self.account
-            || policy.device != self.device
-            || policy.grants.is_empty()
-            || policy.grants.iter().any(|g| {
-                !valid_id(&g.id)
-                    || (if local {
-                        g.caller != "local"
-                    } else {
-                        Uuid::parse_str(g.caller.strip_prefix("chat/").unwrap_or(&g.caller))
-                            .is_err()
-                    })
-                    || g.workdir.as_ref().is_some_and(|p| {
-                        !p.is_absolute() || g.id == "files" || g.action != Action::Run
-                    })
-                    || (if g.id == "files" && g.action == Action::Run {
-                        g.root.as_ref().is_none_or(|p| !p.is_absolute())
-                            || !g.env.is_empty()
-                            || g.operation
-                                .as_deref()
-                                .is_none_or(|op| !files::OPS.contains(&op))
-                    } else {
-                        g.operation.is_some() || g.root.is_some()
-                    })
-            })
-        {
-            return Err(Error::PermissionDenied);
-        }
-        Ok(policy)
-    }
-    fn consume(&self, grant: &Grant) -> Result<(), Error> {
-        if let Some(token) = grant.once {
-            File::create_new(self.root.join(format!("used-{token}")))
-                .map_err(|_| Error::PermissionDenied)?;
-        }
-        Ok(())
-    }
 }
 
 fn bundled_driver() -> Option<App> {
@@ -261,6 +174,29 @@ impl Server {
 }
 
 impl Apps for Server {
+    fn access(
+        &self,
+        account: &str,
+        device: &str,
+        revision: u64,
+        edit: po_contracts::apps::access::Edit,
+    ) -> Result<po_contracts::apps::access::State, Error> {
+        if !self.account.is_nil() || !self.device.is_nil() {
+            return Err(Error::PermissionDenied);
+        }
+        let target = Server {
+            root: self.root.clone(),
+            account: account.parse().map_err(|_| Error::InvalidRequest)?,
+            device: device.parse().map_err(|_| Error::InvalidRequest)?,
+        };
+        target.edit_access(revision, edit)
+    }
+    fn may_control_jobs(&self, caller: &str) -> bool {
+        if self.account.is_nil() {
+            return caller == "local";
+        }
+        self.may_control(caller)
+    }
     fn job_scope(&self) -> Option<String> {
         Some(format!("{}/{}", self.account, self.device))
     }
@@ -272,7 +208,13 @@ impl Apps for Server {
             fs::create_dir_all(&self.root).map_err(|_| Error::Unavailable)?;
         }
         let manager = Manager::open(&self.root)?;
-        let policy = self.read_policy(Some(&manager))?;
+        let mut policy = self.read_policy(Some(&manager))?;
+        let catalog_grant = self.apply_access(&mut policy, caller, request.action, None)?;
+        if request.action == Action::List
+            && let Some(grant) = &catalog_grant
+        {
+            self.consume(grant)?;
+        }
         let allowed = |id: &str| {
             policy.grants.iter().find(|g| {
                 g.caller == caller && g.id == id && g.action == request.action && self.unused(g)
@@ -288,16 +230,21 @@ impl Apps for Server {
                 .map(|p| p.id.as_str())
                 .collect::<std::collections::BTreeSet<_>>();
             ids.extend(["execute", "files"]);
-            if allowed("cua-driver").is_some() && bundled_driver().is_some() {
+            if (allowed("cua-driver").is_some() || catalog_grant.is_some())
+                && bundled_driver().is_some()
+            {
                 ids.insert("cua-driver");
             }
             for id in ids {
-                let Some(grant) = allowed(id) else { continue };
+                let grant = allowed(id);
+                if grant.is_none() && catalog_grant.is_none() {
+                    continue;
+                }
                 visible = true;
                 if !id.contains(&query) {
                     continue;
                 }
-                if self.consume(grant).is_err() {
+                if catalog_grant.is_none() && grant.is_some_and(|g| self.consume(g).is_err()) {
                     continue;
                 }
                 let row = self.inspect(&manager, &policy, caller, id)?;
@@ -308,11 +255,12 @@ impl Apps for Server {
             return if visible {
                 Ok(Response::List(rows))
             } else {
-                Err(Error::PermissionDenied)
+                Err(self.missing(&manager, caller, None, request.action, None, None))
             };
         }
         let id = request.id.ok_or(Error::InvalidRequest)?;
-        let grant = allowed(&id).ok_or(Error::PermissionDenied)?;
+        let grant = allowed(&id)
+            .ok_or_else(|| self.missing(&manager, caller, Some(&id), request.action, None, None))?;
         self.consume(grant)?;
         match request.action {
             Action::Inspect => self
@@ -365,7 +313,10 @@ impl Apps for Server {
         if !req.valid() {
             return Err(Error::InvalidRequest);
         }
-        let policy = self.policy()?;
+        let mut policy = self.policy()?;
+        let manager = Manager::open(&self.root)?;
+        let fingerprint = access::fingerprint(req)?;
+        self.apply_access(&mut policy, caller, Action::Run, Some(&fingerprint))?;
         let id = req.id.as_str();
         let op = if id == "files" {
             files::operation(req)
@@ -382,7 +333,24 @@ impl Apps for Server {
                     && g.operation.as_deref() == op
                     && self.unused(g)
             })
-            .ok_or(Error::PermissionDenied)?;
+            .ok_or_else(|| {
+                if req.detach
+                    || !req.env.is_empty()
+                    || req.workdir.is_some()
+                    || (id == "files" && op.is_none())
+                {
+                    Error::PermissionDenied
+                } else {
+                    self.missing(
+                        &manager,
+                        caller,
+                        Some(id),
+                        Action::Run,
+                        op,
+                        Some(fingerprint.clone()),
+                    )
+                }
+            })?;
         if (req.detach && (!grant.detach || caller.starts_with("chat/")))
             || ((req.tty || req.detach) && matches!(id, "files" | "cua-driver"))
         {
@@ -394,7 +362,6 @@ impl Apps for Server {
         if !self.enabled(id) {
             return Err(Error::AppDisabled);
         }
-        let manager = Manager::open(&self.root)?;
         let mut cwd = self.root.join("work");
         if let Some(dir) = &req.workdir {
             let base = grant
@@ -457,7 +424,13 @@ impl Apps for Server {
         self.consume(grant)?;
         let (server, grant) = (self.clone(), grant.clone());
         let current = Box::new(move || {
-            server.enabled(&grant.id) && server.policy().is_ok_and(|p| p.grants.contains(&grant))
+            server.enabled(&grant.id)
+                && server.policy().is_ok_and(|mut p| {
+                    server
+                        .apply_access(&mut p, &grant.caller, Action::Run, Some(&fingerprint))
+                        .is_ok()
+                        && p.grants.contains(&grant)
+                })
         });
         Ok(Prepared {
             entry,

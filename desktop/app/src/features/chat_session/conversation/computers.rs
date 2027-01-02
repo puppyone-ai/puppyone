@@ -17,7 +17,8 @@ use std::ops::Range;
 
 #[derive(Clone, Default)]
 pub(crate) struct DraftComputer {
-    selected: Vec<Choice>,
+    pub(super) local_only: bool,
+    pub(super) selected: Vec<Choice>,
     text_only: Option<String>,
     caret: usize,
     query: Option<Range<usize>>,
@@ -322,6 +323,7 @@ impl DraftComputer {
         } else {
             self.caret = text.len();
         }
+        self.local_only = false;
         self.selected = next;
         self.text_only = None;
         self.close_menu();

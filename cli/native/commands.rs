@@ -4,8 +4,8 @@ use po_client::{
     application::{apps, computers::remote_commands},
     server_access::{
         ServerError,
+        apps::managed::{Listing, Managed, write_list},
         connections::ServerConnections,
-        execute::cli::{Listing, Managed, write_list},
     },
 };
 use std::io::{self, Write};
@@ -15,7 +15,19 @@ fn failure(e: ServerError) -> String {
         "outcome_unknown: Check the target before another request. Do not retry automatically."
             .into()
     } else {
-        format!("{}: Apps request failed.", e.code)
+        match e.code.as_ref() {
+            "approval_required" => concat!(
+                "approval_required: Review the request on the target in Settings → Computers. ",
+                "Nothing ran. Wait for explicit approval before retrying."
+            )
+            .into(),
+            "permission_denied" => concat!(
+                "permission_denied: The target does not allow this operation. ",
+                "Do not bypass the denial."
+            )
+            .into(),
+            _ => format!("{}: Apps request failed.", e.code),
+        }
     }
 }
 fn list(
