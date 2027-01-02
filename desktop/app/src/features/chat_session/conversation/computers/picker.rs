@@ -430,6 +430,7 @@ pub(super) fn highlight(a: &AgentTheme) -> Rgba {
 /// Only explicit selections take up space beside the permission picker.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ComputerBar {
+    automatic: Option<bool>,
     selections: Vec<(ChatComputer, bool)>,
     busy: bool,
     failed: bool,
@@ -439,6 +440,7 @@ pub(crate) struct ComputerBar {
 pub enum ComputerAction {
     Open(String),
     Remove(ChatComputer),
+    ToggleScope,
     Retry,
 }
 
@@ -461,6 +463,9 @@ impl DraftComputer {
             })
             .collect();
         ComputerBar {
+            automatic: state
+                .filter(|s| super::local(s) && s.capabilities.supports_chat_directory())
+                .map(|_| !self.local_only),
             selections,
             busy: state.is_some_and(|s| s.submitting || s.computer_pending),
             failed: state.is_some_and(|s| s.computer_failed),
@@ -496,7 +501,35 @@ impl ComputerBar {
             );
         }
         if self.selections.is_empty() {
-            return None;
+            let automatic = self.automatic?;
+            if computers::current(cx).is_none() && automatic {
+                return None;
+            }
+            let label = if automatic {
+                t("agent.computer.auto")
+            } else {
+                t("agent.computer.thisOnly")
+            };
+            let busy = self.busy;
+            return Some(
+                h_flex()
+                    .id("chat-computer-scope")
+                    .debug_selector(|| "chat-computer-scope".into())
+                    .min_w_0()
+                    .gap(px(4.))
+                    .text_size(px(theme::ty().left.meta))
+                    .text_color(a.text_muted)
+                    .aria_label(label)
+                    .child(icon("monitor", a))
+                    .child(label)
+                    .when(!busy, |el| {
+                        el.cursor_pointer()
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                action(this, ComputerAction::ToggleScope, w, cx)
+                            }))
+                    })
+                    .into_any_element(),
+            );
         }
         let peers = rows(cx);
         let account = computers::saved_account_key(cx);

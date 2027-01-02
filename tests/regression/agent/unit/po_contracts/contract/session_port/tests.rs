@@ -2095,6 +2095,7 @@ fn computer_is_local_only_and_never_part_of_the_display_prompt() {
     use crate::agent::contract::protocol::{AgentRequest, StartTurn};
     let dir = std::env::temp_dir().join("po-turn-test");
     let computer = ComputerReference {
+        directory: false,
         shell: Default::default(),
         intent: None,
         alias: "CNM".into(),
@@ -2153,6 +2154,20 @@ fn computer_is_local_only_and_never_part_of_the_display_prompt() {
         .into_owned();
     turn.validate_for(&caps).unwrap();
     assert_eq!(turn.provider_computers().unwrap().entries().len(), 2);
+    let directory = InputPart::Computer(ComputerReference {
+        directory: true,
+        alias: "directory".into(),
+        ..computer
+    });
+    let mut auto = decoded.clone();
+    auto.parts[1] = directory.clone();
+    assert!(auto.validate_for(&caps).is_err());
+    caps.supported_ops.push("chat_directory".into());
+    auto.validate_for(&caps).unwrap();
+    turn.parts[1] = directory;
+    assert!(turn.validate_for(&caps).is_err());
+    auto.visibility = Some(SessionVisibility::Project);
+    assert!(auto.validate_for(&caps).is_err());
     assert_eq!(request["prompt"], "Compare @CNM");
 }
 

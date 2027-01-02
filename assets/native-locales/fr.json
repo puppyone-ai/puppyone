@@ -179,6 +179,8 @@
   "ade.newMachine.withScreenSuffix": "avec un écran",
   "ade.newMachine.organizationInvite": "L’e-mail invite les destinataires à rejoindre l’organisation. Vous pourrez ensuite partager cet ordinateur avec eux.",
   "ade.switch.connectingMachine": "Connexion à {machine}…",
+  "agent.computer.auto": "Ordinateurs · Auto",
+  "agent.computer.thisOnly": "Cet ordinateur",
   "agent.computer.loading": "Chargement des ordinateurs…",
   "agent.computer.empty": "Aucun autre ordinateur",
   "agent.computer.localOnly": "Pour accéder aux ordinateurs, utilisez une conversation privée sur cet ordinateur.",

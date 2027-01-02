@@ -179,6 +179,8 @@
   "ade.newMachine.withScreenSuffix": "mit Bildschirm",
   "ade.newMachine.organizationInvite": "Die E-Mail lädt zur Organisation ein. Nach dem Beitritt kannst du diesen Computer freigeben.",
   "ade.switch.connectingMachine": "Verbindung zu {machine} wird hergestellt…",
+  "agent.computer.auto": "Computer · Auto",
+  "agent.computer.thisOnly": "Nur dieser Computer",
   "agent.computer.loading": "Computer werden geladen…",
   "agent.computer.empty": "Keine weiteren Computer",
   "agent.computer.localOnly": "Nutze für den Computerzugriff einen privaten Chat auf diesem Computer.",

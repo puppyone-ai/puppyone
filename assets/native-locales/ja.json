@@ -179,6 +179,8 @@
   "ade.newMachine.withScreenSuffix": "画面あり",
   "ade.newMachine.organizationInvite": "メールで組織に招待します。参加後にこのコンピュータを共有できます。",
   "ade.switch.connectingMachine": "{machine} に接続中…",
+  "agent.computer.auto": "コンピュータ・自動",
+  "agent.computer.thisOnly": "この端末のみ",
   "agent.computer.loading": "コンピュータを読み込み中…",
   "agent.computer.empty": "他のコンピュータはありません",
   "agent.computer.localOnly": "コンピュータへのアクセスには、このコンピュータの非公開チャットを使ってください。",

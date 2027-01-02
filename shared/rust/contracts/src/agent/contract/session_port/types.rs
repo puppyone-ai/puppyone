@@ -231,6 +231,9 @@ impl ComputerShell {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ComputerReference {
+    /// One private directory endpoint, never an implicit pin or permission.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub directory: bool,
     #[serde(default)]
     pub shell: ComputerShell,
     pub alias: String,
@@ -260,6 +263,7 @@ impl ComputerReferences {
         let refs = self.entries();
         !refs.is_empty()
             && refs.len() <= MAX_CHAT_COMPUTERS
+            && (refs.len() == 1 || !refs.iter().any(|r| r.directory))
             && refs.iter().enumerate().all(|(i, r)| {
                 r.intent.is_none() && r.valid() && refs[..i].iter().all(|p| !r.conflicts_with(p))
             })
@@ -276,7 +280,8 @@ impl ComputerReference {
     }
 
     pub fn valid(&self) -> bool {
-        !self.alias.is_empty()
+        (!self.directory || (self.intent.is_none() && self.alias == "directory"))
+            && !self.alias.is_empty()
             && self.alias.len() <= 256
             && self
                 .alias
@@ -434,7 +439,8 @@ impl SubmitTurn {
             if let InputPart::Computer(reference) = part {
                 if !caps.machine_kind.accepts_client_lease(
                     self.visibility == Some(super::SessionVisibility::Project),
-                )
+                ) || (reference.directory && !caps.supports_chat_directory())
+                    || (!computers.is_empty() && (reference.directory || computers[0].directory))
                     || computers.len() >= MAX_CHAT_COMPUTERS
                     || (!computers.is_empty() && !caps.supports_chat_computers())
                     || computers.iter().any(|r| r.conflicts_with(reference))

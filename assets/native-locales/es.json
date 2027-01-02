@@ -179,6 +179,8 @@
   "ade.newMachine.withScreenSuffix": "con pantalla",
   "ade.newMachine.organizationInvite": "El correo invita a las personas a unirse a la organización. Cuando se unan, podrás compartir este equipo con ellas.",
   "ade.switch.connectingMachine": "Conectando a {machine}…",
+  "agent.computer.auto": "Equipos · Auto",
+  "agent.computer.thisOnly": "Solo este equipo",
   "agent.computer.loading": "Cargando ordenadores…",
   "agent.computer.empty": "No hay otros ordenadores",
   "agent.computer.localOnly": "Usa un chat privado en este ordenador para acceder a otros ordenadores.",

@@ -1,11 +1,14 @@
 //! Private per-turn transport behind PuppyOne CLI. Only the owner of the
 //! live lease can connect to the selected Headless App Server.
 mod session;
-use super::{ServerConnections, Target};
+use super::ServerConnections;
 use crate::agent::contract::session_port::ComputerReference;
-use crate::platform::fs;
+use crate::agent::contract::session_port::ComputerShell;
+use crate::application::computers::{Device, remote_commands};
 use crate::platform::chat_ipc as local_ipc;
+use crate::platform::fs;
 use crate::server_access::connections::runtime;
+use crate::server_access::execute::Target;
 use futures_util::future::BoxFuture;
 pub use session::{ChatSession, Listing, Managed, managed, write_list};
 use std::{
@@ -31,6 +34,18 @@ const LIFETIME: Duration = Duration::from_secs(30 * 60);
 
 /// Recheck the chat's current selection just before dispatch.
 pub type CheckAttachment = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
+
+/// The optional account directory is pinned to a single private turn. A name
+/// cannot start referring to a different registration after the turn starts.
+pub struct Directory {
+    pub servers: Arc<ServerConnections>,
+    pub peers: Vec<Device>,
+}
+
+enum Scope {
+    Selected(Target, Listing),
+    Directory(Vec<Device>),
+}
 
 /// Owned by exactly one submitting chat. Stop also drops in-flight SSH I/O.
 pub struct Lease {
@@ -67,8 +82,41 @@ impl Lease {
         if target.purpose != po_transport::relay::CertificateScope::Apps {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        let shell = target.shell;
-        let listing = Arc::new(Listing::selected(&alias, &target.platform));
+        let (platform, shell) = target.app_platform();
+        let listing = Listing::selected(&alias, platform);
+        Self::listen(
+            servers,
+            Scope::Selected(target, listing),
+            alias,
+            shell,
+            check,
+        )
+        .await
+    }
+
+    pub async fn directory(mut dir: Directory, check: CheckAttachment) -> io::Result<Self> {
+        // Discovery and Apps availability are independent. Offline, paused
+        // and Apps-disabled peers remain visible but cannot be dialed.
+        dir.peers
+            .retain(|d| d.managed_by.is_none() && !d.id.starts_with("vm:"));
+        Self::listen(
+            dir.servers,
+            Scope::Directory(dir.peers),
+            "directory".into(),
+            ComputerShell::Multiple,
+            Some(check),
+        )
+        .await
+    }
+
+    async fn listen(
+        servers: Arc<ServerConnections>,
+        scope: Scope,
+        alias: String,
+        shell: ComputerShell,
+        check: Option<CheckAttachment>,
+    ) -> io::Result<Self> {
+        let scope = Arc::new(scope);
         let directory = tempfile::Builder::new()
             .prefix("po-turn-")
             .rand_bytes(20)
@@ -77,6 +125,7 @@ impl Lease {
         fs::set_private_dir_permissions(dir)?;
 
         let reference = ComputerReference {
+            directory: matches!(scope.as_ref(), Scope::Directory(_)),
             shell,
             intent: None,
             alias: alias.clone(),
@@ -103,13 +152,12 @@ impl Lease {
                         _ = requests.join_next(), if !requests.is_empty() => {}
                         stream = listener.accept(), if requests.len() < 8 => {
                             let Ok(mut stream) = stream else { break };
-                            let (servers, target) = (servers.clone(), target.clone());
+                            let (servers, scope) = (servers.clone(), scope.clone());
                             let check = check.clone();
-                            let listing = listing.clone();
                             requests.spawn(async move {
                                 let ready = timeout(Duration::from_secs(5), request(&mut stream, &token)).await;
                                 if let Ok(Ok(args)) = ready {
-                                    let _ = respond(&mut stream, &servers, target, &listing, &args, check).await;
+                                    let _ = respond(&mut stream, &servers, &scope, &args, check).await;
                                 }
                             });
                         }
@@ -152,47 +200,85 @@ async fn frame(stream: &mut local_ipc::Stream, kind: u8, data: &[u8]) -> io::Res
     stream.write_all(data).await
 }
 
+async fn reject(stream: &mut local_ipc::Stream, code: &str) -> io::Result<()> {
+    frame(stream, STDERR, code.as_bytes()).await?;
+    exit_status(stream, 125).await
+}
+
 async fn respond(
     stream: &mut local_ipc::Stream,
     servers: &ServerConnections,
-    target: Target,
-    listing: &Listing,
+    scope: &Scope,
     args: &[String],
     check: Option<CheckAttachment>,
 ) -> io::Result<()> {
-    // Listing a Chat must never open a tunnel or trigger a scope choice.
-    if matches!(args, [op] if op == "ls") {
-        if let Some(check) = check
-            && !check().await
-        {
-            return exit_status(stream, 125).await;
-        }
-        frame(stream, STDOUT, &serde_json::to_vec(listing)?).await?;
-        return exit_status(stream, 0).await;
-    }
-    let [op, name] = args else {
-        return exit_status(stream, 2).await;
-    };
-    if op != "apps" || name != &listing.name {
-        return exit_status(stream, 2).await;
-    }
-    if let Some(allowed) = &check
-        && !allowed().await
+    if servers.check_login().is_err()
+        || (if let Some(allowed) = &check {
+            !allowed().await
+        } else {
+            false
+        })
     {
-        return exit_status(stream, 125).await;
+        return reject(stream, "context_expired").await;
     }
+    // Never dial peers for directory reads. The scope lives only in the
+    // trusted Client. The CLI cannot choose an endpoint, purpose or caller.
+    let target = match scope {
+        Scope::Selected(target, listing) => {
+            if matches!(args, [op] if op == "ls") {
+                frame(stream, STDOUT, &serde_json::to_vec(listing)?).await?;
+                return exit_status(stream, 0).await;
+            }
+            if !matches!(args,[op,name] if op=="apps" && *name==listing.name) {
+                return exit_status(stream, 2).await;
+            }
+            target.clone()
+        }
+        Scope::Directory(peers) => {
+            if matches!(args,[op] if op=="ls") {
+                let rows: Vec<_> = peers.iter().map(Listing::device).collect();
+                let mut data = Vec::new();
+                write_list(&rows, true, &mut data).map_err(io::Error::other)?;
+                if data.len() > MAX_FRAME {
+                    return reject(stream, "directory_too_large").await;
+                }
+                frame(stream, STDOUT, &data).await?;
+                return exit_status(stream, 0).await;
+            }
+            let [op, name] = args else {
+                return exit_status(stream, 2).await;
+            };
+            if op != "apps" || name == "local" {
+                return exit_status(stream, 2).await;
+            }
+            let device = match remote_commands::resolve(peers, name) {
+                Ok(d) => d,
+                Err(e) => return reject(stream, e).await,
+            };
+            if device.paused() {
+                return reject(stream, "computer_paused").await;
+            }
+            if !device.online || device.state != "active" {
+                return reject(stream, "computer_offline").await;
+            }
+            let Some(target) = Target::apps(device) else {
+                return reject(stream, "apps_unavailable").await;
+            };
+            target
+        }
+    };
     let Ok(rows) = servers.catalog().await else {
-        return exit_status(stream, 125).await;
+        return reject(stream, "directory_unavailable").await;
     };
     let Some(device) = rows
         .iter()
         .find(|d| Target::apps(d).as_ref() == Some(&target))
     else {
-        return exit_status(stream, 125).await;
+        return reject(stream, "target_changed").await;
     };
     let Ok(channel) = crate::server_access::apps::Session::remote(servers, device, true).await
     else {
-        return exit_status(stream, 125).await;
+        return reject(stream, "apps_unavailable").await;
     };
     if let Some(allowed) = &check
         && !allowed().await

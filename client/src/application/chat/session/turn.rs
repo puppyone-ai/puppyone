@@ -48,7 +48,28 @@ impl UnifiedSessionController {
         &self,
         computers: Vec<super::ComputerSelection>,
     ) -> Result<String, SessionPortError> {
+        self.submit_draft_with_directory(computers, None)
+    }
+
+    pub fn submit_draft_with_directory(
+        &self,
+        computers: Vec<super::ComputerSelection>,
+        directory: Option<crate::server_access::apps::managed::Directory>,
+    ) -> Result<String, SessionPortError> {
         let snapshot = self.snapshot();
+        // Never widen a pin. In particular an unresolved/removed @ must
+        // not silently switch the submission back to the account directory.
+        if directory.is_some()
+            && (!computers.is_empty()
+                || !snapshot.chat_computers.is_empty()
+                || !snapshot.capabilities.supports_chat_directory()
+                || !snapshot
+                    .capabilities
+                    .machine_kind
+                    .accepts_client_lease(snapshot.shared))
+        {
+            return Err(SessionPortError::conflict("The computer scope changed."));
+        }
         let mut parts = Vec::new();
         if !crate::text::trim(&snapshot.draft).is_empty() {
             parts.push(InputPart::Text {
@@ -57,7 +78,7 @@ impl UnifiedSessionController {
         }
         let (references, inline) = self.take_reference_parts();
         parts.extend(references);
-        self.submit_with_draft(parts, snapshot, inline, computers, None)
+        self.submit_with_draft(parts, snapshot, inline, computers, directory, None)
     }
 
     /// Answers the pending question as the dock resolved it.
@@ -97,7 +118,7 @@ impl UnifiedSessionController {
     /// Sends `parts` as the next turn, with a fresh request id the machine
     /// dedupes on; the turn shows through the display.
     pub fn submit(&self, parts: Vec<InputPart>) -> Result<String, SessionPortError> {
-        self.submit_with_draft(parts, self.snapshot(), None, Vec::new(), None)
+        self.submit_with_draft(parts, self.snapshot(), None, Vec::new(), None, None)
     }
 
     pub fn retry_refused(&self, id: &str) -> Result<String, SessionPortError> {
@@ -106,7 +127,7 @@ impl UnifiedSessionController {
             .retry_parts(id)
             .ok_or_else(|| SessionPortError::conflict("This message can no longer be retried."))?
             .to_vec();
-        self.submit_with_draft(parts, snapshot, None, Vec::new(), Some(id))
+        self.submit_with_draft(parts, snapshot, None, Vec::new(), None, Some(id))
     }
 
     fn submit_with_draft(
@@ -115,6 +136,7 @@ impl UnifiedSessionController {
         snap: UnifiedSessionState,
         inline: Option<InlineReferences>,
         computers: Vec<super::ComputerSelection>,
+        directory: Option<crate::server_access::apps::managed::Directory>,
         retry_of: Option<&str>,
     ) -> Result<String, SessionPortError> {
         let port = self.core.current_port();
@@ -150,7 +172,7 @@ impl UnifiedSessionController {
             Err(SessionPortError::conflict(crate::localization::t(
                 "agent.computer.unavailable",
             )))
-        } else if (!computers.is_empty())
+        } else if (!computers.is_empty() || directory.is_some())
             && (!snap
                 .capabilities
                 .machine_kind
@@ -237,9 +259,9 @@ impl UnifiedSessionController {
                 .map(|i| i.selection.clone())
                 .collect::<Vec<_>>();
             let sent = (|| {
-                if !computers.is_empty() {
+                if !computers.is_empty() || directory.is_some() {
                     let references =
-                        core.open_computers(&sent_id, computers, port.clone(), multi)?;
+                        core.open_computers(&sent_id, computers, directory, port.clone(), multi)?;
                     turn.parts
                         .extend(references.into_iter().map(InputPart::Computer));
                 }

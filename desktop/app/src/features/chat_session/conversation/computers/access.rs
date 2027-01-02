@@ -24,6 +24,29 @@ impl Peer {
 }
 
 impl DraftComputer {
+    /// A passive, account-bound snapshot. Reading it opens no tunnels.
+    pub(in crate::features::chat_session) fn automatic_directory(
+        &self,
+        state: &UnifiedSessionState,
+        cx: &App,
+    ) -> Option<po_client::server_access::apps::managed::Directory> {
+        if self.local_only
+            || !local(state)
+            || state.running()
+            || state.submitting
+            || !self.selected.is_empty()
+            || !state.chat_computers.is_empty()
+            || !state.capabilities.supports_chat_directory()
+        {
+            return None;
+        }
+        let catalog = computers::current(cx)?;
+        Some(po_client::server_access::apps::managed::Directory {
+            servers: catalog.servers()?,
+            peers: catalog.others().cloned().collect(),
+        })
+    }
+
     pub(in crate::features::chat_session) fn selection(
         &self,
         state: &UnifiedSessionState,
@@ -37,6 +60,9 @@ impl DraftComputer {
             } else {
                 Ok(vec![])
             };
+        }
+        if self.local_only && (!self.selected.is_empty() || !state.chat_computers.is_empty()) {
+            return Err(unavailable());
         }
         let multi = state.capabilities.supports_chat_computers();
         let mut selections = Vec::new();

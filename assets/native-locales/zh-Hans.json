@@ -179,6 +179,8 @@
   "ade.newMachine.withScreenSuffix": "带屏幕",
   "ade.newMachine.organizationInvite": "邮件会邀请对方加入组织。对方加入后，你就可以与其共享这台电脑。",
   "ade.switch.connectingMachine": "正在连接 {machine}…",
+  "agent.computer.auto": "电脑 · 自动",
+  "agent.computer.thisOnly": "仅本机",
   "agent.computer.loading": "正在加载电脑…",
   "agent.computer.empty": "暂无其他电脑",
   "agent.computer.localOnly": "请在本机的私有对话中使用电脑资源。",

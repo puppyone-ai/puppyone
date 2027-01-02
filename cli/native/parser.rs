@@ -110,7 +110,7 @@ impl<'a> Action<'a> {
                         [key, val] if key == "--folder" && valid_name(val) => Scope::Folder(val),
                         _ => return None,
                     };
-                    if !po_client::server_access::execute::cli::valid_command(script) {
+                    if !po_client::server_access::apps::managed::valid_command(script) {
                         return None;
                     }
                     return Some((

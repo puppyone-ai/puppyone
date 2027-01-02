@@ -1,4 +1,5 @@
 //! Single-use Apps channels. No retry, routing by command name or shell fallback.
+pub mod managed;
 use super::{ServerError, connections::ServerConnections, ssh::Access};
 use crate::{application::computers::Device, platform::local_ipc};
 use po_contracts::apps::*;
