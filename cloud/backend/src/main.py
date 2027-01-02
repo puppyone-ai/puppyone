@@ -1,0 +1,885 @@
+"""
+ContextBase Backend Server Entrypoint.
+"""
+
+# ruff: noqa: E402
+
+import asyncio
+import os
+import time
+from contextlib import asynccontextmanager, suppress
+
+from fastapi import Depends, FastAPI, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from src.infra.mcp_health import get_mcp_health_client
+
+# Record application start time
+APP_START_TIME = time.time()
+
+# Load .env file (for local development only; production uses system environment variables directly)
+from dotenv import load_dotenv
+
+dotenv_start = time.time()
+# Explicit launch/deployment configuration takes precedence over local defaults.
+# Overriding it can silently redirect Desktop auth or billing to another origin.
+load_dotenv(override=False)
+dotenv_duration = time.time() - dotenv_start
+
+# Initialize Loguru + intercept standard logging (including uvicorn.*)
+from src.utils.logging_setup import setup_logging
+
+setup_logging()
+
+# Record module import times
+config_start = time.time()
+from src.config import settings
+
+config_duration = time.time() - config_start
+
+exceptions_start = time.time()
+from src.exception_handler import (
+    app_exception_handler,
+    generic_exception_handler,
+    http_exception_handler,
+    validation_exception_handler,
+)
+from src.exceptions import AppException
+
+exceptions_duration = time.time() - exceptions_start
+
+logger_start = time.time()
+from src.utils.logger import log_error, log_info
+
+logger_duration = time.time() - logger_start
+
+# Record router module import times
+table_router_start = time.time()
+from src.content.table.router import router as table_router
+
+table_router_duration = time.time() - table_router_start
+
+tool_router_start = time.time()
+from src.tool.router import router as tool_router
+
+tool_router_duration = time.time() - tool_router_start
+
+mcp_v3_router_start = time.time()
+from src.platform.agents.agent.mcp.router import router as mcp_v3_router
+
+mcp_v3_router_duration = time.time() - mcp_v3_router_start
+
+agent_config_router_start = time.time()
+from src.platform.agents.agent.config.router import router as agent_config_router
+
+agent_config_router_duration = time.time() - agent_config_router_start
+
+context_publish_router_start = time.time()
+from src.context_publish.router import public_router as context_publish_public_router
+from src.context_publish.router import router as context_publish_router
+
+context_publish_router_duration = time.time() - context_publish_router_start
+
+# Legacy ingest compatibility router (ETL/task management + old upload/import aliases)
+ingest_router_start = time.time()
+from src.ingest.router import router as ingest_router
+
+ingest_router_duration = time.time() - ingest_router_start
+
+project_router_start = time.time()
+from src.platform.project.router import router as project_router
+from src.platform.template_registry.router import router as template_registry_router
+
+project_router_duration = time.time() - project_router_start
+
+from src.platform.identity.organization.router import router as organization_router
+
+oauth_router_start = time.time()
+from src.platform.integrations.provider_accounts.oauth_router import router as oauth_router
+
+oauth_router_duration = time.time() - oauth_router_start
+
+internal_router_start = time.time()
+from src.internal.router import router as internal_router
+
+internal_router_duration = time.time() - internal_router_start
+
+content_router_start = time.time()
+
+content_router_duration = time.time() - content_router_start
+
+profile_router_start = time.time()
+from src.platform.identity.profile.router import router as profile_router
+
+profile_router_duration = time.time() - profile_router_start
+
+imports_router_start = time.time()
+from src.platform.activity.public_router import router as activity_public_router
+from src.platform.integrations.imports.router import router as imports_router
+
+imports_router_duration = time.time() - imports_router_start
+
+database_import_router_start = time.time()
+from src.platform.integrations.imports.database.public_router import router as import_database_sources_router
+
+database_import_router_duration = time.time() - database_import_router_start
+
+# Scheduler service import
+scheduler_start = time.time()
+from src.composition.agent import install_agent
+from src.composition.git_hosting import install_git_hosting
+from src.composition.runtime import build_runtime
+from src.composition.openapi import PublicAPI
+from src.composition.host_publish import install_host_device_publisher
+from src.composition.project import install_project_entry_points
+from src.composition.scheduled_jobs import scheduled_jobs
+from src.infra.scheduler.config import scheduler_settings
+from src.infra.scheduler.service import get_scheduler_service
+
+scheduler_import_duration = time.time() - scheduler_start
+
+from src.platform.project.write_lease import install_storage_write_admission
+from src.platform.repository.policy import load_repository_policy
+
+if settings.VERSION_ENGINE_ENABLED:
+    install_storage_write_admission()
+    load_repository_policy()
+install_agent()
+install_project_entry_points()
+
+
+def _validate_security_baseline() -> None:
+    """Validate critical security configuration in non-development environments."""
+    if settings.DEBUG:
+        return
+
+    if not (settings.INTERNAL_API_SECRET or "").strip():
+        raise RuntimeError("INTERNAL_API_SECRET must be configured when DEBUG is False")
+
+    if "*" in (settings.ALLOWED_HOSTS or []):
+        raise RuntimeError("ALLOWED_HOSTS cannot contain '*' when DEBUG is False")
+
+
+_validate_security_baseline()
+
+routers_duration = (
+    table_router_duration
+    + tool_router_duration
+    + mcp_v3_router_duration
+    + agent_config_router_duration
+    + context_publish_router_duration
+    + ingest_router_duration
+    + project_router_duration
+    + oauth_router_duration
+    + internal_router_duration
+    + content_router_duration
+    + profile_router_duration
+    + imports_router_duration
+    + database_import_router_duration
+)
+
+
+def _log_import_times() -> None:
+    """Output module import time breakdown."""
+    log_info("📦 Module import time breakdown:")
+    log_info(f"  ├─ .env loading: {dotenv_duration * 1000:.2f}ms")
+    log_info(f"  ├─ Config module (config): {config_duration * 1000:.2f}ms")
+    log_info(f"  ├─ Exception handling module (exceptions): {exceptions_duration * 1000:.2f}ms")
+    log_info(f"  ├─ Logging module (logger): {logger_duration * 1000:.2f}ms")
+    log_info("  ├─ Router modules:")
+    log_info(f"  │  ├─ table_router: {table_router_duration * 1000:.2f}ms")
+    log_info(f"  │  ├─ tool_router: {tool_router_duration * 1000:.2f}ms")
+    log_info(f"  │  ├─ mcp_router(v3): {mcp_v3_router_duration * 1000:.2f}ms")
+    log_info(f"  │  ├─ agent_config_router: {agent_config_router_duration * 1000:.2f}ms")
+    log_info(f"  │  ├─ context_publish_router: {context_publish_router_duration * 1000:.2f}ms")
+    log_info(f"  │  ├─ ingest_router: {ingest_router_duration * 1000:.2f}ms")
+    log_info(f"  │  ├─ project_router: {project_router_duration * 1000:.2f}ms")
+    log_info(f"  │  ├─ oauth_router: {oauth_router_duration * 1000:.2f}ms")
+    log_info(f"  │  ├─ internal_router: {internal_router_duration * 1000:.2f}ms")
+    log_info(f"  │  ├─ content_router: {content_router_duration * 1000:.2f}ms")
+    log_info(f"  │  └─ imports_router: {imports_router_duration * 1000:.2f}ms")
+    log_info(f"  └─ Total router time: {routers_duration * 1000:.2f}ms")
+    log_info(f"📊 Total import time: {(time.time() - APP_START_TIME) * 1000:.2f}ms")
+    log_info("")
+
+
+async def _init_mcp_health_check() -> None:
+    """Check MCP Server health status."""
+    mcp_init_start = time.time()
+    try:
+        log_info("🔌 Checking MCP Server health status...")
+        mcp_service = get_mcp_health_client()
+        health_result = await mcp_service.check_mcp_server_health()
+        mcp_duration = time.time() - mcp_init_start
+        if health_result.get("status", "") != "unhealthy":
+            log_info(
+                f"✅ MCP Server health check completed: {health_result} (took: {mcp_duration * 1000:.2f}ms)"
+            )
+        else:
+            log_error(f"❌ MCP Server is down, health info: {health_result}")
+    except Exception as e:
+        mcp_duration = time.time() - mcp_init_start
+        log_error(f"❌ MCP Server health check failed (took: {mcp_duration * 1000:.2f}ms): {e}")
+
+
+async def _init_scheduler() -> None:
+    """Initialize Scheduler service."""
+    scheduler_init_start = time.time()
+    try:
+        if scheduler_settings.enabled:
+            log_info("⏰ Initializing Scheduler service...")
+            scheduler_service = get_scheduler_service()
+            await scheduler_service.start(scheduled_jobs())
+            scheduler_duration = time.time() - scheduler_init_start
+            log_info(
+                f"✅ Scheduler service started successfully (took: {scheduler_duration * 1000:.2f}ms)"
+            )
+        else:
+            log_info("⏭️  Scheduler service skipped (SCHEDULER_ENABLED is off)")
+    except Exception as e:
+        scheduler_duration = time.time() - scheduler_init_start
+        log_error(
+            f"❌ Scheduler service failed to start (took: {scheduler_duration * 1000:.2f}ms): {e}"
+        )
+
+
+async def _init_file_ingest() -> None:
+    """Initialize File Ingest service if ETL is enabled."""
+    if not settings.etl_enabled:
+        log_info("⏭️  File Ingest service skipped (ENABLE_ETL is off)")
+        return
+    file_ingest_init_start = time.time()
+    try:
+        log_info("📄 Initializing File Ingest service...")
+        from pathlib import Path
+
+        from src.infra.execution.runner import run_blocking
+        from src.platform.integrations.upload.dependencies import get_etl_service
+
+        file_ingest_service = await get_etl_service()
+        for directory in (".mineru_cache", ".etl_rules"):
+            await run_blocking(Path(directory).mkdir, parents=True, exist_ok=True)
+        await file_ingest_service.start()
+        file_ingest_duration = time.time() - file_ingest_init_start
+        log_info(
+            f"✅ File Ingest service started successfully (took: {file_ingest_duration * 1000:.2f}ms)"
+        )
+        if settings.DEBUG:
+            log_info("   ℹ️  File workers started in DEBUG mode (for development testing)")
+    except Exception as e:
+        file_ingest_duration = time.time() - file_ingest_init_start
+        log_error(
+            f"❌ File Ingest service failed to start (took: {file_ingest_duration * 1000:.2f}ms): {e}"
+        )
+
+
+def _init_provider_registry() -> None:
+    """Initialize ProviderRegistry singleton."""
+    registry_init_start = time.time()
+    try:
+        log_info("🔌 Initializing ProviderRegistry...")
+        from src.provider.dependencies import init_registry
+
+        init_registry()
+        registry_duration = time.time() - registry_init_start
+        log_info(
+            f"✅ ProviderRegistry initialized successfully (took: {registry_duration * 1000:.2f}ms)"
+        )
+    except Exception as e:
+        registry_duration = time.time() - registry_init_start
+        log_error(
+            f"❌ ProviderRegistry initialization failed (took: {registry_duration * 1000:.2f}ms): {e}"
+        )
+
+
+def _init_runtime_billing_reaper(app: FastAPI) -> None:
+    if settings.RUNTIME_METERING_MODE == "disabled":
+        return
+    from src.platform.commerce.billing.runtime import get_runtime_metering_service
+
+    stop_event = asyncio.Event()
+
+    async def loop() -> None:
+        while not stop_event.is_set():
+            try:
+                await get_runtime_metering_service().recover_once()
+            except Exception as exc:  # durable rows remain available for the next pass
+                log_error(f"Runtime billing recovery error: {type(exc).__name__}")
+            with suppress(TimeoutError):
+                await asyncio.wait_for(
+                    stop_event.wait(),
+                    timeout=settings.RUNTIME_BILLING_RECOVERY_INTERVAL_SECONDS,
+                )
+
+    app.state.runtime_billing_reaper = (asyncio.create_task(loop()), stop_event)
+    log_info("Runtime billing recovery loop started")
+
+
+def _init_entitlement_provisioner(app: FastAPI) -> None:
+    if settings.ENTITLEMENTS_MODE != "db" or not settings.PUPPYPAY_BASE_URL:
+        return
+    from src.platform.commerce.billing.provisioning import get_entitlement_provisioning_service
+
+    service = get_entitlement_provisioning_service()
+    stop_event = asyncio.Event()
+
+    async def loop() -> None:
+        while not stop_event.is_set():
+            try:
+                result = await service.recover_once(
+                    limit=settings.ENTITLEMENT_PROVISIONING_BATCH_SIZE,
+                )
+                if result["claimed"]:
+                    log_info(
+                        "Entitlement provisioning: "
+                        f"enqueued={result['enqueued']} claimed={result['claimed']} "
+                        f"completed={result['succeeded']} failed={result['failed']}"
+                    )
+            except Exception as exc:
+                log_error(f"Entitlement provisioning error: {type(exc).__name__}")
+            with suppress(TimeoutError):
+                await asyncio.wait_for(
+                    stop_event.wait(),
+                    timeout=settings.ENTITLEMENT_PROVISIONING_INTERVAL_SECONDS,
+                )
+
+    app.state.entitlement_provisioner = (asyncio.create_task(loop()), stop_event)
+    log_info("Entitlement provisioning loop started")
+
+
+def _init_seat_proposal_worker(app: FastAPI) -> None:
+    if settings.SEAT_BILLING_MODE == "disabled" or not settings.PUPPYPAY_BASE_URL:
+        return
+    from src.platform.commerce.billing.seat_proposals import get_seat_proposal_service
+
+    service = get_seat_proposal_service()
+    stop_event = asyncio.Event()
+
+    async def loop() -> None:
+        while not stop_event.is_set():
+            try:
+                result = await service.recover_once(limit=settings.SEAT_PROPOSAL_BATCH_SIZE)
+                if result["claimed"]:
+                    log_info(
+                        "Seat proposals: "
+                        f"claimed={result['claimed']} quoted={result['quoted']} "
+                        f"failed={result['failed']}"
+                    )
+            except Exception as exc:
+                log_error(f"Seat proposal worker error: {type(exc).__name__}")
+            with suppress(TimeoutError):
+                await asyncio.wait_for(
+                    stop_event.wait(),
+                    timeout=settings.SEAT_PROPOSAL_INTERVAL_SECONDS,
+                )
+
+    app.state.seat_proposal_worker = (asyncio.create_task(loop()), stop_event)
+    log_info("Seat proposal worker started")
+
+
+def _init_storage_reconciler(app: FastAPI) -> None:
+    if settings.STORAGE_ENFORCEMENT_MODE == "disabled":
+        return
+    from src.platform.commerce.billing.storage import StorageReconciliationService
+
+    service = StorageReconciliationService(
+        repo_manager=app.state.version_engine.repo_manager,
+        checked_reconciler=app.state.version_engine.repo_manager.create_usage_reconciler(),
+    )
+    stop_event = asyncio.Event()
+
+    async def loop() -> None:
+        while not stop_event.is_set():
+            try:
+                result = await service.reconcile_once(
+                    limit=settings.STORAGE_RECONCILIATION_BATCH_SIZE,
+                    min_age_seconds=settings.STORAGE_RECONCILIATION_MIN_AGE_SECONDS,
+                )
+                if result["claimed"]:
+                    log_info(
+                        "Storage reconciliation: "
+                        f"claimed={result['claimed']} reconciled={result['reconciled']} "
+                        f"failed={result['failed']}"
+                    )
+            except Exception as exc:
+                log_error(f"Storage reconciliation error: {type(exc).__name__}")
+            with suppress(TimeoutError):
+                await asyncio.wait_for(
+                    stop_event.wait(),
+                    timeout=settings.STORAGE_RECONCILIATION_INTERVAL_SECONDS,
+                )
+
+    app.state.storage_reconciler = (asyncio.create_task(loop()), stop_event)
+    log_info("Storage reconciliation loop started")
+
+
+async def _shutdown_services() -> None:
+    """Shutdown cleanup logic."""
+    log_info("ContextBase API shutting down...")
+
+    if scheduler_settings.enabled:
+        try:
+            scheduler_service = get_scheduler_service()
+            await scheduler_service.shutdown()
+            log_info("Scheduler service stopped successfully")
+        except Exception as e:
+            log_error(f"Failed to stop Scheduler service: {e}")
+
+    log_info("Filesystem sync: client-side, no cleanup needed")
+
+    if settings.etl_enabled:
+        try:
+            from src.platform.integrations.upload.dependencies import get_etl_service
+
+            file_ingest_service = await get_etl_service()
+            await file_ingest_service.stop()
+            log_info("File Ingest service stopped successfully")
+        except Exception as e:
+            log_error(f"Failed to stop File Ingest service: {e}")
+
+
+@asynccontextmanager
+async def app_lifespan(app: FastAPI):
+    """
+    FastAPI application lifecycle management.
+
+    Database connections, caches, and other resources can be initialized here.
+    """
+    log_info("=" * 80)
+    log_info("🚀 ContextBase API starting...")
+    log_info("=" * 80)
+
+    from src.infra.execution.process import start_process_concurrency
+    runtime = app.state.runtime
+
+    # One shared worker-thread capacity for run_blocking and def routes.
+    app.state.process_concurrency = start_process_concurrency()
+
+    if runtime.repository.versions:
+        app.state.version_engine = runtime.build_version_engine()
+
+    _log_import_times()
+
+    if runtime.repository.versions:
+        await _init_mcp_health_check()
+        await _init_scheduler()
+        await _init_file_ingest()
+        _init_provider_registry()
+    # Machine lifecycle and provider reclamation belong to the worker's sandbox
+    # module (src.platform.compute.workspace.sandbox_worker), not to the API.
+    _init_entitlement_provisioner(app)
+    _init_seat_proposal_worker(app)
+    _init_runtime_billing_reaper(app)
+    if runtime.repository.versions:
+        _init_storage_reconciler(app)
+    from src.platform.devices.hosts.push_worker import start_push_worker
+    push_worker = await start_push_worker(settings)
+
+    log_info(f"Repository versions={runtime.repository.versions}, Git hosting={runtime.repository.hosting}")
+
+    total_startup_time = time.time() - APP_START_TIME
+    log_info("")
+    log_info("=" * 80)
+    log_info(
+        f"✨ ContextBase API startup complete! Total time: {total_startup_time * 1000:.2f}ms ({total_startup_time:.3f}s)"
+    )
+    log_info("=" * 80)
+    log_info("")
+
+    try:
+        yield
+    finally:
+        if push_worker is not None:
+            push_worker.cancel()
+            await asyncio.gather(push_worker, return_exceptions=True)
+    runtime_billing_reaper = getattr(app.state, "runtime_billing_reaper", None)
+    if runtime_billing_reaper is not None:
+        task, stop_event = runtime_billing_reaper
+        stop_event.set()
+        try:
+            await task
+        except Exception as e:
+            log_error(f"Runtime billing reaper shutdown error: {e}")
+    entitlement_provisioner = getattr(app.state, "entitlement_provisioner", None)
+    if entitlement_provisioner is not None:
+        task, stop_event = entitlement_provisioner
+        stop_event.set()
+        try:
+            await task
+        except Exception as e:
+            log_error(f"Entitlement provisioner shutdown error: {e}")
+    seat_proposal_worker = getattr(app.state, "seat_proposal_worker", None)
+    if seat_proposal_worker is not None:
+        task, stop_event = seat_proposal_worker
+        stop_event.set()
+        try:
+            await task
+        except Exception as e:
+            log_error(f"Seat proposal worker shutdown error: {e}")
+    storage_reconciler = getattr(app.state, "storage_reconciler", None)
+    if storage_reconciler is not None:
+        task, stop_event = storage_reconciler
+        stop_event.set()
+        try:
+            await task
+        except Exception as e:
+            log_error(f"Storage reconciliation shutdown error: {e}")
+    try:
+        if service := getattr(app.state, "workbench_service", None):
+            await service.close()
+    finally:
+        try:
+            if runtime.repository.versions:
+                await _shutdown_services()
+        finally:
+            await app.state.process_concurrency.stop()
+
+
+def create_app() -> FastAPI:
+    """Create FastAPI application instance."""
+    app_create_start = time.time()
+    runtime = build_runtime(settings)
+
+    # Initialize FastAPI application
+    fastapi_start = time.time()
+    app = PublicAPI(
+        title="ContextBase API",
+        description="Hostable context configuration and export platform",
+        version="1.0.0",
+        docs_url="/docs",
+        redoc_url="/redoc",
+        lifespan=app_lifespan,
+    )
+    app.state.runtime = runtime
+    runtime.install_api_dependencies(app)
+    fastapi_duration = time.time() - fastapi_start
+
+    # Configure CORS middleware
+    cors_start = time.time()
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.ALLOWED_HOSTS,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["X-PuppyOne-Repository-Revision"],
+    )
+    cors_duration = time.time() - cors_start
+
+    # Request context + access log（X-Request-Id / latency / status_code）
+    from src.utils.middleware import RequestContextMiddleware
+
+    app.add_middleware(RequestContextMiddleware)
+
+    # Keep lifecycle admission outside Version Engine internals while making
+    # every FastAPI Product command hold a renewable Project write lease.
+    from src.file_operations.dependencies import get_version_write_command_service
+    from src.platform.project.write_lease import get_leased_version_write_command_service
+
+    app.dependency_overrides[get_version_write_command_service] = (
+        get_leased_version_write_command_service
+    )
+
+    # Register routes
+    router_register_start = time.time()
+    if runtime.repository.versions:
+        app.include_router(table_router, prefix="/api/v1", tags=["tables"])
+        app.include_router(tool_router, prefix="/api/v1", tags=["tools"])
+        app.include_router(mcp_v3_router, prefix="/api/v1", tags=["mcp"])
+        app.include_router(agent_config_router, prefix="/api/v1", tags=["agent-config"])
+        app.include_router(context_publish_router, prefix="/api/v1", tags=["publishes"])
+        # public short link: /p/{publish_key}
+        app.include_router(context_publish_public_router, tags=["publishes"])
+
+        # Legacy ingest compatibility router. Product-level Upload and Import
+        # routes are registered separately below.
+        app.include_router(ingest_router, prefix="/api/v1", tags=["ingest-compat"])
+        from src.platform.integrations.upload.router import router as upload_router
+
+        app.include_router(upload_router, prefix="/api/v1", tags=["upload"])
+        from src.platform.office.router import router as office_router
+
+        app.include_router(office_router, prefix="/api/v1", tags=["managed-office"])
+
+        app.include_router(project_router, prefix="/api/v1", tags=["projects"])
+        app.include_router(template_registry_router, prefix="/api/v1", tags=["templates"])
+        from src.platform.repository.context.router import build_router as repository_context_router
+
+        app.include_router(
+            repository_context_router(hosting=runtime.repository.hosting),
+            prefix="/api/v1",
+            tags=["repository-context"],
+        )
+        app.include_router(oauth_router, prefix="/api/v1", tags=["oauth"])
+        app.include_router(
+            internal_router, tags=["internal"]
+        )  # Internal API does not use /api/v1 prefix
+        from src.platform.access.adapters.mcp_endpoint.runtime import router as mcp_runtime_router
+
+        app.include_router(mcp_runtime_router, tags=["internal-mcp-runtime"])
+        from src.platform.access.adapters.api.router import router as content_router
+
+        app.include_router(content_router, prefix="/api/v1", tags=["content"])
+        from src.platform.access.adapters.api.audit import router as audit_router
+
+        app.include_router(audit_router, prefix="/api/v1", tags=["audit-logs"])
+        install_git_hosting(app, runtime.repository)
+        # WebSocket /ws — server→client commit_update notifications.
+        from src.platform.access.adapters.api.websocket import ws_router as version_ws_router
+
+        app.include_router(version_ws_router, tags=["version-ws"])
+        from src.platform.access.adapters.cli.router import router as ap_fs_router
+
+        app.include_router(ap_fs_router, prefix="/api/v1", tags=["access-point-fs"])
+        from src.platform.access.adapters.ssh.hosted_router import router as hosted_ssh_router
+        from src.platform.access.agent_link_router import (
+            instructions_router as agent_instructions_router,
+        )
+        from src.platform.access.agent_link_router import router as agent_link_router
+
+        app.include_router(agent_link_router)
+        app.include_router(agent_instructions_router)
+        from src.platform.access.adapters.api.workbench_router import router as workbench_router
+        from src.platform.agents.agent.web_host_router import get_slack_session_check
+        from src.platform.agents.agent.web_host_router import router as web_host_router
+        from src.platform.compute.agent_compute.router import legacy_router as agent_compute_legacy_router
+        from src.platform.compute.agent_compute.router import router as agent_compute_router
+        from src.platform.agents.chat_apps.dependencies import get_chat_app_service
+
+        def is_slack_session(owner: str, project_id: str, session_id: str) -> bool:
+            return get_chat_app_service().is_slack_session(owner, project_id, session_id)
+
+        if runtime.compute:
+            app.dependency_overrides[get_slack_session_check] = lambda: is_slack_session
+            for compute_router in (
+                hosted_ssh_router, workbench_router, agent_compute_router,
+                agent_compute_legacy_router, web_host_router,
+            ):
+                app.include_router(compute_router)
+    from src.platform.devices.hosts.router import get_host_service
+    from src.platform.devices.hosts.router import build_router as hosts_router
+    from src.platform.devices.hosts.service import HostService
+    from src.platform.compute.workspace.repository import WorkbenchRepository
+
+    def host_inventory() -> HostService:
+        if not runtime.compute:
+            return HostService()
+        return HostService(
+            cloud_devices=lambda owner, ids: WorkbenchRepository().linked_host_devices(owner, ids)
+        )
+
+    app.dependency_overrides[get_host_service] = host_inventory
+    if runtime.repository.versions:
+        install_host_device_publisher()
+    app.include_router(hosts_router(publish=runtime.repository.versions))
+    if runtime.compute:
+        from src.composition.computer_tunnel_router import api_router as computer_tunnel_router
+
+        app.include_router(computer_tunnel_router)
+
+    from src.platform.access.adapters.api.host_directory_router import (
+        device_directory_router,
+        router as host_directory_router,
+    )
+
+    app.include_router(host_directory_router if runtime.repository.versions else device_directory_router)
+    from src.platform.identity.auth.router import router as auth_router
+
+    app.include_router(auth_router, prefix="/api/v1", tags=["auth"])
+    if runtime.repository.versions:
+        from src.platform.onboarding.router import router as onboarding_router
+
+        app.include_router(onboarding_router, prefix="/api/v1", tags=["auth"])
+        from src.platform.agents.chat_apps.router import router as chat_apps_router
+        from src.platform.agents.chat_apps.webhook_router import router as chat_apps_webhook_router
+
+        app.include_router(chat_apps_router, prefix="/api/v1")
+        app.include_router(chat_apps_webhook_router, prefix="/api/v1")
+    app.include_router(profile_router, tags=["profile"])
+    if runtime.repository.versions:
+        app.include_router(imports_router, prefix="/api/v1", tags=["imports"])
+        app.include_router(activity_public_router, prefix="/api/v1", tags=["activity"])
+        app.include_router(import_database_sources_router, prefix="/api/v1")
+    app.include_router(organization_router, prefix="/api/v1", tags=["organizations"])
+    from src.platform.commerce.billing.router import router as billing_router
+
+    app.include_router(billing_router, prefix="/api/v1", tags=["billing"])
+    from src.platform.managed_ai.router import internal_router as managed_ai_internal_router
+    from src.platform.managed_ai.router import router as managed_ai_router
+
+    app.include_router(managed_ai_router, prefix="/api/v1")
+    app.include_router(managed_ai_internal_router)
+    if runtime.repository.versions:
+        from src.platform.access.adapters.mcp_endpoint.router import router as mcp_endpoint_router
+
+        app.include_router(mcp_endpoint_router, prefix="/api/v1", tags=["mcp-endpoints"])
+        from src.platform.landing.router import router as landing_router
+
+        app.include_router(landing_router, prefix="/api/v1", tags=["landing"])
+        from src.platform.dashboard.router import router as resource_dashboard_router
+
+        app.include_router(resource_dashboard_router, prefix="/api/v1", tags=["projects"])
+        from src.platform.access.public_router import project_router as public_project_access_router
+        from src.platform.access.public_router import router as public_access_router
+
+        app.include_router(public_access_router, prefix="/api/v1")
+        app.include_router(public_project_access_router, prefix="/api/v1")
+        # After the Access surface routers: its `/projects/{project_id}/access/{collection}`
+        # catch-all would otherwise take `/access/surfaces` and answer 422.
+        from src.platform.access.lifecycle_router import router as access_lifecycle_router
+
+        app.include_router(access_lifecycle_router)
+        from src.platform.integrations.provider_accounts.accounts_router import router as gateway_router
+
+        app.include_router(gateway_router, prefix="/api/v1", tags=["gateways"])
+
+        # Repository identity is separate from Access resource inventory.
+        from src.platform.repository.target.scope_router import router as repo_scope_router
+
+        app.include_router(repo_scope_router, prefix="/api/v1", tags=["repo-scopes"])
+    router_register_duration = time.time() - router_register_start
+
+    # Register exception handlers
+    exception_handler_start = time.time()
+    from src.exception_handler import execution_capacity_handler
+    from src.infra.execution.admission import ExecutionCapacityError
+
+    app.add_exception_handler(ExecutionCapacityError, execution_capacity_handler)
+    app.add_exception_handler(AppException, app_exception_handler)  # type: ignore
+    from src.platform.access.adapters.api.workbench_router import workspace_error_handler
+    from src.platform.compute.workspace.errors import WorkspaceError
+
+    app.add_exception_handler(WorkspaceError, workspace_error_handler)
+    app.add_exception_handler(StarletteHTTPException, http_exception_handler)  # type: ignore
+    app.add_exception_handler(RequestValidationError, validation_exception_handler)  # type: ignore
+    app.add_exception_handler(Exception, generic_exception_handler)  # type: ignore
+    exception_handler_duration = time.time() - exception_handler_start
+
+    app_create_duration = time.time() - app_create_start
+
+    # Unified logging output (setup_logging already called at top of file)
+    log_info("⚙️  FastAPI app creation time breakdown:")
+    log_info(f"  ├─ FastAPI instantiation: {fastapi_duration * 1000:.2f}ms")
+    log_info(f"  ├─ CORS middleware config: {cors_duration * 1000:.2f}ms")
+    log_info(f"  ├─ Route registration: {router_register_duration * 1000:.2f}ms")
+    log_info(f"  └─ Exception handler registration: {exception_handler_duration * 1000:.2f}ms")
+    log_info(f"📦 Total app creation time: {app_create_duration * 1000:.2f}ms")
+    log_info("")
+
+    return app
+
+
+# Create application instance
+app = create_app()
+
+
+async def _build_readiness_report(mcp_service) -> dict:
+
+    env_status = {
+        "supabase_configured": bool(os.getenv("SUPABASE_URL") and os.getenv("SUPABASE_KEY")),
+        "s3_configured": bool(os.getenv("S3_BUCKET_NAME")),
+        "mineru_configured": bool(os.getenv("MINERU_API_KEY")),
+        "e2b_configured": bool(os.getenv("E2B_API_KEY")),
+        "internal_api_secret_configured": bool((settings.INTERNAL_API_SECRET or "").strip()),
+    }
+
+    config_errors: list[str] = []
+    from src.infra.readiness import core_dependency_errors
+
+    dependency_errors = await core_dependency_errors(storage=settings.VERSION_ENGINE_ENABLED)
+
+    if not settings.DEBUG and not env_status["internal_api_secret_configured"]:
+        config_errors.append("INTERNAL_API_SECRET is empty while DEBUG is False")
+
+    # Cache MCP health check to avoid blocking every /health call (~12s timeout)
+    import time as _time
+
+    _now = _time.time()
+    if not settings.VERSION_ENGINE_ENABLED or not settings.MCP_SERVER_URL:
+        mcp_status = {"status": "disabled"}
+    elif (
+        not hasattr(_build_readiness_report, "_mcp_cache")
+        or _now - _build_readiness_report._mcp_cache_time > 60
+    ):
+        try:
+            mcp_status = await mcp_service.check_mcp_server_health()
+        except Exception as e:
+            mcp_status = {"status": "unhealthy", "error": str(e)}
+        _build_readiness_report._mcp_cache = mcp_status
+        _build_readiness_report._mcp_cache_time = _now
+    else:
+        mcp_status = _build_readiness_report._mcp_cache
+
+    mcp_state = str(mcp_status.get("status", "")).strip().lower()
+    if mcp_state in {"", "unhealthy", "error", "down", "unavailable"}:
+        dependency_errors.append("MCP server is unhealthy")
+
+    if config_errors:
+        status = "unhealthy"
+    elif dependency_errors:
+        status = "degraded"
+    else:
+        status = "ready"
+
+    return {
+        "status": status,
+        "service": "ContextBase API",
+        "version": settings.VERSION,
+        "environment": env_status,
+        "mcp_status": mcp_status,
+        "errors": {
+            "config": config_errors,
+            "dependencies": dependency_errors,
+        },
+    }
+
+
+@app.get("/live")
+async def live_check():
+    """Liveness: only indicates the process is alive."""
+    return {
+        "status": "alive",
+        "service": "ContextBase API",
+        "version": settings.VERSION,
+    }
+
+
+@app.get("/.well-known/puppyone", include_in_schema=False)
+def deployment_capabilities():
+    # Public, deliberately allowlisted. Never build origins from request headers.
+    from src.composition.deployment import describe_deployment
+
+    return describe_deployment(settings)
+
+
+@app.get("/ready")
+async def ready_check(
+    response: Response,
+    mcp_service=Depends(get_mcp_health_client),
+):
+    """Readiness: indicates whether the service can accept traffic."""
+    report = await _build_readiness_report(mcp_service)
+    if report["status"] != "ready":
+        response.status_code = 503
+    return report
+
+
+@app.get("/health")
+async def health_check(
+    response: Response,
+):
+    """Fast health check — skips slow MCP probe to avoid blocking traffic."""
+    report = {
+        "status": "ready",
+        "service": "ContextBase API",
+        "version": settings.VERSION,
+    }
+    if report["status"] != "ready":
+        response.status_code = 503
+    return report
+
+
+# Startup command example:
+# uvicorn src.main:app --host 0.0.0.0 --port 9090 --reload --log-level info --no-access-log

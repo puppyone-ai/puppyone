@@ -25,7 +25,7 @@ You use Codex on your Mac and Claude Code on your Windows PC. How can Codex read
 
 So we built puppyone.
 
-This repository contains the desktop, web, and mobile apps, the CLI, and the service that runs agents on each computer. [puppyone Cloud](https://github.com/puppyone-ai/puppyone-cloud) connects your devices, checks permissions, and manages cloud computers for teams.
+This repository contains the desktop, web, and mobile apps, the CLI, and the service that runs agents on each computer. The [Cloud backend](cloud/) connects your devices, checks permissions, and manages cloud computers for teams. You can use puppyone Cloud or run the same backend yourself.
 
 <picture>
   <source media="(max-width: 759px) and (prefers-color-scheme: dark)" srcset="assets/readme/agent-panel-mobile-dark.png">
@@ -50,7 +50,7 @@ This repository contains the desktop, web, and mobile apps, the CLI, and the ser
 
 Working with a team? On the Team plan, invite a teammate to a cloud computer and set a chat to **Team visible** so they can take over. As long as the cloud computer stays on, the task can continue when you close your laptop.
 
-Want to self-host? [Deploy puppyone Cloud](https://github.com/puppyone-ai/puppyone-cloud#self-host).
+Want to self-host? [Deploy puppyone Cloud](cloud/README.md#self-host).
 
 The [puppyone CLI](cli/README.md) lets you and your agents work from the terminal. The source, npm package, and skill are in `cli/`.
 

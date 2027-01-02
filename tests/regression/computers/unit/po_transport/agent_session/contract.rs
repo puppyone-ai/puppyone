@@ -1,16 +1,16 @@
 //! Channel 1 golden contract (`contracts/host-agent-session-v2.json`).
 //!
 //! The Cloud backend speaks Channel 1 to a cloud computer's Server from Python
-//! (`src/platform/hosts/agent_client.py`), so the wire shapes cannot be
+//! (`src/platform/devices/sessions/agent_client.py`), so the wire shapes cannot be
 //! shared as Rust types. This module writes one canonical example of every
 //! request and reply from the Server's own types, pins the file's digest, and
-//! checks that every example decodes back to itself. The Cloud keeps a
-//! byte-identical copy and checks its client against the same examples
+//! checks that every example decodes back to itself. Cloud checks its client
+//! against the same shared fixture
 //! (`tests/platform/hosts/contract/test_agent_session_protocol.py`).
 //!
 //! After a deliberate wire change, regenerate and re-pin:
 //! `PUPPYONE_WRITE_AGENT_SESSION_CONTRACT=1 cargo test -p po-client agent_session::contract`,
-//! then copy the file to `puppyone-cloud/contracts/` and update both pins.
+//! then update the client and Cloud digest pins for the shared fixture.
 use super::local_socket::LOCAL_CHANNEL1_SOCKET;
 use super::protocol::{
     AGENT_SESSION_PROTOCOL_VERSION, AGENT_SESSION_SUBSYSTEM, AGENT_SESSION_V1_OPS,
@@ -993,7 +993,7 @@ mod unit_tests {
         assert!(
             CONTRACT == generated,
             "{CONTRACT_FILE} no longer matches the Channel 1 types. If the wire change is \
-             deliberate, regenerate with {WRITE_ENV}=1, copy it to puppyone-cloud/contracts/ \
+             deliberate, regenerate with {WRITE_ENV}=1 \
              and update both pins"
         );
         assert_eq!(

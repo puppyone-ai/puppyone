@@ -1,0 +1,322 @@
+# One build per Compose project. All long-running roles use the Railway dispatcher.
+x-backend-environment: &backend-environment
+  APP_ENV: ${APP_ENV:-development}
+  CLOUD_COMPUTE_ENABLED: "false"
+  GIT_HOSTING_ENABLED: "${GIT_HOSTING_ENABLED:-true}"
+  CLOUD_SCREEN_STUN_URLS: ""
+  SCREEN_ADMISSION: "${SCREEN_ADMISSION:-membership}"
+  ENTITLEMENTS_MODE: ${ENTITLEMENTS_MODE:-disabled}
+  REPOSITORY_POLICY: ${REPOSITORY_POLICY:-open}
+  DEBUG: "false"
+  PUBLIC_URL: ${PUBLIC_SCHEME:-http}://${PUBLIC_HOST:-localhost}:${BACKEND_PORT:-9090}
+  INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:-docker-local-secret}
+  SUPABASE_URL: http://kong:8000
+  SUPABASE_KEY: ${SERVICE_ROLE_KEY:?Initialize docker/.env}
+  SUPABASE_ANON_KEY: ${ANON_KEY:?Initialize docker/.env}
+  JWT_SECRET: ${JWT_SECRET:?Initialize docker/.env}
+  MCP_TOKEN_SECRET: ${MCP_TOKEN_SECRET:?Initialize docker/.env}
+  ACCESS_CREDENTIAL_HASH_SECRET: ${ACCESS_CREDENTIAL_HASH_SECRET:?Initialize docker/.env}
+  AUTH_SECURITY_REDIS_URL: redis://redis:6379/0
+  NOTIFICATIONS_REDIS_URL: redis://redis:6379/1
+  ETL_REDIS_URL: redis://redis:6379/0
+  SUPABASE_PUBLIC_URL: ${PUBLIC_SCHEME:-http}://${PUBLIC_HOST:-localhost}:${SUPABASE_API_PORT:-8000}
+  FRONTEND_URL: ${PUBLIC_SCHEME:-http}://${PUBLIC_HOST:-localhost}:${FRONTEND_PORT:-3000}
+  ALLOWED_HOSTS: '["${PUBLIC_SCHEME:-http}://${PUBLIC_HOST:-localhost}:${FRONTEND_PORT:-3000}","http://127.0.0.1:${FRONTEND_PORT:-3000}"]'
+  USE_REAL_S3: "false"
+  S3_ENDPOINT_URL: http://minio:9000
+  S3_BUCKET_NAME: ${S3_BUCKET:-contextbase}
+  S3_REGION: us-east-1
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-minioadmin}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-minioadmin}
+
+x-device-environment: &device-environment
+  <<: *backend-environment
+  HOST_DEVICES_ENABLED: "true"
+  HOST_GATEWAY_INTERNAL_SECRET: ${HOST_GATEWAY_INTERNAL_SECRET:-docker-local-gateway-development-secret}
+  HOST_SSH_CA_PRIVATE_KEY: ${HOST_SSH_CA_PRIVATE_KEY:-}
+
+x-health: &health
+  interval: 5s
+  timeout: 10s
+  start_period: 30s
+  retries: 30
+
+x-runtime: &runtime
+  image: "${COMPOSE_PROJECT_NAME}-backend:local"
+  pull_policy: never
+  command: ["sh", "scripts/start-service.sh"]
+  restart: unless-stopped
+  depends_on: &initialized
+    migrate:
+      condition: service_completed_successfully
+    storage-init:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+
+services:
+
+  # ── Supabase: Database ──────────────────────────────────────
+  db:
+    image: supabase/postgres:17.6.1.064
+    ports:
+      - "127.0.0.1:${DATABASE_PORT:-54322}:5432"
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      JWT_SECRET: ${JWT_SECRET:-super-secret-jwt-token-with-at-least-32-characters-long}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      # PG15 volumes require an explicit dump/restore before using this stack.
+      # Only Supabase platform setup belongs in initdb, never product DDL.
+      - ./db/roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-roles.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # ── Supabase: Auth (GoTrue) ────────────────────────────────
+  auth:
+    image: supabase/gotrue:v2.184.0
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      GOTRUE_API_HOST: "0.0.0.0"
+      GOTRUE_API_PORT: "9999"
+      API_EXTERNAL_URL: ${PUBLIC_SCHEME:-http}://${PUBLIC_HOST:-localhost}:${SUPABASE_API_PORT:-8000}/auth/v1
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${POSTGRES_PASSWORD:-postgres}@db:5432/postgres
+      GOTRUE_SITE_URL: ${PUBLIC_SCHEME:-http}://${PUBLIC_HOST:-localhost}:${FRONTEND_PORT:-3000}
+      GOTRUE_URI_ALLOW_LIST: ""
+      GOTRUE_DISABLE_SIGNUP: "false"
+      GOTRUE_JWT_SECRET: ${JWT_SECRET:-super-secret-jwt-token-with-at-least-32-characters-long}
+      GOTRUE_JWT_ISSUER: ${PUBLIC_SCHEME:-http}://${PUBLIC_HOST:-localhost}:${SUPABASE_API_PORT:-8000}/auth/v1
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+      GOTRUE_MAILER_URLPATHS_CONFIRMATION: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_INVITE: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_RECOVERY: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE: /auth/v1/verify
+      GOTRUE_SMS_AUTOCONFIRM: "true"
+    restart: unless-stopped
+
+  # ── Supabase: REST API (PostgREST) ─────────────────────────
+  rest:
+    image: postgrest/postgrest:v14.1
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${POSTGRES_PASSWORD:-postgres}@db:5432/postgres
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${JWT_SECRET:-super-secret-jwt-token-with-at-least-32-characters-long}
+      PGRST_DB_USE_LEGACY_GUCS: "false"
+    restart: unless-stopped
+
+  # ── Supabase: API Gateway (Kong) ───────────────────────────
+  kong:
+    image: kong:2.8.1
+    ports:
+      - "127.0.0.1:${SUPABASE_API_PORT:-8000}:8000"
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /var/lib/kong/kong.yml
+      KONG_DNS_ORDER: LAST,A,CNAME
+      KONG_PLUGINS: request-transformer,cors,key-auth,acl,basic-auth
+      KONG_NGINX_PROXY_PROXY_BUFFER_SIZE: 160k
+      KONG_NGINX_PROXY_PROXY_BUFFERS: 64 160k
+      ANON_KEY: ${ANON_KEY:?Initialize docker/.env}
+      SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY:?Initialize docker/.env}
+    volumes:
+      - ./kong.yml:/var/lib/kong/kong.template.yml:ro
+      - ./kong-entrypoint.sh:/opt/puppyone/kong-entrypoint.sh:ro
+    entrypoint: ["sh", "/opt/puppyone/kong-entrypoint.sh"]
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    depends_on:
+      auth:
+        condition: service_started
+      rest:
+        condition: service_started
+    restart: unless-stopped
+
+  # ── Redis ───────────────────────────────────────────────────
+  redis:
+    image: redis:7.4.2-alpine
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ── MinIO (S3-compatible storage) ──────────────────────────
+  minio:
+    build:
+      context: .
+      dockerfile: Dockerfile.minio
+    ports:
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-minioadmin}
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  migrate:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.migrate
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      ENTITLEMENTS_MODE: ${ENTITLEMENTS_MODE:-disabled}
+    depends_on:
+      db:
+        condition: service_healthy
+      auth:
+        condition: service_started
+    restart: "no"
+
+  storage-init:
+    <<: *runtime
+    environment: *backend-environment
+    command: ["python", "-m", "src.platform.project.self_hosted_bootstrap"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      kong:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    restart: "no"
+
+  device-gateway:
+    <<: *runtime
+    environment:
+      <<: *device-environment
+      SERVICE_ROLE: device_gateway
+      DEVICE_GATEWAY_BIND: "0.0.0.0"
+      PORT: "9091"
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9091/health', timeout=5)"]
+
+  mcp:
+    <<: *runtime
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      SERVICE_ROLE: mcp_server
+      PORT: "3090"
+      MAIN_SERVICE_URL: http://api:9090
+      REDIS_URL: redis://redis:6379/1
+      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:-docker-local-secret}
+      CORS_ALLOWED_ORIGINS: ${PUBLIC_SCHEME:-http}://${PUBLIC_HOST:-localhost}:${FRONTEND_PORT:-3000},http://127.0.0.1:${FRONTEND_PORT:-3000}
+    ports:
+      - "127.0.0.1:${MCP_PORT:-3090}:3090"
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3090/healthz', timeout=5)"]
+
+  upload-worker:
+    <<: *runtime
+    environment:
+      <<: *backend-environment
+      SERVICE_ROLE: upload_worker
+
+  import-worker:
+    <<: *runtime
+    environment:
+      <<: *backend-environment
+      SERVICE_ROLE: import_worker
+
+  synchronize-worker:
+    <<: *runtime
+    environment:
+      <<: *backend-environment
+      SERVICE_ROLE: synchronize_worker
+
+  api:
+    <<: *runtime
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.local
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-9090}:9090"
+    depends_on:
+      <<: *initialized
+      device-gateway:
+        condition: service_healthy
+      mcp:
+        condition: service_healthy
+    environment:
+      <<: *device-environment
+      SERVICE_ROLE: api
+      WEB_CONCURRENCY: "1"
+      PORT: "9090"
+      HOST_GATEWAY_INTERNAL_URL: http://device-gateway:9091
+      MCP_SERVER_URL: http://mcp:3090
+      DESKTOP_AUTH_PUBLIC_BASE_URL: ${PUBLIC_SCHEME:-http}://${PUBLIC_HOST:-localhost}:${BACKEND_PORT:-9090}/api/v1
+      DESKTOP_AUTH_ALLOWED_CALLBACKS: puppyone://auth/callback
+      SKIP_AUTH: "false"
+      OPERATOR_AI_MODEL: ${OPERATOR_AI_MODEL:-}
+      OPERATOR_AI_URL: ${OPERATOR_AI_URL:-}
+      OPERATOR_AI_KEY: ${OPERATOR_AI_KEY:-}
+      MANAGED_AI_MODEL_TOKEN_SECRET: ${MANAGED_AI_MODEL_TOKEN_SECRET:-}
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9090/ready', timeout=8)"]
+
+  # ── PuppyOne: Frontend ─────────────────────────────────────
+  web:
+    build:
+      context: "${PUPPYONE_WEB_CONTEXT:-../../web}"
+      dockerfile: Dockerfile.local
+      args:
+        NEXT_PUBLIC_APP_URL: ${PUBLIC_SCHEME:-http}://${PUBLIC_HOST:-localhost}:${FRONTEND_PORT:-3000}
+        NEXT_PUBLIC_SUPABASE_URL: ${PUBLIC_SCHEME:-http}://${PUBLIC_HOST:-localhost}:${SUPABASE_API_PORT:-8000}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${ANON_KEY:-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0}
+        NEXT_PUBLIC_API_URL: ${PUBLIC_SCHEME:-http}://${PUBLIC_HOST:-localhost}:${BACKEND_PORT:-9090}
+        NEXT_PUBLIC_DEV_MODE: "false"
+    environment:
+      NEXT_PUBLIC_APP_URL: ${PUBLIC_SCHEME:-http}://${PUBLIC_HOST:-localhost}:${FRONTEND_PORT:-3000}
+      NEXT_PUBLIC_SUPABASE_URL: ${PUBLIC_SCHEME:-http}://${PUBLIC_HOST:-localhost}:${SUPABASE_API_PORT:-8000}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${ANON_KEY:-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0}
+      NEXT_PUBLIC_API_URL: ${PUBLIC_SCHEME:-http}://${PUBLIC_HOST:-localhost}:${BACKEND_PORT:-9090}
+      NEXT_PUBLIC_DEV_MODE: "false"
+      API_INTERNAL_URL: ${API_INTERNAL_URL:-http://api:9090}
+      SUPABASE_INTERNAL_URL: ${SUPABASE_INTERNAL_URL:-http://kong:8000}
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 10s
+      start_period: 30s
+      retries: 30
+    restart: unless-stopped
+
+volumes:
+  db_data:
+  redis_data:
+  minio_data:

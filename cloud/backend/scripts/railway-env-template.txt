@@ -1,0 +1,164 @@
+# ============================================================
+# Railway 环境变量模板
+# ============================================================
+# 使用方法:
+# 1. 复制此文件内容
+# 2. 在 Railway Dashboard 中，选择服务 → Variables → Raw Editor
+# 3. 粘贴并修改实际值
+# ============================================================
+
+# ==================== 通用配置 (所有服务) ====================
+
+# Supabase 数据库 (必需；后端需要 service_role key)
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_KEY=your-supabase-service-role-key
+
+# S3 存储 (必需)
+S3_ENDPOINT_URL=https://s3.amazonaws.com
+S3_BUCKET_NAME=your-bucket-name
+S3_REGION=us-east-1
+S3_ACCESS_KEY_ID=your-access-key
+S3_SECRET_ACCESS_KEY=your-secret-key
+
+# JWT 安全配置 (必需；生产环境长度均须 >= 32 字符且彼此不同)
+JWT_SECRET=your-jwt-secret-placeholder-value-here
+JWT_ALGORITHM=HS256
+MCP_TOKEN_SECRET=your-mcp-token-secret-placeholder-value
+
+# Redis (必需 - 从 Railway Redis 获取 Internal URL)
+ETL_REDIS_URL=redis://default:xxx@redis.railway.internal:6379
+NOTIFICATIONS_REDIS_URL=redis://default:xxx@redis.railway.internal:6379
+
+# 应用配置
+APP_ENV=production
+DEBUG=False
+APP_NAME=ContextBase
+VERSION=1.0.0
+ALLOWED_HOSTS=https://your-frontend.com
+PUBLIC_URL=https://your-api.railway.app
+FRONTEND_URL=https://your-frontend.com
+SUPABASE_PUBLIC_URL=https://your-project.supabase.co
+# 内部服务鉴权密钥 (必需；生产环境长度须 >= 32 字符，且不能与 PUPPYPAY_INTERNAL_API_SECRET 相同)
+INTERNAL_API_SECRET=your-internal-api-secret-placeholder-value
+ACCESS_CREDENTIAL_HASH_SECRET=your-access-credential-hash-secret-placeholder
+
+# ==================== 计费与 Managed AI 配置 (托管生产必需) ====================
+# 启用 ENTITLEMENTS_MODE=db 或任何计费开关时，必须同时配置 HTTPS 的 PUPPYPAY_BASE_URL
+# 与长度 >= 32 字符且不同于 INTERNAL_API_SECRET 的 PUPPYPAY_INTERNAL_API_SECRET。
+# 注：支付商 Webhook 密钥配置在 PuppyPay 服务侧，不由本后端持有。
+ENTITLEMENTS_MODE=db
+BILLING_ENFORCEMENT=required
+PUPPYPAY_BASE_URL=https://your-puppypay-service.up.railway.app
+PUPPYPAY_INTERNAL_API_SECRET=your-puppypay-internal-api-secret-placeholder
+PUPPYPAY_TIMEOUT_SECONDS=10
+# 桌面端计费入口与写入开关；开启 BILLING_WRITES_ENABLED=true 必须保持 BILLING_UI_ENABLED=true
+BILLING_UI_ENABLED=true
+BILLING_WRITES_ENABLED=false
+# 购买灰度白名单：留空拒绝全部，逗号分隔为灰度组织 ID，* 为全量开放（需与 PuppyPay 保持一致）
+BILLING_PURCHASE_ORG_IDS=
+# 席位、运行时长与存储计费模式：disabled | shadow | required（建议先 shadow 验收后再切 required）
+SEAT_BILLING_MODE=shadow
+RUNTIME_METERING_MODE=shadow
+STORAGE_ENFORCEMENT_MODE=shadow
+# 个人 AI Credits / Managed AI 网关（开启 true 前确保 SKIP_AUTH=false 并配置下方至少一个模型提供方 Key）
+MANAGED_AI_ENABLED=false
+# MANAGED_AI_OPENROUTER_KEY=your-openrouter-api-key
+# MANAGED_AI_PROVIDERS=[{"provider":"example","base_url":"https://api.example.com/v1","api_key_env":"MANAGED_AI_EXAMPLE_KEY"}]
+# MANAGED_AI_EXAMPLE_KEY=your-provider-api-key
+
+# ==================== 托管沙箱配置 (API / Agent Worker 必需) ====================
+# 生产环境禁止回退到共享内核 Docker 沙箱
+SANDBOX_TYPE=e2b
+SANDBOX_REAPER_ENABLED=true
+CLOUD_AGENT_SANDBOX_PROVIDER=sprites_v2
+CLOUD_AGENT_EXISTING_SANDBOX_PROVIDERS=
+CLOUD_AGENT_SPRITES_V2_TARGET_ID=production-sprites-v2
+CLOUD_AGENT_SPRITES_V2_ORG=your-v2-organization-slug
+CLOUD_AGENT_SPRITES_V2_TOKEN=your-v2-token
+# For existing Sprites 1 workspaces, add sprites_v1 and its separate token.
+# Set only on agent-worker when the API accepts Host enrollment. Uses PUBLIC_URL.
+# Leave SSH CA and gateway secrets on the services that own them.
+CLOUD_AGENT_HOST_ENROLLMENT_ENABLED=false
+# CLOUD_AGENT_SPRITES_V2_NEW_MEMBERS=true
+# 仅旧配置 sprites 使用路由模式：v1（Sprites 1.0 单机合体 + 镜像内置 /opt/runtime/worker.tar.gz）| v2（Sprites 2.0 双机隔离 + 统一 OCI 镜像）
+CLOUD_AGENT_SPRITES_API_MODE=v2
+CLOUD_AGENT_SPRITES_API_VERSION=2026-12-01
+# 替换为 scripts/sprites_image_release.py 输出的不可变 digest 引用（v2 模式）
+CLOUD_AGENT_SPRITES_IMAGE=ghcr.io/puppyone-ai/puppyone-sandbox@sha256:0000000000000000000000000000000000000000000000000000000000000000
+# 如私有仓库需认证，填写 base64(USER:TOKEN)
+# CLOUD_AGENT_SPRITES_IMAGE_AUTH=
+# 如先使用 Sprites 1.0 上线，设置 CLOUD_AGENT_SPRITES_API_MODE=v1（镜像内置 /opt/runtime/worker.tar.gz 会自动生效；也可手动覆写）：
+# CLOUD_AGENT_SPRITES_BUNDLE=/opt/runtime/worker.tar.gz
+# CLOUD_AGENT_SPRITES_SHA256=0000000000000000000000000000000000000000000000000000000000000000
+# ==================== API 服务专用 ====================
+# SERVICE_ROLE=api  (或不设置，默认值)
+# 指向单独部署的 MCP Server 服务。生产建议使用 Railway private domain。
+MCP_SERVER_URL=https://your-mcp-service.up.railway.app
+
+# ==================== Upload Worker 专用 ====================
+# SERVICE_ROLE=upload_worker
+
+# OCR Provider 选择 (推荐: deepseek)
+OCR_PROVIDER=deepseek
+
+# DeepSeek OCR (通过 DeepInfra，推荐)
+DEEPINFRA_API_KEY=your-deepinfra-api-key
+
+# MineRU API (备选 OCR，注意 Key 每 14 天过期)
+# MINERU_API_KEY=your-mineru-api-key
+
+# Reducto API (备选 OCR)
+# REDUCTO_API_KEY=your-reducto-api-key
+
+# ETL 配置 (可选)
+# ETL_QUEUE_SIZE=30
+# ETL_WORKER_COUNT=3
+# ETL_TASK_TIMEOUT=600
+# ETL_ARQ_QUEUE_NAME=etl
+
+# ==================== Import Worker 专用 ====================
+# SERVICE_ROLE=import_worker
+# IMPORT_ARQ_QUEUE_NAME=imports
+
+# ==================== Synchronize Worker 专用 ====================
+# 先停旧 producer 并排空旧队列；不能只修改角色名后滚动发布。
+# SERVICE_ROLE=synchronize_worker
+# SYNCHRONIZE_ARQ_QUEUE_NAME=synchronize
+# SYNCHRONIZE_TASK_TIMEOUT=900
+
+# ==================== MCP Server 专用 ====================
+# SERVICE_ROLE=mcp_server
+# MCP Server 不直接暴露给用户配置；用户只连接 API 服务的 /api/v1/mcp/proxy。
+# 这里指回主 API 服务，用同一个 INTERNAL_API_SECRET 调内部 runtime API。
+MAIN_SERVICE_URL=https://your-api.railway.app
+
+# ==================== OAuth 配置（按需启用）====================
+
+# --- GitHub OAuth ---
+GITHUB_CLIENT_ID=your-github-client-id
+GITHUB_CLIENT_SECRET=your-github-client-secret
+GITHUB_REDIRECT_URI=https://your-frontend.com/oauth/callback/github
+
+# --- Notion OAuth ---
+NOTION_CLIENT_ID=your-notion-client-id
+NOTION_CLIENT_SECRET=your-notion-client-secret
+NOTION_REDIRECT_URI=https://your-frontend.com/oauth/callback/notion
+
+# --- Google OAuth (Gmail/Drive/Calendar/Sheets/Docs 共用) ---
+GOOGLE_CLIENT_ID=your-google-client-id
+GOOGLE_CLIENT_SECRET=your-google-client-secret
+GOOGLE_SHEETS_REDIRECT_URI=https://your-frontend.com/oauth/google-sheets/callback
+GMAIL_REDIRECT_URI=https://your-frontend.com/oauth/gmail/callback
+GOOGLE_DRIVE_REDIRECT_URI=https://your-frontend.com/oauth/google-drive/callback
+GOOGLE_CALENDAR_REDIRECT_URI=https://your-frontend.com/oauth/google-calendar/callback
+GOOGLE_DOCS_REDIRECT_URI=https://your-frontend.com/oauth/google-docs/callback
+
+# --- Linear OAuth ---
+LINEAR_CLIENT_ID=your-linear-client-id
+LINEAR_CLIENT_SECRET=your-linear-client-secret
+LINEAR_REDIRECT_URI=https://your-frontend.com/oauth/callback/linear
+
+# --- Airtable OAuth ---
+AIRTABLE_CLIENT_ID=your-airtable-client-id
+AIRTABLE_CLIENT_SECRET=your-airtable-client-secret
+AIRTABLE_REDIRECT_URI=https://your-frontend.com/oauth/callback/airtable

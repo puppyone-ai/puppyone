@@ -1,0 +1,41 @@
+# Use alongside docker-compose.yml for a new installation without repository storage.
+# !override replaces the dependency graph, so disabled workers cannot block startup.
+x-device-only: &device-only
+  VERSION_ENGINE_ENABLED: "false"
+  GIT_HOSTING_ENABLED: "false"
+  CLOUD_COMPUTE_ENABLED: "false"
+  MCP_SERVER_URL: ""
+
+x-control-dependencies: &control-dependencies
+  migrate:
+    condition: service_completed_successfully
+  kong:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+
+services:
+  device-gateway:
+    environment: *device-only
+    depends_on: !override
+      <<: *control-dependencies
+  api:
+    environment: *device-only
+    depends_on: !override
+      <<: *control-dependencies
+      device-gateway:
+        condition: service_healthy
+
+  # Exclude repository services from this overlay's default service set.
+  minio:
+    profiles: ["repository"]
+  storage-init:
+    profiles: ["repository"]
+  upload-worker:
+    profiles: ["repository"]
+  import-worker:
+    profiles: ["repository"]
+  synchronize-worker:
+    profiles: ["repository"]
+  mcp:
+    profiles: ["repository"]

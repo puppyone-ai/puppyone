@@ -1,0 +1,181 @@
+.venv
+**/code_venv/
+**/new_venv/
+**.msi
+pandoc-3.3-windows-x86_64.msi
+pandoc-3.5-windows-x86_64.msi
+
+**/__pycache__/
+__pycache__/
+*.pyc
+**.pyc
+
+# dependencies
+/node_modules
+**/node_modules/
+**/.pnpm/
+**/.pnpm-store/
+**/pnpm-store/
+/.pnp
+.pnp.js
+.yarn/install-state.gz
+
+# Python package build artifacts
+*.egg-info/
+*.egg
+dist/
+build/
+**/target/
+# Repository target definitions are Python source, not Cargo artifacts.
+!backend/src/platform/repository/target/
+
+# testing
+/coverage
+
+# Python tool configs (use pyproject.toml only)
+pytest.ini
+setup.cfg
+.coveragerc
+tox.ini
+mypy.ini
+
+# next.js
+**/.next/
+**/.next-check/
+**/.next-desktop-login/
+**/.next-org-acceptance/
+**/.next.broken-*/
+/out/
+
+# production
+/build
+desktop/release/
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+logs/*.log
+logs/archaeology/
+frontend/logs/
+
+# local env files
+# Ignore all real env files; keep only templates
+.env
+.env.*
+.env*.local
+*.env
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+
+# vercel
+.vercel
+
+# local tool scratch
+.railway-config-pull-*/
+backend/.sprites-runtime/worker.tar.gz
+backend/.sprites-runtime/worker.sha256
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+# pycharm & vscode
+.idea/
+.vscode/*.local.*
+.vscode/settings.local.json
+.vscode/launch.local.json
+.vscode/sftp.json
+.vscode/ftp-sync.json
+.vscode/deployment.json
+.vscode/temp.*
+.vscode/.ropeproject/
+
+
+# environment
+venv/
+myenv/
+jack/
+
+
+# Results
+results/ 
+FaissIndexes/ 
+json_received.json
+
+# vs code
+.cursor/
+
+# Local Storage
+**/local_storage/
+.cursor/rules/puppy-rules.mdc
+
+# Workspace data
+**/workspace_data/
+backend/data/
+
+# million
+.million/
+
+*.patch
+!/frontend/packages/desktop-ui/patches/*.patch
+*.diff
+*.patch.gz
+*.diff.gz
+*.patch.bz2
+*.diff.bz2
+*.patch.xz
+*.diff.xz
+
+# Tree directories
+.tree/
+
+# LLM documentation files
+*llms.txt
+*llms-full.txt
+
+
+agfs-master/
+
+# Internal todo files (not for public consumption)
+todo/
+
+# Temporary directories
+.tmp*/
+.tmp-home-refresh-review/
+
+# E2E test artifacts
+**/.last_*.json
+
+# Python bytecode (alternate cache dir)
+.pycache/
+
+# Isolated repository-hosting acceptance artifacts
+backend/.hosting-test-results/
+backend/.organization-test-results/
+backend/.native-migration-test-results/
+e2e/test-results/
+
+/backend/.native-retirement-hosting-results/
+
+# Local and CI test evidence stays out of the tree
+/artifacts/
+
+# Puppyone Desktop workspace state
+/.puppyone/
+
+# Local Claude Code settings and scratch writes (keep shared slash commands)
+.claude/*
+**/.claude/*
+!.claude/commands/
+!**/.claude/commands/
+
+# Paired Web test inputs exported by scripts/checkout-web.sh
+/frontend/
+/fixtures/workspace/

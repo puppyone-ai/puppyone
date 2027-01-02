@@ -1,0 +1,150 @@
+name: Cloud checks
+
+on:
+  pull_request:
+    paths:
+      - "cloud/**"
+      - "web/**"
+      - "cli/**"
+      - "contracts/**"
+      - ".github/workflows/cloud-checks.yml"
+  push:
+    branches: [main, qubits]
+    paths:
+      - "cloud/**"
+      - "web/**"
+      - "cli/**"
+      - "contracts/**"
+      - ".github/workflows/cloud-checks.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: cloud/backend
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Check self-hosted service graphs
+        run: python ../scripts/check_compose.py
+      - name: Install locked dependencies
+        run: |
+          python -m pip install "uv==0.11.29"
+          uv sync --locked
+      - name: Prepare workspace CLI for HTTP contract tests
+        working-directory: cli
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Unit, contract and architecture tests
+        env:
+          PUPPYONE_REQUIRE_CLI: "1"
+          NO_PROXY: 127.0.0.1,localhost,::1
+        run: >-
+          uv run --frozen pytest -q --tb=short
+          -m "not live and not native and not network and not e2e and not integration and not acceptance"
+      - name: Worker transport, mounts and screen profiles
+        run: >-
+          node --test agent-worker/sprites-egress.test.mjs
+          agent-worker/workbench-host-export.test.mjs agent-worker/git-gate.test.mjs agent-worker/git.test.mjs
+          agent-worker/controller.test.mjs agent-worker/providers/*.test.mjs
+          agent-worker/workbench-publication.test.mjs agent-worker/workbench-relay.test.mjs
+          agent-worker/workspace-merge.test.mjs agent-worker/workbench-state.test.mjs
+          agent-worker/reverse-tunnel-client.test.mjs agent-worker/screen/tests/profile.test.mjs
+
+  image:
+    name: Build and smoke-test Qubits Cloud image
+    if: github.event_name == 'push' && github.repository == 'puppyone-ai/puppyone' && github.ref == 'refs/heads/qubits'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    defaults:
+      run:
+        working-directory: cloud
+    env:
+      BACKEND_REPOSITORY: ghcr.io/puppyone-ai/puppyone-qubits-backend
+    outputs:
+      backend: ${{ steps.publish.outputs.backend }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Build Sprites 1 worker bundle for backend image
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 -t "puppyone-sprites-worker:$GITHUB_SHA" backend/agent-worker
+          python3 backend/agent-worker/build_sprites_bundle.py \
+            --image "puppyone-sprites-worker:$GITHUB_SHA" \
+            --output backend/.sprites-runtime/worker.tar.gz \
+            --sha256-output backend/.sprites-runtime/worker.sha256
+      - name: Build the backend image
+        run: |
+          set -euo pipefail
+          image="$BACKEND_REPOSITORY:$GITHUB_SHA"
+          docker build --platform linux/amd64 --build-arg SOURCE_SHA="$GITHUB_SHA" \
+            -t "$image-base" backend
+          docker build --platform linux/amd64 --build-arg BACKEND_IMAGE="$image-base" \
+            -t "$image" .github/hosted-secrets
+          docker run --rm --network none --read-only \
+            -v "$PWD/.github/hosted-secrets/test_inject.py:/opt/hosted-secrets/test_inject.py:ro" \
+            --entrypoint /opt/hosted-secrets/venv/bin/python \
+            "$image" -I -B /opt/hosted-secrets/test_inject.py
+          # Exercise the image CMD too. A partial configuration must
+          # fail before the original dispatcher can start a service.
+          status=0
+          docker run --rm --network none --read-only -e SERVICE_ROLE=unsupported \
+            -e OP_SERVICE_ACCOUNT_TOKEN=placeholder "$image" || status=$?
+          test "$status" = 78
+      - name: Smoke-test the backend image
+        run: |
+          set -euo pipefail
+          image="$BACKEND_REPOSITORY:$GITHUB_SHA"
+          # Every role's entry module imports and the external clients exist.
+          docker run --rm -e INTERNAL_API_SECRET=image-smoke-test-only --entrypoint sh "$image" -c '
+            set -e
+            git --version
+            test -f /opt/runtime/worker.tar.gz
+            grep -Eq "^[0-9a-f]{64}$" /opt/runtime/worker.sha256
+            test -f /app/agent-worker/layers/versions.lock.json
+            test -f /app/agent-worker/layers/system-base/layer.json
+            test -f /app/agent-worker/layers/computer-use/layer.json
+            test -f /app/agent-worker/layers/desktop/layer.json
+            test -f /app/agent-worker/agent-compute/catalog.json
+            test ! -e /app/agent-worker/Dockerfile
+            test "$PUPPYONE_BUILD_ID" = "'"$GITHUB_SHA"'"
+            python -c "import src.main, mcp_service.server, src.platform.agents.agent.runtime.worker, src.platform.integrations.upload.worker, src.platform.integrations.imports.worker, src.platform.integrations.synchronize.worker, src.platform.access.adapters.ssh.gateway; from src.platform.compute.sandbox.provisioning.layers import load_layers; from src.platform.compute.agent_compute.catalog import load_cli_catalog; assert set(load_layers()) >= {\"system-base\", \"computer-use\", \"desktop\"}; assert load_cli_catalog()"
+          '
+          # Unknown roles fail closed instead of starting the API.
+          status=0; docker run --rm -e SERVICE_ROLE=unsupported "$image" || status=$?
+          test "$status" = 64
+      - name: Publish the images
+        id: publish
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin >/dev/null
+          trap 'docker logout ghcr.io >/dev/null 2>&1' EXIT
+          docker push --quiet "$BACKEND_REPOSITORY:$GITHUB_SHA"
+          backend=$(docker inspect --format '{{index .RepoDigests 0}}' "$BACKEND_REPOSITORY:$GITHUB_SHA")
+          [[ "$backend" =~ ^${BACKEND_REPOSITORY}@sha256:[0-9a-f]{64}$ ]]
+          echo "backend=$backend" >> "$GITHUB_OUTPUT"
+          echo "Verified Qubits image: $backend" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$backend" > ../cloud-image.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cloud-image
+          path: cloud-image.txt
+          if-no-files-found: error

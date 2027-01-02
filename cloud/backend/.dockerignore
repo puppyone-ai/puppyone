@@ -1,0 +1,20 @@
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+.git
+.env
+.env.*
+*.env
+!.env.example
+tests
+docs
+scripts/*
+!scripts/start-service.sh
+# The sandbox artifact is built and published separately (sandbox_image job).
+# Retain only declarative provisioning manifests, lockfile, and BYO CLI catalog read by backend Python.
+agent-worker/**
+!agent-worker/layers/*/layer.json
+!agent-worker/layers/versions.lock.json
+!agent-worker/agent-compute/catalog.json

@@ -1,0 +1,8 @@
+{
+  "name": "@puppyone/cloud-agent-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "22.22.3" },
+  "scripts": { "check": "node --check controller.mjs && node --check workbench-controller.mjs && node --check host-supervisor.mjs && node --check sprites-init.mjs && node --check reverse-tunnel-client.mjs" }
+}

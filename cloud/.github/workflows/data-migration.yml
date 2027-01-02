@@ -1,0 +1,74 @@
+name: Data Migration
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target protected database environment
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      migration_id:
+        description: Immutable data migration ID (active or archived)
+        required: true
+        type: string
+      operation:
+        description: Read-only diagnosis; recover writes by rerunning the environment release
+        required: true
+        default: plan
+        type: choice
+        options:
+          - plan
+          - verify
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-release-${{ inputs.environment }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  validate_protected_ref:
+    name: Validate protected source branch
+    runs-on: ubuntu-latest
+    env:
+      TARGET_ENVIRONMENT: ${{ inputs.environment }}
+      MIGRATION_OPERATION: ${{ inputs.operation }}
+    steps:
+      - name: Enforce environment branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$MIGRATION_OPERATION" in plan|verify) ;; *) echo '::error::Use the environment release coordinator for writes'; exit 1;; esac
+          if [ "$TARGET_ENVIRONMENT" = "staging" ] && [ "$GITHUB_REF" != "refs/heads/qubits" ]; then
+            echo "::error::Staging data migrations must run from the qubits branch."
+            exit 1
+          fi
+          if [ "$TARGET_ENVIRONMENT" = "production" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Production data migrations must run from the main branch."
+            exit 1
+          fi
+
+  staging:
+    if: inputs.environment == 'staging'
+    needs: validate_protected_ref
+    uses: ./.github/workflows/_data-migration.yml
+    secrets: inherit
+    with:
+      environment: staging
+      migration_id: ${{ inputs.migration_id }}
+      operation: ${{ inputs.operation }}
+
+  production:
+    if: inputs.environment == 'production'
+    needs: validate_protected_ref
+    uses: ./.github/workflows/_data-migration.yml
+    secrets: inherit
+    with:
+      environment: production
+      migration_id: ${{ inputs.migration_id }}
+      operation: ${{ inputs.operation }}

@@ -1,0 +1,12 @@
+{
+  "linux": {
+    "providers": [
+      "sprites_v2",
+      "sprites_v1",
+      "docker",
+      "e2b",
+      "microvm"
+    ],
+    "prefer": "listed_order"
+  }
+}

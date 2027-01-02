@@ -1,10 +1,6 @@
 name: Desktop email sign-in (end to end)
 
-# Calls the reusable end-to-end Desktop <-> Web sign-in check in puppyone-cloud
-# so every Desktop PR verifies real Rust authentication (`po-client`
-# `cloud::auth`) against the paired Cloud Web `/login` page and local Supabase.
-#
-# Pairing: Desktop qubits <-> Cloud qubits, Desktop main <-> Cloud main.
+# Verify the Rust client, login page and Supabase test harness at one commit.
 
 on:
   pull_request:
@@ -16,6 +12,7 @@ on:
       - 'core/**'
       - 'desktop/**'
       - 'web/**'
+      - 'cloud/e2e/desktop-login/**'
       - 'tests/regression/cloud/**'
       - 'tests/smoke/cloud/**'
       - 'Cargo.*'
@@ -30,6 +27,7 @@ on:
       - 'core/**'
       - 'desktop/**'
       - 'web/**'
+      - 'cloud/e2e/desktop-login/**'
       - 'tests/regression/cloud/**'
       - 'tests/smoke/cloud/**'
       - 'Cargo.*'
@@ -39,11 +37,155 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: desktop-login-e2e-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   email-sign-in:
-    uses: puppyone-ai/puppyone-cloud/.github/workflows/desktop-login-e2e.yml@qubits
-    with:
-      desktop_repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
-      desktop_ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      cloud_ref: ${{ github.base_ref == 'main' && 'main' || (github.ref_name == 'main' && 'main' || 'qubits') }}
-      harness_ref: qubits
+    name: Desktop email sign-in
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      WEB_ORIGIN: http://localhost:3000
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Check out the paired Cloud, Web and Desktop sources
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          path: desktop
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/cloud/e2e/desktop-login/package-lock.json
+
+      - name: Cache Cargo registry and Desktop auth harness build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            desktop/target
+          key: linux-desktop-auth-e2e-v1-${{ hashFiles('desktop/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            linux-desktop-auth-e2e-v1-${{ hashFiles('desktop/Cargo.lock') }}-
+            linux-desktop-auth-e2e-v1-
+
+      - name: Build Rust Desktop authentication harness
+        working-directory: desktop
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup override set 1.97.1
+          # Production may still be on the pre-split Desktop during promotion.
+          harness=po-client
+          if [[ ! -f client/Cargo.toml && -f core/workspace/Cargo.toml ]]; then
+            harness=po-workspace
+          fi
+          cargo build --locked -p "$harness" --features test-support --bin cloud-auth-e2e
+
+      - uses: supabase/setup-cli@ab058987d8d6c725971f6cf9d0b5c98467e30bd1 # v1.7.1
+        with:
+          version: "2.107.0"
+
+      - name: Use Supabase's Docker Hub mirror
+        # Match the other workflows without GHCR's shared pull limit.
+        run: echo "SUPABASE_INTERNAL_IMAGE_REGISTRY=docker.io" >> "$GITHUB_ENV"
+
+      - name: Select a reachable Ubuntu-signed package mirror
+        run: bash desktop/cloud/e2e/desktop-login/configure-ubuntu-mirrors.sh
+
+      - name: Start auth-only Supabase
+        run: supabase start --workdir desktop/cloud/e2e/desktop-login
+
+      - name: Create the sign-in account
+        shell: bash
+        run: |
+          set -euo pipefail
+          eval "$(supabase status --workdir desktop/cloud/e2e/desktop-login -o env | grep -E '^(API_URL|ANON_KEY|SERVICE_ROLE_KEY)=')"
+          password="$(openssl rand -base64 24)"
+          echo "::add-mask::$password"
+          email="desktop-login-${GITHUB_RUN_ID}@example.test"
+          curl --fail --show-error --silent -X POST "$API_URL/auth/v1/admin/users" \
+            -H "apikey: $SERVICE_ROLE_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY" \
+            -H "Content-Type: application/json" \
+            -d "{\"email\":\"$email\",\"password\":\"$password\",\"email_confirm\":true}" > /dev/null
+          internal_url="${API_URL/127.0.0.1/host.docker.internal}"
+          internal_url="${internal_url/localhost/host.docker.internal}"
+          {
+            echo "SUPABASE_URL=$API_URL"
+            echo "SUPABASE_INTERNAL_URL=$internal_url"
+            echo "SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "E2E_EMAIL=$email"
+            echo "E2E_PASSWORD=$password"
+          } >> "$GITHUB_ENV"
+
+      - name: Build the Web image (release Dockerfile)
+        shell: bash
+        run: |
+          set -euo pipefail
+          context=desktop/web
+          revision=$(git -C desktop rev-parse HEAD)
+          test -f "$context/Dockerfile"
+          echo "Web login source $revision"
+          docker build --platform linux/amd64 \
+            --build-arg SOURCE_SHA="$revision" --build-arg APP_VERSION=desktop-login-e2e \
+            --build-arg NEXT_PUBLIC_API_URL=http://localhost:9 \
+            --build-arg NEXT_PUBLIC_APP_URL="$WEB_ORIGIN" \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL="$SUPABASE_URL" \
+            --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" \
+            --build-arg NEXT_PUBLIC_AUTH_EMAIL_ONLY=true \
+            --build-arg NEXT_PUBLIC_DEV_MODE=false \
+            --build-arg NEXT_PUBLIC_AUTH_WEBSITE_ORIGINS= \
+            -t desktop-login-e2e-web "$context"
+
+      - name: Start the Web as deployed
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Deployed services listen on 0.0.0.0 behind the edge. A loopback-only
+          # server hides request-URL rewrites that break the Desktop handoff.
+          # SUPABASE_INTERNAL_URL lets Next.js middleware verify Web cookies
+          # against the host's local Supabase while keeping public cookie names.
+          docker run -d --name web \
+            --add-host=host.docker.internal:host-gateway \
+            -p 127.0.0.1:3000:8080 \
+            -e PORT=8080 -e HOSTNAME=0.0.0.0 \
+            -e SUPABASE_INTERNAL_URL="$SUPABASE_INTERNAL_URL" \
+            desktop-login-e2e-web
+          for _ in $(seq 1 60); do
+            curl --fail --silent --output /dev/null "$WEB_ORIGIN/api/health" && exit 0
+            sleep 1
+          done
+          docker logs web
+          exit 1
+
+      - name: Install the sign-in check
+        working-directory: desktop/cloud/e2e/desktop-login
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Sign in, sign up, and verify session isolation between Rust Desktop and Web
+        working-directory: desktop/cloud/e2e/desktop-login
+        env:
+          DESKTOP_ROOT: ${{ github.workspace }}/desktop
+          DESKTOP_AUTH_BIN: ${{ github.workspace }}/desktop/target/debug/cloud-auth-e2e
+          RESULTS_DIR: results
+        run: node run.mjs
+
+      - name: Web log
+        if: failure()
+        run: docker logs web 2>&1 | tail -n 200
+
+      - name: Retain results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-login-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          path: desktop/cloud/e2e/desktop-login/results/
+          retention-days: 14
+          if-no-files-found: ignore

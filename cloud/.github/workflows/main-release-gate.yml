@@ -1,0 +1,213 @@
+name: Main Release Gate
+
+# Enforces the production branch policy:
+#   - normal releases must be `qubits` -> `main`
+#   - urgent production fixes may be same-repo `hotfix/*` -> `main`
+#   - if the PR author is not realGuantum, realGuantum must approve it
+#
+# This intentionally uses pull_request_target for metadata-only checks on PRs
+# into `main`. We do not check out or execute untrusted PR code here.
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, edited, reopened, synchronize, ready_for_review, labeled, unlabeled]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  actions: read
+  contents: read
+  deployments: read
+  pull-requests: read
+
+jobs:
+  main-release-gate:
+    name: Main Release Gate
+    runs-on: ubuntu-latest
+    if: github.repository == 'puppyone-ai/puppyone-cloud' && github.event.pull_request.base.ref == 'main'
+    steps:
+      - name: Validate main release policy
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const OWNER = 'realGuantum';
+            const pr = context.payload.pull_request;
+            const headRef = pr.head.ref;
+            const headRepo = pr.head.repo.full_name;
+            const baseRepo = pr.base.repo.full_name;
+            const author = pr.user.login;
+            const sameRepo = headRepo === baseRepo;
+
+            const isRelease = sameRepo && headRef === 'qubits';
+            const isHotfix = sameRepo && headRef.startsWith('hotfix/');
+
+            if (!isRelease && !isHotfix) {
+              core.setFailed(
+                [
+                  'PRs targeting main must come from one of:',
+                  '- same-repo `qubits` (normal release)',
+                  '- same-repo `hotfix/*` (urgent production fix)',
+                  '',
+                  `Got head=${headRepo}:${headRef}.`,
+                  'For regular contributions, retarget the PR to `qubits`.',
+                ].join('\n')
+              );
+              return;
+            }
+
+            if (author === OWNER) {
+              core.info(`PR author is ${OWNER}; owner gate passed.`);
+              return;
+            }
+
+            const reviews = await github.paginate(github.rest.pulls.listReviews, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: pr.number,
+              per_page: 100,
+            });
+
+            const ownerReviews = reviews
+              .filter(review => review.user?.login === OWNER)
+              .sort((a, b) => new Date(a.submitted_at || 0) - new Date(b.submitted_at || 0));
+            const latestOwnerReview = ownerReviews[ownerReviews.length - 1];
+
+            if (
+              latestOwnerReview?.state === 'APPROVED' &&
+              latestOwnerReview?.commit_id === pr.head.sha
+            ) {
+              core.info(
+                `Latest ${OWNER} review approves exact head ${pr.head.sha}; owner gate passed.`
+              );
+              return;
+            }
+
+            core.setFailed(
+              [
+                `PRs targeting main that are not authored by ${OWNER} require ${OWNER}'s approval.`,
+                `Latest ${OWNER} review state: ${latestOwnerReview?.state || 'none'}.`,
+                `Reviewed SHA: ${latestOwnerReview?.commit_id || 'none'}.`,
+                `Current SHA: ${pr.head.sha}.`,
+              ].join('\n')
+            );
+
+      - name: Require promoted commit to match accepted staging deployment
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const deployments = await github.paginate(github.rest.repos.listDeployments, {
+              ...context.repo,
+              environment: 'staging',
+              task: 'puppyone-release',
+              per_page: 100,
+            });
+
+            let latestAccepted = null;
+            for (const deployment of deployments) {
+              const statuses = await github.paginate(github.rest.repos.listDeploymentStatuses, {
+                ...context.repo,
+                deployment_id: deployment.id,
+                per_page: 100,
+              });
+              const hasSuccess = statuses.some(s => s.state === 'success');
+              const hasFailure = statuses.some(
+                s => s.state === 'failure' || s.state === 'error'
+              );
+              if (hasSuccess && !hasFailure) {
+                latestAccepted = deployment;
+                break;
+              }
+            }
+
+            if (!latestAccepted) {
+              core.setFailed(
+                [
+                  'No accepted staging deployment (`environment=staging`, `task=puppyone-release`) was found.',
+                  `Promoted PR head SHA ${pr.head.sha} cannot be promoted to main until staging deploys and passes acceptance.`,
+                ].join('\n')
+              );
+              return;
+            }
+
+            if (latestAccepted.sha !== pr.head.sha) {
+              core.setFailed(
+                [
+                  'PR head SHA does not match the commit currently accepted on staging.',
+                  `Promoted PR head SHA: ${pr.head.sha}`,
+                  `Latest accepted staging SHA: ${latestAccepted.sha} (deployment #${latestAccepted.id})`,
+                  'Wait for staging to deploy and accept this exact commit, or update the PR to match staging.',
+                ].join('\n')
+              );
+              return;
+            }
+
+            core.info(
+              `Staging acceptance gate passed: PR head ${pr.head.sha} matches latest accepted staging deployment #${latestAccepted.id}.`
+            );
+
+      - name: Require exact Qubits database attestation
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: pr.number,
+              per_page: 100,
+            });
+            const affectsDatabase = path => /^(supabase\/|backend\/src\/infra\/data_migrations\/|scripts\/(?:database[^/]*|qubits_entrypoint_cutover|entrypoint_source_decisions|test_self_hosted_install)\.py$|\.github\/workflows\/(?:_environment-release|release-upgrade-rehearsal|_schema-deploy|_data-migration|_operator-data-verify|data-migration|migrate-staging|migrate-production|main-release-gate|validate-migrations|prepare-baseline|entrypoint-cutover)\.yml$)/.test(path);
+            if (!files.some(file => affectsDatabase(file.filename) || affectsDatabase(file.previous_filename || ''))) {
+              core.info('No database release changes; database attestation is not required.');
+              return;
+            }
+
+            if (pr.head.ref.startsWith('hotfix/')) {
+              const labels = new Set(pr.labels.map(label => label.name));
+              if (!labels.has('database-break-glass')) {
+                core.setFailed(
+                  'Database hotfixes require the `database-break-glass` label and incident process.'
+                );
+                return;
+              }
+              core.warning('Database break-glass label present; normal Qubits promotion is bypassed.');
+              return;
+            }
+
+            async function successfulRuns(workflow, sha, branch) {
+              const runs = await github.paginate(
+                github.rest.actions.listWorkflowRuns,
+                {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  workflow_id: workflow,
+                  branch,
+                  status: 'completed',
+                  per_page: 100,
+                }
+              );
+              return runs.filter(run => run.head_sha === sha && run.conclusion === 'success');
+            }
+
+            const schemaRuns = await successfulRuns(
+              'migrate-staging.yml',
+              pr.head.sha,
+              'qubits'
+            );
+            if (schemaRuns.length === 0) {
+              core.setFailed(
+                `No successful Qubits schema deployment exists for exact head SHA ${pr.head.sha}.`
+              );
+              return;
+            }
+
+            // Production is changed only AFTER this PR merges. The required
+            // Release upgrade rehearsal check proves the upgrade in Docker.
+            // Production data receipts are checked by the release program
+            // immediately before dependent Contract SQL, never as merge inputs.
+
+            core.info(
+              `Database release gate passed: schema run ${schemaRuns[0].html_url}`
+            );

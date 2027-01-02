@@ -1,0 +1,53 @@
+# Railway service config for the backend.
+#
+# Build phases / Nixpacks customization live in `nixpacks.toml` next to this
+# file (railway.toml only understands `[build]` and `[deploy]`).
+#
+# REQUIRED Railway dashboard setting for every service that uses this repo:
+#   Settings -> Service -> Source -> Root Directory = `backend` (or `/backend`)
+#
+# Same Root Directory rule applies to the upload_worker / import_worker /
+# mcp_server services
+# that share this repo — they switch behavior via the SERVICE_ROLE env var.
+#
+# The environment release coordinator owns application deployment after
+# database verification. Disable independent GitHub deployment triggers when
+# activating it; Wait for CI alone does not coordinate drain/data migrations.
+# See puppy-docs:puppyone/architecture-new/cloud/operations.md for activation.
+#
+# DO NOT move build phases into this file. railway.toml's schema only knows
+# `[build]` / `[deploy]` — any `[phases.*]` section here is silently ignored
+# and Railway falls back to the default Nixpacks Python pipeline (which then
+# fails with `pip install uv==` because $NIXPACKS_UV_VERSION isn't set).
+# All Nixpacks customization belongs in `nixpacks.toml`.
+
+[build]
+builder = "NIXPACKS"
+
+[deploy]
+# One repo, multiple Railway services:
+# - API service: SERVICE_ROLE=api (default)
+# - Upload Worker (completion / file ETL / OCR): SERVICE_ROLE=upload_worker
+# - Import Worker (one-shot external imports): SERVICE_ROLE=import_worker
+# - Synchronize Worker (generic + GitHub pulls): SERVICE_ROLE=synchronize_worker
+# - Worker (agent + sandbox modules): SERVICE_ROLE=agent_worker
+# - MCP Server (AI Agent protocol): SERVICE_ROLE=mcp_server
+#
+# Environment variables:
+# - SERVICE_ROLE: api | agent_worker | upload_worker | import_worker | synchronize_worker | mcp_server
+# - API service sets MCP_SERVER_URL to the MCP Server service URL
+# - agent_worker: WORKER_ROLES selects its module (default "sandbox"; legacy
+#   "agent,sandbox" maps to "sandbox" after Cloud Pi Run retirement)
+# - MCP Server service sets MAIN_SERVICE_URL to the API service URL
+# - API and MCP Server services share INTERNAL_API_SECRET
+# - Role dispatch lives in scripts/start-service.sh, shared with the hosted
+#   image (backend/Dockerfile) so both deployment paths start the same process.
+# - Every role is exec'd so SIGTERM reaches it. agent_worker stops claiming,
+#   finishes or hands off Runs within CLOUD_AGENT_SHUTDOWN_GRACE_SECONDS
+#   (default 20), then releases their leases. drainingSeconds (SIGTERM to
+#   SIGKILL) must exceed that grace; without the window, successors wait for
+#   lease expiry instead.
+startCommand = "sh scripts/start-service.sh"
+drainingSeconds = 45
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10

@@ -1,0 +1,263 @@
+"""Unit tests for shared project default workspace admission across members."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
+
+import pytest
+
+from src.platform.compute.workspace.connections import WorkspaceConnections
+from src.platform.compute.workspace.errors import WorkspaceError
+from src.platform.compute.workspace.screen import ScreenTickets, WorkspaceScreen
+from src.platform.compute.workspace.service import WorkbenchAdmission, WorkbenchService
+
+
+def _shared_row(**overrides) -> dict:
+    row = {
+        "id": str(uuid4()),
+        "user_id": "user-a",
+        "project_id": "proj-1",
+        "name": "Workspace",
+        "target_ref": "refs/heads/workspace",
+        "is_default": True,
+        "agent_registration_id": None,
+        "owner_deleted_at": None,
+        "state": "running",
+        "generation": str(uuid4()),
+        "compute_epoch": 1,
+        "binding": {"provider": "docker", "artifact": "pinned", "profile": "default"},
+        "resource": {"provider": "docker", "resource_id": "vm-1", "allocation_pending": False},
+        "sandbox_settings": {},
+    }
+    row.update(overrides)
+    return row
+
+
+def _personal_row(user_id="user-b", **overrides) -> dict:
+    row = _shared_row(
+        user_id=user_id,
+        is_default=False,
+        workbench_kind="personal_agent",
+        collaboration_mode="fly_host_export",
+        host_workbench_id=str(uuid4()),
+        binding={"provider": "docker", "artifact": "pinned", "profile": "personal_agent"},
+    )
+    row.update(overrides)
+    return row
+
+
+def test_admission_routes_members_to_own_personal_agent_and_blocks_foreign_or_host_execution():
+    shared = _shared_row(workbench_kind="project_host")
+    personal_a = _personal_row(user_id="user-a", host_workbench_id=shared["id"])
+    personal_b = _personal_row(user_id="user-b", host_workbench_id=shared["id"])
+    automation = _shared_row(user_id="user-b", is_default=False, workbench_kind="project_host")
+    external = _shared_row(is_default=False, agent_registration_id=str(uuid4()))
+    other_project = _personal_row(user_id="user-b", project_id="proj-2")
+    rows = {r["id"]: r for r in (shared, personal_a, personal_b, automation, external, other_project)}
+    personal_by_user = {"user-a": personal_a, "user-b": personal_b}
+
+    repo = SimpleNamespace(
+        default=lambda user, project, rev: shared,
+        personal_agent=lambda user, project: personal_by_user.get(user),
+        get=lambda identity: rows.get(identity),
+    )
+    admission = WorkbenchAdmission(repository=repo, authorization=SimpleNamespace())
+    ctx_b = SimpleNamespace(user_id="user-b", project_id="proj-1", policy={"revision": {"v": 1}})
+
+    # Implicit admission and legacy Host VM ID both route transparently to caller's own Personal Agent VM.
+    assert admission.admit(ctx_b)["id"] == personal_b["id"]
+    assert admission.admit(ctx_b, shared["id"])["id"] == personal_b["id"]
+    assert admission.admit(ctx_b, personal_b["id"])["id"] == personal_b["id"]
+
+    # Another member's Personal Agent VM, external-agent, and cross-project workbenches remain blocked (404).
+    for denied in (personal_a, external, other_project):
+        with pytest.raises(WorkspaceError) as exc:
+            admission.admit(ctx_b, denied["id"])
+        assert exc.value.status_code == 404
+
+    # Non-interactive automation workbenches are refused with 409 interactive_workspace_required.
+    with pytest.raises(WorkspaceError) as auto_exc:
+        admission.admit(ctx_b, automation["id"])
+    assert auto_exc.value.status_code == 409
+    assert auto_exc.value.detail["code"] == "interactive_workspace_required"
+
+
+@pytest.mark.asyncio
+async def test_service_check_and_sandbox_settings_scope_desktop_to_personal_agent():
+    shared = _shared_row(workbench_kind="project_host")
+    personal_a = _personal_row(user_id="user-a", host_workbench_id=shared["id"])
+    personal_b = _personal_row(user_id="user-b", host_workbench_id=shared["id"])
+    personal_by_user = {"user-a": personal_a, "user-b": personal_b}
+    context_calls = []
+    settings_calls = []
+
+    repo = SimpleNamespace(
+        context=lambda user, project: {
+            "facts": {"user": user},
+            "revision": {"v": 1},
+            "workbench": shared,
+        },
+        get=lambda identity: shared,
+        personal_agent=lambda user, project: personal_by_user[user],
+        personal_agent_get=lambda user, project: personal_by_user.get(user),
+        set_sandbox_settings=lambda row, value, revision, **kw: (
+            settings_calls.append((row["id"], value, kw)),
+            {**row, "sandbox_settings": value},
+        )[1],
+    )
+    auth = SimpleNamespace(
+        authorize_facts=lambda facts, project, user, action: (
+            context_calls.append((user, project, action)),
+            SimpleNamespace(org_id="org-1"),
+        )[1]
+    )
+    service = WorkbenchService(
+        transport=SimpleNamespace(),
+        filesystem=SimpleNamespace(),
+        billing=SimpleNamespace(check_session=AsyncMock()),
+        repository=repo,
+        authorization=auth,
+    )
+
+    service.desktop_entitled = AsyncMock(return_value=(True, "paid_plan"))
+    await service.check(shared, user="user-b")
+    assert context_calls[-1][0] == "user-b"
+
+    # Each member's desktop/screen settings target strictly their own Personal Agent VM.
+    await service.set_sandbox_settings("user-b", "proj-1", {"desktop": True})
+    assert settings_calls[-1] == (personal_b["id"], {"desktop": True}, {})
+
+    await service.set_sandbox_settings("user-a", "proj-1", {"desktop": True})
+    assert settings_calls[-1] == (personal_a["id"], {"desktop": True}, {})
+
+
+@pytest.mark.asyncio
+async def test_lifecycle_request_allows_member_on_shared_default_and_blocks_personal():
+    shared = _shared_row(state="paused")
+    personal = _shared_row(state="paused", is_default=False)
+    open_calls = []
+
+    repo = SimpleNamespace(
+        context=lambda user, project: {
+            "facts": {"user": user},
+            "revision": {"v": 1},
+            "workbench": shared,
+        },
+        default=lambda user, project, rev: shared,
+        request_open=lambda row, binding, revision, pool, **kw: (
+            open_calls.append((row["id"], kw)),
+            {**row, "open_requested": True},
+        )[1],
+    )
+    auth = SimpleNamespace(
+        authorize_facts=lambda facts, project, user, action: SimpleNamespace(org_id="org-1")
+    )
+    provider = SimpleNamespace(
+        name="docker",
+        artifact=lambda row: "pinned",
+        capabilities=SimpleNamespace(streams=()),
+    )
+    service = WorkbenchService(
+        transport=SimpleNamespace(),
+        filesystem=SimpleNamespace(),
+        billing=SimpleNamespace(),
+        repository=repo,
+        authorization=auth,
+        providers=lambda name=None: provider,
+    )
+    service.lifecycle.preflight = AsyncMock(return_value=provider)
+
+    result = await service.request_open("user-b", "proj-1")
+    assert result["open_requested"] is True
+    assert open_calls[-1] == (shared["id"], {"user": "user-b"})
+
+    with pytest.raises(PermissionError):
+        await service.request_open("user-b", "proj-1", row=personal)
+
+
+@pytest.mark.asyncio
+async def test_connections_authorize_and_open_forward_member_user():
+    shared = _shared_row()
+    external = _shared_row(is_default=False, agent_registration_id=str(uuid4()))
+    check_calls = []
+    reserve_calls = []
+
+    class FakeShell:
+        def __init__(self, conn):
+            self.conn = conn
+
+        async def connect(self, handle):
+            return None
+
+        async def stop(self):
+            return None
+
+        async def close(self):
+            return None
+
+    workspace = SimpleNamespace(
+        context=lambda user, project, action: (
+            {"revision": {"v": 1}, "workbench": shared},
+            SimpleNamespace(org_id="org-1"),
+        ),
+        repository=SimpleNamespace(get=lambda wid: external if wid == external["id"] else shared),
+        check=AsyncMock(side_effect=lambda row, **kw: check_calls.append((row["id"], kw))),
+        connection=AsyncMock(return_value="ssh-handle"),
+    )
+    conn_repo = SimpleNamespace(
+        reserve=lambda identity, row, revision, session=None, **kw: (
+            reserve_calls.append((identity, row["id"], kw)),
+            {"id": identity, "workbench_id": row["id"], "generation": row["generation"]},
+        )[1],
+        update=MagicMock(return_value={"state": "stopping"}),
+    )
+    connections = WorkspaceConnections(
+        workspace=workspace, repository=conn_repo, shell_factory=FakeShell
+    )
+
+    conn_id = str(uuid4())
+    async with connections.open(conn_id, "user-b", "proj-1", shared["id"], shared["generation"]):
+        pass
+    assert check_calls == [(shared["id"], {"user": "user-b"})]
+    assert reserve_calls == [(conn_id, shared["id"], {"user": "user-b"})]
+
+    with pytest.raises(WorkspaceError) as exc:
+        await connections.authorize("user-b", "proj-1", external["id"], external["generation"])
+    assert exc.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_screen_ticket_binds_and_rechecks_viewing_member_personal_agent(monkeypatch):
+    shared = _shared_row(workbench_kind="project_host")
+    personal_b = _personal_row(user_id="user-b", host_workbench_id=shared["id"])
+    context_users = []
+
+    service = SimpleNamespace(
+        context=lambda user, project, action: (
+            context_users.append(user),
+            ({"revision": {"v": 1}, "workbench": shared}, SimpleNamespace(org_id="org-1")),
+        )[1],
+        repository=SimpleNamespace(
+            personal_agent_get=lambda user, project: personal_b if user == "user-b" else None
+        ),
+        connection=AsyncMock(return_value="handle"),
+        desktop_entitled=AsyncMock(return_value=(True, "paid_plan")),
+    )
+    tickets = ScreenTickets(secret="test-screen-secret")
+    screen = WorkspaceScreen(service=service, tickets=tickets)
+    monkeypatch.setattr(
+        "src.platform.compute.workspace.screen.screen_feature",
+        lambda row: {"id": "screen_stream", "enabled": True, "preview": False, "transport": "vnc"},
+    )
+    monkeypatch.setattr(
+        "src.platform.compute.workspace.screen.session.runtime_for_binding",
+        lambda row: SimpleNamespace(capabilities=SimpleNamespace(streams=("screen",))),
+    )
+
+    issued = await screen.session("user-b", "proj-1")
+    row, ctx = await screen.admit("proj-1", issued["ticket"])
+    assert row["id"] == personal_b["id"]
+    assert ctx["user_id"] == "user-b"
+    assert context_users == ["user-b", "user-b"]
