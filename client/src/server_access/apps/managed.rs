@@ -43,7 +43,7 @@ pub struct Directory {
 }
 
 enum Scope {
-    Selected(Target, Listing),
+    Selected(Box<Target>, Listing),
     Directory(Vec<Device>),
 }
 
@@ -86,7 +86,7 @@ impl Lease {
         let listing = Listing::selected(&alias, platform);
         Self::listen(
             servers,
-            Scope::Selected(target, listing),
+            Scope::Selected(Box::new(target), listing),
             alias,
             shell,
             check,
@@ -232,7 +232,7 @@ async fn respond(
             if !matches!(args,[op,name] if op=="apps" && *name==listing.name) {
                 return exit_status(stream, 2).await;
             }
-            target.clone()
+            target.as_ref().clone()
         }
         Scope::Directory(peers) => {
             if matches!(args,[op] if op=="ls") {
