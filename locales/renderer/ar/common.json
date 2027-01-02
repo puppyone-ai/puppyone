@@ -1,0 +1,18 @@
+{
+  "messageUnavailable": "هذا النص غير متاح.",
+  "action.cancel": "إلغاء",
+  "action.close": "إغلاق",
+  "action.confirm": "تأكيد",
+  "action.retry": "إعادة المحاولة",
+  "action.apply": "تطبيق",
+  "action.reset": "إعادة تعيين",
+  "action.refresh": "تحديث",
+  "action.copy": "نسخ",
+  "action.clear": "مسح",
+  "action.copied": "تم النسخ",
+  "renderFailure.title": "تعذّر على PuppyOne عرض هذه النافذة",
+  "renderFailure.description": "ملفاتك سليمة؛ حدّث النافذة لاستعادة الواجهة.",
+  "action.change": "تغيير",
+  "action.save": "حفظ",
+  "status.loading": "جارٍ التحميل…"
+}
