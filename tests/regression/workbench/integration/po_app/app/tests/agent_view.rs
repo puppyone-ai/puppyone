@@ -1569,11 +1569,104 @@ fn enter_ade_startup(view: &Entity<Shell>, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
+// Exercise both routes on every CI host. Headless WebHost accepts web content
+// even when the shipping backend is unavailable, so choose capabilities first.
+fn play_intro_as(
+    view: &Entity<Shell>,
+    cx: &mut VisualTestContext,
+    os: crate::platform::os::Os,
+    preview: bool,
+) {
+    let caps = crate::platform::capabilities::Capabilities::for_os(os);
+    view.update_in(cx, |s, w, cx| {
+        s.intro.play_with(preview, &caps, w, cx);
+        s.frame.focus.focus(w, cx);
+    });
+    cx.run_until_parked();
+    draw(cx);
+}
+
+#[gpui::test]
+fn ade_intro_linux_has_native_navigation_login_retry_and_local_completion(cx: &mut TestAppContext) {
+    use crate::{features::cloud::account, platform::os::Os};
+    use po_client::cloud_access::account::{Error, Status, sign_in_fixture};
+    let (view, cx) = setup_agent_view(cx);
+    let (broker, browser, control) = sign_in_fixture();
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "signed out", &|_, cx| {
+        account::status(cx) == Some(Status::SignedOut)
+    });
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        assert!(bounds.size.width > px(0.) && bounds.size.height > px(0.), "{id}");
+        cx.simulate_click(bounds.center(), Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+    };
+    play_intro_as(&view, cx, Os::Linux, false);
+    assert!(cx.debug_bounds("native-intro").is_some());
+    assert!(cx.debug_bounds("intro-agents").is_some());
+    assert!(cx.debug_bounds("launcher-composer-input").is_none());
+    click(cx, "intro-next");
+    assert!(cx.debug_bounds("intro-sign-in").is_some(), "after next");
+    click(cx, "intro-back");
+    assert!(cx.debug_bounds("intro-agents").is_some(), "after back");
+    cx.simulate_keystrokes("right");
+    draw(cx);
+    assert!(cx.debug_bounds("intro-sign-in").is_some(), "after right arrow");
+    assert!(cx.debug_bounds("intro-sign-in-error").is_none());
+    click(cx, "intro-sign-in");
+    settle_cloud(&view, cx, "sign in", &|_, _| control.starts() == 1);
+    control.fail(Error::SecureStorageLocked);
+    settle_cloud(&view, cx, "keyring locked", &|_, cx| {
+        account::snapshot(cx).is_some_and(|s| s.error == Some(Error::SecureStorageLocked))
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("intro-sign-in-error").is_some());
+    control.hold();
+    click(cx, "intro-sign-in");
+    settle_cloud(&view, cx, "retry", &|_, _| control.starts() == 2);
+    control.fail(Error::SecureStorage);
+    settle_cloud(&view, cx, "service unavailable", &|_, cx| {
+        account::snapshot(cx).is_some_and(|s| s.error == Some(Error::SecureStorage))
+    });
+    cx.simulate_resize(size(px(640.), px(540.)));
+    draw(cx);
+    click(cx, "intro-next");
+    assert!(cx.debug_bounds("intro-skip").is_none());
+    click(cx, "intro-next");
+    assert!(cx.debug_bounds("ade-intro").is_none());
+    assert!(cx.debug_bounds("launcher-composer-input").is_some());
+    assert!(view.read_with(cx, |s, cx| s.prefs.store.read(cx).state.ade_onboarding_completed));
+    enter_ade_startup(&view, cx);
+    assert!(cx.debug_bounds("ade-intro").is_none());
+}
+
+#[gpui::test]
+fn ade_intro_failure_replaces_the_web_scene_and_ignores_stale_completion(cx: &mut TestAppContext) {
+    use crate::platform::os::Os;
+    let (view, cx) = setup_agent_view(cx);
+    play_intro_as(&view, cx, Os::Macos, true);
+    view.update_in(cx, |s, w, cx| {
+        let ade_intro::Intro::Playing { board, .. } = &s.intro else { panic!("web scene") };
+        let id = board.entity_id();
+        s.intro_message(id, r#"{"action":"failed"}"#, w, cx);
+        s.intro_message(id, r#"{"action":"finish"}"#, w, cx);
+        assert!(s.intro.previewing());
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("native-intro").is_some());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("ade-intro").is_none());
+    assert!(!view.read_with(cx, |s, cx| s.prefs.store.read(cx).state.ade_onboarding_completed));
+}
+
 #[gpui::test]
 fn ade_intro_owns_the_window_until_the_final_camera_move(cx: &mut TestAppContext) {
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(false));
-    enter_ade_startup(&view, cx);
+    play_intro_as(&view, cx, crate::platform::os::Os::Macos, false);
     let first = view.read_with(cx, |s, _| {
         let ade_intro::Intro::Playing { board, .. } = &s.intro else { panic!("first scene") };
         board.entity_id()
@@ -1630,7 +1723,7 @@ fn ade_intro_login_failure_retry_and_replay_share_the_account_broker(cx: &mut Te
     settle_cloud(&view, cx, "signed out", &|_, cx| {
         account::status(cx) == Some(Status::SignedOut)
     });
-    enter_ade_startup(&view, cx);
+    play_intro_as(&view, cx, crate::platform::os::Os::Macos, false);
     let send = |body: &str, cx: &mut VisualTestContext| {
         view.update_in(cx, |s, w, cx| {
             let ade_intro::Intro::Playing { board, .. } = &s.intro else {
@@ -1651,7 +1744,7 @@ fn ade_intro_login_failure_retry_and_replay_share_the_account_broker(cx: &mut Te
     });
     send(r#"{"action":"status"}"#, cx);
     // A replay is interactive too. It only suppresses writing the first-run preference.
-    view.update_in(cx, |s, w, cx| s.intro.play(true, w, cx));
+    play_intro_as(&view, cx, crate::platform::os::Os::Macos, true);
     draw(cx);
     control.hold();
     send(r#"{"action":"signIn"}"#, cx);
@@ -1677,7 +1770,7 @@ fn ade_intro_opens_shared_browser_auth_without_forcing_a_mode(cx: &mut TestAppCo
     let (broker, browser) = account_fixture();
     cx.update(|_, cx| account::install_fixture(broker.clone(), browser, cx));
     cx.update(|_, cx| account::sign_out(cx));
-    enter_ade_startup(&view, cx);
+    play_intro_as(&view, cx, crate::platform::os::Os::Macos, false);
     settle_cloud(&view, cx, "signed out", &|_, cx| {
         account::status(cx) == Some(Status::SignedOut)
     });
@@ -1728,7 +1821,7 @@ fn ade_intro_create_checks_workspace_and_submits_only_once(cx: &mut TestAppConte
     }));
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
-    enter_ade_startup(&view, cx);
+    play_intro_as(&view, cx, crate::platform::os::Os::Macos, false);
     let id = view.update_in(cx, |s, w, cx| {
         let ade_intro::Intro::Playing { board, .. } = &s.intro else {
             panic!("missing intro")
@@ -1837,12 +1930,7 @@ fn ade_intro_replays_immediately_from_appearance_without_changing_startup(cx: &m
         if completed {
             cx.simulate_keystrokes("escape");
         } else {
-            view.update_in(cx, |s, w, cx| {
-                let ade_intro::Intro::Playing { board, .. } = &s.intro else {
-                    panic!("missing preview")
-                };
-                s.intro_message(board.entity_id(), r#"{"action":"finish"}"#, w, cx);
-            });
+            view.update_in(cx, |s, w, cx| s.finish_intro(w, cx));
         }
         cx.run_until_parked();
         draw(cx);

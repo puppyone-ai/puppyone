@@ -407,10 +407,7 @@ fn restore_last_releases_to_files_home_or_the_fresh_ade_sidebar(cx: &mut TestApp
     });
     draw(vcx2);
     assert!(vcx2.debug_bounds("ade-intro").is_some());
-    fresh_view.update_in(vcx2, |s, w, cx| {
-        let crate::app::ade_intro::Intro::Playing { board, .. } = &s.intro else { panic!("first launch") };
-        s.intro_message(board.entity_id(), r#"{"action":"finish"}"#, w, cx);
-    });
+    fresh_view.update_in(vcx2, |s, w, cx| s.finish_intro(w, cx));
     vcx2.run_until_parked();
     draw(vcx2);
     assert!(vcx2.debug_bounds("ade-intro").is_none());
