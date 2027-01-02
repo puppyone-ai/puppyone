@@ -1007,6 +1007,39 @@ fn a_same_account_sign_in_replays_what_is_safe_once() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn desktop_can_start_and_retry_without_a_session_bus() {
+    // Never touch the developer's actual session bus or modify process-wide
+    // environment variables while the other tests run.
+    const CHILD: &str = "PUPPYONE_TEST_MISSING_BUS";
+    if std::env::var_os(CHILD).is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = crate::platform::process::command(std::env::current_exe().unwrap())
+            .arg("desktop_can_start_and_retry_without_a_session_bus")
+            .env(CHILD, "1")
+            .env("PUPPYONE_RUST_DATA_DIR", dir.path())
+            .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/missing", dir.path().display()))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+        return;
+    }
+    let (broker, browser) = Broker::desktop(env()).unwrap();
+    broker.restore();
+    wait(|| snapshot(&broker).error == Some(Error::SecureStorage));
+    let restored = snapshot(&broker);
+    assert_eq!(restored.status, Status::SignedOut);
+    broker.sign_in();
+    wait(|| {
+        let next = snapshot(&broker);
+        next.epoch > restored.epoch && next.error == Some(Error::SecureStorage)
+    });
+    assert_eq!(snapshot(&broker).status, Status::SignedOut);
+    assert!(browser.try_recv().is_err());
+    broker.shutdown();
+}
+
 #[test]
 fn unavailable_secure_storage_fails_sign_in_before_opening_browser() {
     let remote = Arc::new(FakeRemote::default());
@@ -1024,6 +1057,22 @@ fn unavailable_secure_storage_fails_sign_in_before_opening_browser() {
     );
     assert_eq!(remote.providers_calls.load(Ordering::SeqCst), 0);
     assert!(store.load().unwrap().is_none());
+
+    // The same desktop process can retry after the service starts, even
+    // when the first unlock prompt is dismissed.
+    store.unavailable.store(false, Ordering::SeqCst);
+    store.locked.store(true, Ordering::SeqCst);
+    broker.sign_up();
+    wait(|| snapshot(&broker).error == Some(Error::SecureStorageLocked));
+    assert_eq!(snapshot(&broker).status, Status::SignedOut);
+    assert!(browser.try_recv().is_err());
+    assert_eq!(remote.providers_calls.load(Ordering::SeqCst), 0);
+    store.locked.store(false, Ordering::SeqCst);
+    // Stop at discovery. The callback listener is covered by the HTTP tests.
+    *remote.providers_error.lock().unwrap() = Some(Error::NoProviders);
+    broker.sign_in();
+    wait(|| snapshot(&broker).error == Some(Error::NoProviders));
+    assert_eq!(remote.providers_calls.load(Ordering::SeqCst), 1);
     broker.shutdown();
 }
 

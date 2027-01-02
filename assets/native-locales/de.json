@@ -662,7 +662,7 @@
   "native.auth.error.remoteLogoutUnavailable": "Auf diesem Gerät abgemeldet. Der Widerruf der Remote-Sitzung konnte nicht bestätigt werden.",
   "native.auth.error.requestFailed": "Der Cloud-Dienst konnte diese Anfrage nicht abschließen.",
   "native.auth.error.secureStorageGeneric": "Der sichere Anmeldedatenspeicher ist auf diesem Gerät nicht verfügbar. Entsperre oder aktiviere den Anmeldedatenspeicher deines Systems und versuche es erneut.",
-  "native.auth.error.secureStorageLinux": "Der sichere Anmeldedatenspeicher ist unter Linux nicht verfügbar. Installiere oder entsperre einen Desktop-Schlüsselbunddienst (z. B. GNOME Keyring oder KWallet), starte PuppyOne neu und versuche es erneut.",
+  "native.auth.error.secureStorageLinux": "PuppyOne kann nicht auf den Schlüsselbund zugreifen. Starte in dieser Desktop-Sitzung einen Secret-Service-Anbieter wie GNOME Keyring oder KWallet und versuche erneut, dich anzumelden.",
   "native.auth.error.secureStorageMac": "Der sichere Anmeldedatenspeicher ist auf diesem Mac nicht verfügbar. Öffne die Schlüsselbundverwaltung, entsperre deinen Anmelde-Schlüsselbund, erlaube PuppyOne den Zugriff und versuche es erneut.",
   "native.auth.error.secureStorageSignOut": "Fehler beim sicheren Anmeldedatenspeicher. Eine gespeicherte Anmeldung kann verbleiben; entsperre den Systemspeicher und versuche die Abmeldung erneut, bevor du dieses Gerät verlässt.",
   "native.auth.error.secureStorageWindows": "Der sichere Anmeldedatenspeicher ist unter Windows nicht verfügbar. Prüfe, ob die Windows-Anmeldeinformationsverwaltung für dein Benutzerkonto aktiviert ist, starte PuppyOne neu und versuche es erneut.",

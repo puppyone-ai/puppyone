@@ -95,7 +95,7 @@ pub(in crate::app) struct Draft {
 // executable, command line or filesystem path from the document.
 const PRODUCTS: &[&str] = crate::ui::agent_brands::illustration::ONBOARDING_PRODUCTS;
 
-fn login_error(cx: &App) -> Option<&'static str> {
+pub(super) fn login_error(cx: &App) -> Option<&'static str> {
     let snapshot = account::snapshot(cx);
     let error = account::unavailable(cx).or_else(|| snapshot.as_ref()?.error)?;
     Some(account::error_message(error, snapshot.map(|s| s.status)))
@@ -202,7 +202,10 @@ pub(super) fn create(
         "intro-continue",
         "ade.onboarding.getStarted",
         move |w, cx| {
-            let _ = shell.update(cx, |s, cx| s.finish_intro(w, cx));
+            let _ = shell.update(cx, |s, cx| {
+                s.intro.play_native(preview, cx);
+                s.frame.focus.focus(w, cx);
+            });
         },
     )]);
     let frame = cx.new(|_| frame);
@@ -302,8 +305,7 @@ pub(in crate::app) fn handle_message(
         }
         Message::Failed => {
             eprintln!("ADE onboarding renderer unavailable");
-            owner.intro = super::Intro::Done;
-            cx.notify();
+            owner.intro.play_native(preview, cx);
         }
         Message::Restart if cfg!(debug_assertions) => owner.intro.play(preview, w, cx),
         Message::Status => {

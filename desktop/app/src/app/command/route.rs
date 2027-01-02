@@ -45,8 +45,11 @@ impl Shell {
     }
 
     pub(in crate::app) fn finish_intro(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ade_intro::Intro::Playing { preview, .. } = self.intro else {
-            return;
+        let preview = match self.intro {
+            ade_intro::Intro::Playing { preview, .. } | ade_intro::Intro::Native { preview, .. } => {
+                preview
+            }
+            _ => return,
         };
         self.intro = ade_intro::Intro::Done;
         if !preview {
@@ -66,6 +69,36 @@ impl Shell {
         });
     }
 
+    pub(in crate::app) fn navigate_intro(
+        &mut self,
+        back: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match &mut self.intro {
+            ade_intro::Intro::Playing { board, .. } => {
+                board.read(cx).evaluate(if back {
+                    "window.navigateIntro?.(true)"
+                } else {
+                    "window.navigateIntro?.(false)"
+                });
+            }
+            ade_intro::Intro::Native { step, .. } => {
+                if back {
+                    *step = step.saturating_sub(1);
+                } else if *step + 1 < window_cloud::sign_in::MOMENTS.len() {
+                    *step += 1;
+                } else {
+                    return self.finish_intro(w, cx);
+                }
+                // The button that initiated this turn may disappear on the next page.
+                self.frame.focus.focus(w, cx);
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
     pub(in crate::app) fn intro_key(
         &mut self,
         event: &KeyDownEvent,
@@ -78,8 +111,11 @@ impl Shell {
         } else if key.modifiers == Modifiers::none() {
             match key.key.as_str() {
                 "escape" if self.intro.previewing() => self.finish_intro(window, cx),
+                "enter" | "space"
+                    if matches!(self.intro, ade_intro::Intro::Native { .. })
+                        && !self.frame.focus.is_focused(window) => return,
                 "enter" | "space" | "right" | "left" => {
-                    self.intro.navigate(key.key == "left", cx);
+                    self.navigate_intro(key.key == "left", window, cx);
                 }
                 _ => return,
             }
@@ -1655,7 +1691,7 @@ impl Shell {
             ade_intro::Intro::Done => {}
             // Preferences decide whether it plays.
             ade_intro::Intro::Waiting => return false,
-            ade_intro::Intro::Playing { .. } => return true,
+            ade_intro::Intro::Playing { .. } | ade_intro::Intro::Native { .. } => return true,
         }
         if *target == Target::Settings {
             if self.dialogs.read(cx).task() != Some(dialogs::Task::Settings) {

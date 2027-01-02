@@ -6,8 +6,8 @@ pub(super) trait Store: Send + Sync {
     fn load(&self) -> Result<Option<Credential>>;
     fn save(&self, credential: &Credential) -> Result<()>;
     fn clear(&self) -> Result<()>;
-    fn is_available(&self) -> bool {
-        true
+    fn prepare_sign_in(&self) -> Result<()> {
+        Ok(())
     }
 }
 
@@ -143,7 +143,12 @@ impl Store for Keychain {
     fn clear(&self) -> Result<()> {
         Service(&*self.backend).delete(&self.account)
     }
-    fn is_available(&self) -> bool {
-        self.backend.availability().is_available()
+    fn prepare_sign_in(&self) -> Result<()> {
+        self.backend
+            .prepare_write(Namespace::CloudSignIn, &self.account)
+            .map_err(|error| match error {
+                credentials::Error::Locked => Error::SecureStorageLocked,
+                _ => Error::SecureStorage,
+            })
     }
 }

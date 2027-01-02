@@ -31,16 +31,22 @@ use gpui_kit::{
 };
 use std::time::Instant;
 
-struct Moment {
+pub(in crate::app) struct Moment {
     id: &'static str,
-    kicker: &'static str,
+    pub(in crate::app) kicker: &'static str,
     label: &'static str,
-    title: &'static str,
-    body: &'static str,
+    pub(in crate::app) title: &'static str,
+    pub(in crate::app) body: &'static str,
     slide: Slide,
 }
 
-const MOMENTS: [Moment; 3] = [
+impl Moment {
+    pub(in crate::app) fn illustration(&self, scale: f32, cx: &App) -> AnyElement {
+        art::render_slide(&cx.palette(), self.slide, scale, None, None)
+    }
+}
+
+pub(in crate::app) const MOMENTS: [Moment; 3] = [
     Moment {
         id: "devices",
         kicker: "01 / 03",

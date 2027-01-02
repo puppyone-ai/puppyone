@@ -408,12 +408,7 @@ fn the_introduction_ends_in_the_chat(cx: &mut TestAppContext) {
     enter_ade_startup(&view, cx);
     assert!(cx.debug_bounds("ade-onboarding-board").is_some());
     assert!(cx.debug_bounds("device-home").is_none());
-    view.update_in(cx, |s, w, cx| {
-        let ade_intro::Intro::Playing { board, .. } = &s.intro else {
-            panic!("missing intro")
-        };
-        s.intro_message(board.entity_id(), r#"{"action":"finish"}"#, w, cx);
-    });
+    view.update_in(cx, |s, w, cx| s.finish_intro(w, cx));
     cx.run_until_parked();
     draw(cx);
     assert!(cx.debug_bounds("ade-onboarding-board").is_none());

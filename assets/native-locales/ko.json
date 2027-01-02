@@ -662,7 +662,7 @@
   "native.auth.error.remoteLogoutUnavailable": "이 기기에서 로그아웃되었습니다. 원격 세션 해제는 확인하지 못했습니다.",
   "native.auth.error.requestFailed": "Cloud 서비스가 이 요청을 완료하지 못했습니다.",
   "native.auth.error.secureStorageGeneric": "이 기기에서는 안전한 자격 증명 저장소를 사용할 수 없습니다. 시스템 자격 증명 저장소를 잠금 해제하거나 활성화한 다음 다시 로그인하세요.",
-  "native.auth.error.secureStorageLinux": "Linux에서는 안전한 자격 증명 저장소를 사용할 수 없습니다. GNOME Keyring 또는 KWallet 같은 데스크톱 키링 서비스를 설치하거나 잠금 해제한 다음 PuppyOne을 다시 시작해 로그인하세요.",
+  "native.auth.error.secureStorageLinux": "PuppyOne이 데스크톱 키링에 접근할 수 없습니다. 현재 데스크톱 세션에서 GNOME Keyring 또는 KWallet 등 Secret Service를 지원하는 키링을 시작한 후 다시 로그인하세요.",
   "native.auth.error.secureStorageMac": "이 Mac에서는 안전한 자격 증명 저장소를 사용할 수 없습니다. 키체인 접근을 열어 로그인 키체인의 잠금을 해제하고 PuppyOne의 접근을 허용한 다음 다시 로그인하세요.",
   "native.auth.error.secureStorageSignOut": "안전한 자격 증명 저장소 오류가 발생했습니다. 저장된 로그인이 남아 있을 수 있으니 기기를 떠나기 전에 시스템 자격 증명 저장소의 잠금을 해제하고 로그아웃을 다시 시도하세요.",
   "native.auth.error.secureStorageWindows": "Windows에서는 안전한 자격 증명 저장소를 사용할 수 없습니다. 사용자 계정에서 Windows 자격 증명 관리자가 활성화되어 있는지 확인하고 PuppyOne을 다시 시작한 뒤 로그인하세요.",

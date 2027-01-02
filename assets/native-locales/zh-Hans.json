@@ -662,7 +662,7 @@
   "native.auth.error.remoteLogoutUnavailable": "已在此设备上退出登录，但暂未确认远端会话注销。",
   "native.auth.error.requestFailed": "Cloud 服务无法完成此请求。",
   "native.auth.error.secureStorageGeneric": "此设备上的安全凭据存储不可用。请先解锁或启用系统的凭据存储，然后再重新登录。",
-  "native.auth.error.secureStorageLinux": "Linux 上的安全凭据存储不可用。请安装并解锁桌面密钥环服务（如 GNOME Keyring 或 KWallet），重启 PuppyOne 后再重新登录。",
+  "native.auth.error.secureStorageLinux": "PuppyOne 无法访问桌面密钥环。请在当前桌面会话中启动支持 Secret Service 的密钥环（如 GNOME Keyring 或 KWallet），然后重试登录。",
   "native.auth.error.secureStorageMac": "此 Mac 上的安全凭据存储不可用。请打开“钥匙串访问”解锁“登录”钥匙串并允许 PuppyOne 访问，然后再重新登录。",
   "native.auth.error.secureStorageSignOut": "安全凭据存储失败，此设备上可能仍留有已保存的登录状态；离开设备前请先解锁系统凭据存储并重试退出登录。",
   "native.auth.error.secureStorageWindows": "Windows 上的安全凭据存储不可用。请检查当前用户账户的“Windows 凭据管理器”是否正常启用，重启 PuppyOne 后再重新登录。",

@@ -1,6 +1,7 @@
 //! ADE's opening scene occupies the first application window. Its lifetime
 //! does not follow the selected machine, draft, project or chat history.
 mod board;
+mod native;
 mod wire;
 pub(super) use board::{Draft, handle_message};
 
@@ -28,6 +29,11 @@ pub(super) enum Intro {
         preview: bool,
         login: Option<(String, Entity<crate::features::terminal::TerminalView>)>,
     },
+    Native {
+        preview: bool,
+        step: usize,
+        submitted: bool,
+    },
     Done,
 }
 
@@ -47,7 +53,10 @@ impl Intro {
     }
 
     pub(super) fn previewing(&self) -> bool {
-        matches!(self, Self::Playing { preview: true, .. })
+        matches!(
+            self,
+            Self::Playing { preview: true, .. } | Self::Native { preview: true, .. }
+        )
     }
 }
 
@@ -58,6 +67,21 @@ pub(super) fn replay_key(key: &Keystroke) -> bool {
 
 impl Intro {
     pub(super) fn play(&mut self, preview: bool, window: &mut Window, cx: &mut Context<Shell>) {
+        let caps = crate::platform::capabilities::Capabilities::probe();
+        self.play_with(preview, caps, window, cx);
+    }
+
+    pub(super) fn play_with(
+        &mut self,
+        preview: bool,
+        caps: &crate::platform::capabilities::Capabilities,
+        window: &mut Window,
+        cx: &mut Context<Shell>,
+    ) {
+        if !caps.embedded_web.is_available() {
+            self.play_native(preview, cx);
+            return;
+        }
         let board = board::create(preview, window, cx);
         *self = Self::Playing {
             board,
@@ -67,14 +91,13 @@ impl Intro {
         cx.notify();
     }
 
-    pub(super) fn navigate(&self, back: bool, cx: &App) {
-        if let Self::Playing { board, .. } = self {
-            board.read(cx).evaluate(if back {
-                "window.navigateIntro?.(true)"
-            } else {
-                "window.navigateIntro?.(false)"
-            });
-        }
+    fn play_native(&mut self, preview: bool, cx: &mut Context<Shell>) {
+        *self = Self::Native {
+            preview,
+            step: 0,
+            submitted: false,
+        };
+        cx.notify();
     }
 }
 
@@ -101,14 +124,18 @@ pub(super) fn page(
     let board = match &owner.intro {
         Intro::Done => return None,
         Intro::Waiting => None,
-        Intro::Playing { board, .. } => Some(
-            div()
-                .size_full()
-                .debug_selector(|| "ade-onboarding-board".into())
-                .pt(px(TITLEBAR_INSET))
-                .child(board.clone()),
-        ),
+        Intro::Playing { board, .. } => Some(board.clone().into_any_element()),
+        Intro::Native {
+            step, submitted, ..
+        } => Some(native::page(*step, *submitted, window, cx)),
     };
+    let board = board.map(|content| {
+        div()
+            .size_full()
+            .debug_selector(|| "ade-onboarding-board".into())
+            .pt(px(TITLEBAR_INSET))
+            .child(content)
+    });
     let login = match &owner.intro {
         Intro::Playing {
             login: Some((_, term)),
